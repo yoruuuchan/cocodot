@@ -29,14 +29,15 @@ CocoDot selects **MIT** for **JSZip**. The upstream package offers MIT or GPL-3.
 | --- | --- |
 | React, React DOM and Scheduler | MIT. Copyright (c) Meta Platforms, Inc. and affiliates. |
 | Three.js | MIT. Copyright © 2010-2026 three.js authors |
-| Leaflet | BSD-2-Clause. Copyright (c) 2010-2023, Volodymyr Agafonkin. Copyright (c) 2010-2011, CloudMade. All rights reserved. |
+| MapLibre GL JS | BSD-3-Clause. Copyright (c) 2023, MapLibre contributors. Contains code from mapbox-gl-js v1.13 and earlier (BSD-3-Clause, Copyright (c) 2020, Mapbox), glfx.js (MIT, Copyright (C) 2011 by Evan Wallace), and d3-color (BSD-3-Clause, Copyright 2010-2016 Mike Bostock). [BSD-3-Clause](licenses/BSD-3-Clause.txt) |
+| OpenFreeMap / OpenMapTiles / OpenStreetMap (open vector basemap tiles) | Map rendering uses public OpenFreeMap vector styles (`liberty` / `dark`) with required on-map attribution `© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors` (ODbL for OpenStreetMap data). |
 | JSZip | MIT (selected). Copyright (c) 2009-2016 Stuart Knightley, David Duponchel, Franz Buchinger, António Afonso |
 | Lucide React | ISC, with MIT-licensed Feather portions. Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022. [Lucide license](licenses/Lucide.txt) |
 | motion, motion-dom and motion-utils | MIT. Copyright (c) 2024 Motion B.V. |
 | framer-motion | MIT. Copyright (c) 2018 Framer B.V. |
 | @number-flow/react and number-flow | MIT. Copyright (c) 2024 Maxwell Barvian |
 | @capacitor/android, @capacitor/core and @capacitor/cli | MIT. Copyright (c) 2017-present Drifty Co. |
-| @capacitor/app, @capacitor/share and @capacitor/status-bar | MIT. Copyright 2020-present Ionic (https://ionic.io) |
+| @capacitor/app, @capacitor/clipboard, @capacitor/share and @capacitor/status-bar | MIT. Copyright 2020-present Ionic (https://ionic.io) |
 | @capacitor/filesystem and @capacitor/geolocation | MIT. Copyright (c) 2025 Ionic |
 | @capacitor/synapse | The bundled [license text](licenses/Capacitor-Synapse.txt) is MIT, Copyright (c) 2025 Ionic. The package manifest lists ISC. |
 | @tweenjs/tween.js | MIT. Copyright (c) 2010-2012 Tween.js authors. Easing equations Copyright (c) 2001 Robert Penner http://robertpenner.com/easing/ |
@@ -56,7 +57,7 @@ CocoDot selects **MIT** for **JSZip**. The upstream package offers MIT or GPL-3.
 | @vitejs/plugin-react | MIT. Copyright (c) 2019-present, Yuxi (Evan) You and Vite contributors |
 | TypeScript and DefinitelyTyped type packages | Apache-2.0 for TypeScript. MIT for the type packages, Copyright (c) Microsoft Corporation. |
 
-[MIT](licenses/MIT.txt) · [BSD-2-Clause](licenses/BSD-2-Clause.txt) · [ISC](licenses/ISC.txt) · [0BSD](licenses/0BSD.txt) · [Apache-2.0](licenses/Apache-2.0.txt)
+[MIT](licenses/MIT.txt) · [BSD-2-Clause](licenses/BSD-2-Clause.txt) · [BSD-3-Clause](licenses/BSD-3-Clause.txt) · [ISC](licenses/ISC.txt) · [0BSD](licenses/0BSD.txt) · [Apache-2.0](licenses/Apache-2.0.txt)
 
 ## Android / Gradle
 
@@ -201,6 +202,7 @@ Package versions and license expressions come from `frontend/package-lock.json`.
 | `@capacitor/android` | 9.1.1 | MIT | Runtime tree |
 | `@capacitor/app` | 9.0.2 | MIT | Runtime tree |
 | `@capacitor/cli` | 9.1.1 | MIT | Build / dev |
+| `@capacitor/clipboard` | 9.0.2 | MIT | Runtime tree |
 | `@capacitor/core` | 9.1.1 | MIT | Runtime tree |
 | `@capacitor/filesystem` | 9.0.0 | MIT | Runtime tree |
 | `@capacitor/geolocation` | 9.0.0 | MIT | Runtime tree |
@@ -249,6 +251,14 @@ Package versions and license expressions come from `frontend/package-lock.json`.
 | `@jridgewell/resolve-uri` | 3.1.3 | MIT | Build / dev |
 | `@jridgewell/sourcemap-codec` | 1.6.0 | MIT | Build / dev |
 | `@jridgewell/trace-mapping` | 0.3.31 | MIT | Build / dev |
+| `@mapbox/point-geometry` | 1.1.0 | ISC | Runtime tree |
+| `@mapbox/tiny-sdf` | 2.3.0 | BSD-2-Clause | Runtime tree |
+| `@mapbox/unitbezier` | 1.0.0 | BSD-2-Clause | Runtime tree |
+| `@mapbox/vector-tile` | 3.0.0 | BSD-3-Clause | Runtime tree |
+| `@maplibre/geojson-vt` | 7.0.1 | ISC | Runtime tree |
+| `@maplibre/maplibre-gl-style-spec` | 27.2.0 | ISC | Runtime tree |
+| `@maplibre/mlt` | 1.4.0 | MIT (selected; dual MIT OR Apache-2.0) | Runtime tree |
+| `@maplibre/vt-pbf` | 4.3.4 | MIT | Runtime tree |
 | `@number-flow/react` | 0.6.2 | MIT | Runtime tree |
 | `@rolldown/pluginutils` | 1.0.0-beta.27 | MIT | Build / dev |
 | `@rollup/rollup-android-arm-eabi` | 4.70.0 | MIT | Build / dev (optional) |
@@ -284,14 +294,13 @@ Package versions and license expressions come from `frontend/package-lock.json`.
 | `@types/babel__traverse` | 7.28.0 | MIT | Build / dev |
 | `@types/estree` | 1.0.11 | MIT | Build / dev |
 | `@types/fs-extra` | 8.1.5 | MIT | Build / dev |
-| `@types/geojson` | 7946.0.16 | MIT | Build / dev |
-| `@types/leaflet` | 1.9.23 | MIT | Build / dev |
+| `@types/geojson` | 7946.0.16 | MIT | Runtime tree |
 | `@types/node` | 26.6.11 | MIT | Build / dev |
 | `@types/react` | 19.3.3 | MIT | Build / dev |
 | `@types/react-dom` | 19.3.0 | MIT | Build / dev |
 | `@types/slice-ansi` | 4.0.0 | MIT | Build / dev |
 | `@types/stats.js` | 0.17.4 | MIT | Runtime tree |
-| `@types/three` | 0.187.0 | MIT | Runtime tree |
+| `@types/three` | 0.187.0 | MIT | Build / dev |
 | `@types/webxr` | 0.5.24 | MIT | Runtime tree |
 | `@vitejs/plugin-react` | 4.7.0 | MIT | Build / dev |
 | `@xmldom/xmldom` | 0.9.12 | MIT | Build / dev |
@@ -303,6 +312,7 @@ Package versions and license expressions come from `frontend/package-lock.json`.
 | `balanced-match` | 4.0.4 | MIT | Build / dev |
 | `base64-js` | 1.5.1 | MIT | Build / dev |
 | `baseline-browser-mapping` | 2.11.42 | Apache-2.0 | Build / dev |
+| `bidi-js` | 1.1.0 | MIT | Runtime tree |
 | `big-integer` | 1.6.52 | [Unlicense](https://unlicense.org/) | Build / dev |
 | `bplist-creator` | 0.1.0 | MIT | Build / dev |
 | `bplist-parser` | 0.3.1 | MIT | Build / dev |
@@ -321,6 +331,7 @@ Package versions and license expressions come from `frontend/package-lock.json`.
 | `csstype` | 3.2.4 | MIT | Build / dev |
 | `debug` | 4.4.3 | MIT | Build / dev |
 | `define-lazy-prop` | 2.0.0 | MIT | Build / dev |
+| `earcut` | 3.2.4 | ISC | Runtime tree |
 | `electron-to-chromium` | 1.5.501 | ISC | Build / dev |
 | `elementtree` | 0.1.7 | Apache-2.0 | Build / dev |
 | `emoji-regex` | 8.0.0 | MIT | Build / dev |
@@ -336,6 +347,7 @@ Package versions and license expressions come from `frontend/package-lock.json`.
 | `fs-extra` | 9.1.0 | MIT | Build / dev |
 | `fsevents` | 2.3.3 | MIT | Build / dev (optional) |
 | `gensync` | 1.0.0-beta.2 | MIT | Build / dev |
+| `gl-matrix` | 3.4.4 | MIT | Runtime tree |
 | `glob` | 14.0.8 | [BlueOak-1.0.0](https://blueoakcouncil.org/license/1.0.0) | Build / dev |
 | `graceful-fs` | 4.2.12 | [BlueOak-1.0.0](https://blueoakcouncil.org/license/1.0.0) | Build / dev |
 | `immediate` | 3.0.6 | MIT | Runtime tree |
@@ -351,13 +363,14 @@ Package versions and license expressions come from `frontend/package-lock.json`.
 | `json5` | 2.2.3 | MIT | Build / dev |
 | `jsonfile` | 6.2.1 | MIT | Build / dev |
 | `jszip` | 3.10.2 | MIT | Runtime tree |
+| `kdbush` | 4.1.0 | ISC | Runtime tree |
 | `kleur` | 3.0.3 | MIT | Build / dev |
 | `kleur` | 4.1.5 | MIT | Build / dev |
-| `leaflet` | 1.9.4 | BSD-2-Clause | Runtime tree |
 | `lie` | 3.3.0 | MIT | Runtime tree |
 | `lru-cache` | 11.5.4 | [BlueOak-1.0.0](https://blueoakcouncil.org/license/1.0.0) | Build / dev |
 | `lru-cache` | 5.1.1 | ISC | Build / dev |
 | `lucide-react` | 0.469.0 | ISC | Runtime tree |
+| `maplibre-gl` | 6.22.0 | BSD-3-Clause | Runtime tree |
 | `meshoptimizer` | 1.1.1 | MIT | Runtime tree |
 | `minimatch` | 11.0.11 | [BlueOak-1.0.0](https://blueoakcouncil.org/license/1.0.0) | Build / dev |
 | `minipass` | 7.1.3 | [BlueOak-1.0.0](https://blueoakcouncil.org/license/1.0.0) | Build / dev |
@@ -366,6 +379,7 @@ Package versions and license expressions come from `frontend/package-lock.json`.
 | `motion-dom` | 15.0.1 | MIT | Runtime tree |
 | `motion-utils` | 15.0.0 | MIT | Runtime tree |
 | `ms` | 2.1.3 | MIT | Build / dev |
+| `murmurhash-js` | 1.0.0 | MIT | Runtime tree |
 | `nanoid` | 3.3.20 | MIT | Build / dev |
 | `native-run` | 2.1.0 | MIT | Build / dev |
 | `node-releases` | 2.0.67 | MIT | Build / dev |
@@ -375,13 +389,16 @@ Package versions and license expressions come from `frontend/package-lock.json`.
 | `pako` | 1.0.11 | MIT AND Zlib | Runtime tree |
 | `path-key` | 3.1.1 | MIT | Build / dev |
 | `path-scurry` | 3.0.3 | [BlueOak-1.0.0](https://blueoakcouncil.org/license/1.0.0) | Build / dev |
+| `pbf` | 5.2.1 | BSD-3-Clause | Runtime tree |
 | `pend` | 1.2.0 | MIT | Build / dev |
 | `picocolors` | 1.1.1 | ISC | Build / dev |
 | `picomatch` | 4.0.7 | MIT | Build / dev |
 | `plist` | 3.1.1 | MIT | Build / dev |
 | `postcss` | 8.5.34 | MIT | Build / dev |
+| `potpack` | 2.1.0 | ISC | Runtime tree |
 | `process-nextick-args` | 2.0.1 | MIT | Runtime tree |
 | `prompts` | 2.4.2 | MIT | Build / dev |
+| `quickselect` | 3.0.0 | ISC | Runtime tree |
 | `react` | 19.3.1 | MIT | Runtime tree |
 | `react-dom` | 19.3.1 | MIT | Runtime tree |
 | `react-refresh` | 0.17.0 | MIT | Build / dev |
@@ -411,6 +428,7 @@ Package versions and license expressions come from `frontend/package-lock.json`.
 | `three` | 0.187.0 | MIT | Runtime tree |
 | `through2` | 4.0.2 | MIT | Build / dev |
 | `tinyglobby` | 0.2.17 | MIT | Build / dev |
+| `tinyqueue` | 3.0.0 | ISC | Runtime tree |
 | `tree-kill` | 1.2.2 | MIT | Build / dev |
 | `tslib` | 2.9.1 | 0BSD | Runtime tree |
 | `typescript` | 5.9.3 | Apache-2.0 | Build / dev |
@@ -429,3 +447,4 @@ Package versions and license expressions come from `frontend/package-lock.json`.
 | `yallist` | 3.1.1 | ISC | Build / dev |
 | `yallist` | 5.0.0 | [BlueOak-1.0.0](https://blueoakcouncil.org/license/1.0.0) | Build / dev |
 | `yauzl` | 2.10.0 | MIT | Build / dev |
+| `zustand` | 5.1.0 | MIT | Runtime tree |

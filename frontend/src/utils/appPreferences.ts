@@ -3,7 +3,7 @@ import type { RouteMode } from '../api/types';
 
 export type ThemePreference = 'auto' | 'akari' | 'yoru';
 export type CoordFormatPreference = 'gcj02' | 'wgs84';
-export type NavAppPreference = 'amap' | 'baidu' | 'apple';
+export type NavAppPreference = 'amap' | 'baidu' | 'google' | 'tencent' | 'apple';
 
 export interface AppPreferences {
   themeMode: ThemePreference;
@@ -45,7 +45,13 @@ function isCoordFormat(value: unknown): value is CoordFormatPreference {
 }
 
 function isNavApp(value: unknown): value is NavAppPreference {
-  return value === 'amap' || value === 'baidu' || value === 'apple';
+  return (
+    value === 'amap' ||
+    value === 'baidu' ||
+    value === 'google' ||
+    value === 'tencent' ||
+    value === 'apple'
+  );
 }
 
 export function loadAppPreferences(): AppPreferences {

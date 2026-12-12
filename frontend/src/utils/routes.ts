@@ -1,4 +1,5 @@
 import type { CoordinateInput, PlaceSummary, RouteLocation, RouteMode } from '../api/types';
+import { gcj02ToWgs84 } from '../local/coords';
 import type { NavAppPreference } from './appPreferences';
 import { wgs84ToGcj02Display } from './format';
 import { getPreciseLocation } from './location';
@@ -80,6 +81,8 @@ export function suggestStopOrder(origin: RouteLocation, stops: RouteLocation[]):
 export const NAV_APP_LABELS: Record<NavAppPreference, string> = {
   amap: '高德',
   baidu: '百度',
+  google: 'Google 地图',
+  tencent: '腾讯地图',
   apple: 'Apple 地图',
 };
 
@@ -87,6 +90,18 @@ const BAIDU_TRAVEL_MODES: Record<RouteMode, string> = {
   transit: 'transit',
   walking: 'walking',
   driving: 'driving',
+};
+
+const GOOGLE_TRAVEL_MODES: Record<RouteMode, string> = {
+  transit: 'transit',
+  walking: 'walking',
+  driving: 'driving',
+};
+
+const TENCENT_TRAVEL_MODES: Record<RouteMode, string> = {
+  transit: 'bus',
+  walking: 'walk',
+  driving: 'drive',
 };
 
 const APPLE_TRAVEL_MODES: Record<RouteMode, string> = {
@@ -130,6 +145,42 @@ export function buildExternalNavUrl(
       params.set(
         'origin',
         `latlng:${origin.amapCoordinate.lat.toFixed(6)},${origin.amapCoordinate.lng.toFixed(6)}|name:${origin.name.replaceAll(',', '，')}`,
+      );
+    }
+    uri.search = params.toString();
+    return uri.href;
+  }
+
+  if (app === 'google') {
+    const destWgs = gcj02ToWgs84(destCoord.lng, destCoord.lat);
+    const uri = new URL('https://www.google.com/maps/dir/');
+    const params = new URLSearchParams({
+      api: '1',
+      destination: `${destWgs.lat.toFixed(6)},${destWgs.lng.toFixed(6)}`,
+      travelmode: GOOGLE_TRAVEL_MODES[mode],
+    });
+    if (origin?.amapCoordinate) {
+      const originWgs = gcj02ToWgs84(origin.amapCoordinate.lng, origin.amapCoordinate.lat);
+      params.set('origin', `${originWgs.lat.toFixed(6)},${originWgs.lng.toFixed(6)}`);
+    }
+    uri.search = params.toString();
+    return uri.href;
+  }
+
+  if (app === 'tencent') {
+    const uri = new URL('https://apis.map.qq.com/uri/v1/routeplan');
+    const params = new URLSearchParams({
+      type: TENCENT_TRAVEL_MODES[mode],
+      to: destName,
+      tocoord: `${destCoord.lat.toFixed(6)},${destCoord.lng.toFixed(6)}`,
+      policy: '0',
+      referer: 'CocoDot',
+    });
+    if (origin?.amapCoordinate) {
+      params.set('from', origin.name.replaceAll(',', '，'));
+      params.set(
+        'fromcoord',
+        `${origin.amapCoordinate.lat.toFixed(6)},${origin.amapCoordinate.lng.toFixed(6)}`,
       );
     }
     uri.search = params.toString();
