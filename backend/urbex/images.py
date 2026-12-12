@@ -71,9 +71,7 @@ def compress(data: bytes) -> tuple[bytes, int, int]:
             return output.getvalue(), image.width, image.height
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
         formats = "JPEG, PNG, WebP, HEIC or AVIF" if HEIF_ENABLED else "JPEG, PNG, WebP or AVIF"
-        raise ApiError(
-            422, ErrorCode.INVALID_IMAGE, f"Upload a readable {formats} image"
-        ) from None
+        raise ApiError(422, ErrorCode.INVALID_IMAGE, f"Upload a readable {formats} image") from None
 
 
 def attach(store: Store, place_id: UUID, payload: bytes) -> PlaceImage:

@@ -399,10 +399,16 @@ def restore(store: Store, archive: ZipFile, backup: CheckedBackup) -> None:
                     library.store_collection(connection, collection)
                 for point in data.departure_points:
                     library.store_departure(connection, point)
-                for list_name, ids in (("pinned", data.pinned_ids), ("saved", data.saved_order_ids)):
+                for list_name, ids in (
+                    ("pinned", data.pinned_ids),
+                    ("saved", data.saved_order_ids),
+                ):
                     connection.executemany(
                         "INSERT INTO place_order (list_name, position, place_id) VALUES (?, ?, ?)",
-                        ((list_name, position, str(place_id)) for position, place_id in enumerate(ids)),
+                        (
+                            (list_name, position, str(place_id))
+                            for position, place_id in enumerate(ids)
+                        ),
                     )
         except Exception:
             store.discard_unreferenced(touched)

@@ -189,7 +189,9 @@ def test_backup_v4_preserves_ordered_preferences_and_reads_v3(client):
     v4 = rewrite_backup(exported, data)
     report = submit_backup(client, "validate", v4).raise_for_status().json()
     assert report["formatVersion"] == 4
-    assert submit_backup(client, "restore", v4, report["sha256"]).raise_for_status().json() == report
+    assert (
+        submit_backup(client, "restore", v4, report["sha256"]).raise_for_status().json() == report
+    )
     assert export_backup_data(client)[1] == data
 
     legacy_data = {
@@ -198,7 +200,9 @@ def test_backup_v4_preserves_ordered_preferences_and_reads_v3(client):
     v3 = rewrite_backup(exported, legacy_data, version=3)
     report = submit_backup(client, "validate", v3).raise_for_status().json()
     assert report["formatVersion"] == 3
-    assert submit_backup(client, "restore", v3, report["sha256"]).raise_for_status().json() == report
+    assert (
+        submit_backup(client, "restore", v3, report["sha256"]).raise_for_status().json() == report
+    )
     assert export_backup_data(client)[1] == {**legacy_data, "pinnedIds": [], "savedOrderIds": []}
 
 

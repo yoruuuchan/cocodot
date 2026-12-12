@@ -17,8 +17,13 @@
           "Map"
         ],
         "summary": "Proxy Amap",
-        "description": "Same-origin security proxy for the Amap JS SDK. The upstream hosts are selected server-side.",
+        "description": "Proxy allowlisted Amap JS SDK endpoints for private sessions.",
         "operationId": "proxyAmapSdkGet",
+        "security": [
+          {
+            "SiteSession": []
+          }
+        ],
         "parameters": [
           {
             "name": "service_path",
@@ -51,7 +56,7 @@
             }
           },
           "401": {
-            "description": "A site session is required unless public demo mode is enabled",
+            "description": "A site session is required",
             "content": {
               "application/json": {
                 "schema": {
@@ -61,7 +66,7 @@
             }
           },
           "404": {
-            "description": "Unknown SDK service path",
+            "description": "Unknown SDK endpoint or the proxy is disabled",
             "content": {
               "application/json": {
                 "schema": {
@@ -71,7 +76,7 @@
             }
           },
           "429": {
-            "description": "Amap quota or frequency limit reached",
+            "description": "Amap quota or local proxy rate limit reached",
             "content": {
               "application/json": {
                 "schema": {
@@ -120,13 +125,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "SiteSession": []
-          },
-          {}
-        ]
+        }
       }
     },
     "/api/v1/health": {
@@ -415,7 +414,7 @@
           "Links"
         ],
         "summary": "Parse Link",
-        "description": "Suggest form fields from share text and public page metadata for the site and apps.",
+        "description": "Suggest fields from share text and public pages. An allowed Origin is required.",
         "operationId": "parseLink",
         "requestBody": {
           "content": {
@@ -497,7 +496,7 @@
           "Map"
         ],
         "summary": "Get Map Config",
-        "description": "Load the site's map configuration with a session or in public demo mode.",
+        "description": "Load the site's map configuration. Public demo mode omits server Amap credentials.",
         "operationId": "getMapConfig",
         "responses": {
           "200": {
@@ -545,7 +544,7 @@
           "Map"
         ],
         "summary": "Get Map Config",
-        "description": "Load the site's map configuration with a session or in public demo mode.",
+        "description": "Load the site's map configuration. Public demo mode omits server Amap credentials.",
         "operationId": "getSiteMapConfig",
         "responses": {
           "200": {
@@ -570,130 +569,6 @@
           },
           "401": {
             "description": "A site session is required unless public demo mode is enabled",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "SiteSession": []
-          },
-          {}
-        ]
-      }
-    },
-    "/api/v1/airspace/dji-zones": {
-      "get": {
-        "tags": [
-          "Map"
-        ],
-        "summary": "Get Dji Airspace Zones",
-        "description": "Return WGS84 DJI FlySafe zones inside the given map rectangle.",
-        "operationId": "getDjiAirspaceZones",
-        "parameters": [
-          {
-            "name": "west",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "number",
-              "maximum": 180,
-              "minimum": -180,
-              "title": "West"
-            }
-          },
-          {
-            "name": "south",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "number",
-              "maximum": 90,
-              "minimum": -90,
-              "title": "South"
-            }
-          },
-          {
-            "name": "east",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "number",
-              "maximum": 180,
-              "minimum": -180,
-              "title": "East"
-            }
-          },
-          {
-            "name": "north",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "number",
-              "maximum": 90,
-              "minimum": -90,
-              "title": "North"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DjiAirspaceZones"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Unexpected server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "A site session is required unless public demo mode is enabled",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "The request contains invalid fields",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "DJI FlySafe returned an error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "504": {
-            "description": "DJI FlySafe timed out",
             "content": {
               "application/json": {
                 "schema": {
@@ -4470,7 +4345,8 @@
             "enum": [
               1,
               2,
-              3
+              3,
+              4
             ],
             "title": "Formatversion"
           },
@@ -4704,92 +4580,6 @@
         ],
         "title": "DeparturePoint"
       },
-      "DjiAirspaceZone": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "type": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Type"
-          },
-          "level": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Level"
-          },
-          "color": {
-            "type": "string",
-            "title": "Color"
-          },
-          "polygons": {
-            "items": {
-              "items": {
-                "prefixItems": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "number"
-                  }
-                ],
-                "type": "array",
-                "maxItems": 2,
-                "minItems": 2
-              },
-              "type": "array"
-            },
-            "type": "array",
-            "title": "Polygons"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "type",
-          "level",
-          "color",
-          "polygons"
-        ],
-        "title": "DjiAirspaceZone"
-      },
-      "DjiAirspaceZones": {
-        "properties": {
-          "zones": {
-            "items": {
-              "$ref": "#/components/schemas/DjiAirspaceZone"
-            },
-            "type": "array",
-            "title": "Zones"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "zones"
-        ],
-        "title": "DjiAirspaceZones"
-      },
       "ErrorCode": {
         "type": "string",
         "enum": [
@@ -4803,6 +4593,7 @@
           "NOT_FOUND",
           "IMAGE_LIMIT_REACHED",
           "INVALID_IMAGE",
+          "HEIC_NOT_SUPPORTED",
           "PAYLOAD_TOO_LARGE",
           "INVALID_BACKUP",
           "BACKUP_VERSION_UNSUPPORTED",
@@ -4811,8 +4602,6 @@
           "MAP_UPSTREAM_ERROR",
           "MAP_QUOTA_EXCEEDED",
           "MAP_UPSTREAM_TIMEOUT",
-          "AIRSPACE_UPSTREAM_ERROR",
-          "AIRSPACE_UPSTREAM_TIMEOUT",
           "ROUTE_NO_RESULT",
           "ROUTE_POINT_UNAVAILABLE",
           "METHOD_NOT_ALLOWED",

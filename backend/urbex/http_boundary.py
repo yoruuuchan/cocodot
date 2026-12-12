@@ -83,9 +83,7 @@ class HttpBoundary:
             missing_parse_origin = path == LINK_PARSE_PATH and (
                 not origin or len(headers.getlist("origin")) != 1
             )
-            if missing_parse_origin or (
-                origin is not None and origin != expected and not from_app
-            ):
+            if missing_parse_origin or (origin is not None and origin != expected and not from_app):
                 response = error_response(
                     403, ErrorCode.ORIGIN_FORBIDDEN, "Send a valid site or allowed app origin"
                 )

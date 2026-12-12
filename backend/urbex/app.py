@@ -121,7 +121,9 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         store.initialize()
-        with httpx.Client(timeout=httpx.Timeout(5.0, connect=3.0), transport=map_transport) as client:
+        with httpx.Client(
+            timeout=httpx.Timeout(5.0, connect=3.0), transport=map_transport
+        ) as client:
             app.state.amap = AmapProvider(settings, client)
             app.state.map_provider = provider if provider is not None else app.state.amap
             async with httpx.AsyncClient(

@@ -229,7 +229,9 @@ def test_amap_proxy_rate_limit_is_per_ip_and_independent_of_link_parse(settings,
         assert {url.host for url in requests} == {"restapi.amap.com"}
         assert {url.path for url in requests} == {"/v3/direction/transit/integrated"}
         parsed = client.post(
-            f"{API}/links/parse", json={"text": "地点：渡口"}, headers={"Origin": "http://testserver"}
+            f"{API}/links/parse",
+            json={"text": "地点：渡口"},
+            headers={"Origin": "http://testserver"},
         )
         assert parsed.status_code == 200
 

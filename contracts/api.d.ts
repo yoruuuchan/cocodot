@@ -9,7 +9,7 @@ export interface paths {
         };
         /**
          * Proxy Amap
-         * @description Same-origin security proxy for the Amap JS SDK. The upstream hosts are selected server-side.
+         * @description Proxy allowlisted Amap JS SDK endpoints for private sessions.
          */
         get: operations["proxyAmapSdkGet"];
         put?: never;
@@ -122,7 +122,7 @@ export interface paths {
         put?: never;
         /**
          * Parse Link
-         * @description Suggest form fields from share text and public page metadata for the site and apps.
+         * @description Suggest fields from share text and public pages. An allowed Origin is required.
          */
         post: operations["parseLink"];
         delete?: never;
@@ -140,7 +140,7 @@ export interface paths {
         };
         /**
          * Get Map Config
-         * @description Load the site's map configuration with a session or in public demo mode.
+         * @description Load the site's map configuration. Public demo mode omits server Amap credentials.
          */
         get: operations["getMapConfig"];
         put?: never;
@@ -160,29 +160,9 @@ export interface paths {
         };
         /**
          * Get Map Config
-         * @description Load the site's map configuration with a session or in public demo mode.
+         * @description Load the site's map configuration. Public demo mode omits server Amap credentials.
          */
         get: operations["getSiteMapConfig"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/airspace/dji-zones": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Dji Airspace Zones
-         * @description Return WGS84 DJI FlySafe zones inside the given map rectangle.
-         */
-        get: operations["getDjiAirspaceZones"];
         put?: never;
         post?: never;
         delete?: never;
@@ -728,7 +708,7 @@ export interface components {
              * Formatversion
              * @enum {integer}
              */
-            formatVersion: 1 | 2 | 3;
+            formatVersion: 1 | 2 | 3 | 4;
             /**
              * Createdat
              * Format: date-time
@@ -824,34 +804,11 @@ export interface components {
              */
             updatedAt: string;
         };
-        /** DjiAirspaceZone */
-        DjiAirspaceZone: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Type */
-            type: number | null;
-            /** Level */
-            level: number | null;
-            /** Color */
-            color: string;
-            /** Polygons */
-            polygons: [
-                number,
-                number
-            ][][];
-        };
-        /** DjiAirspaceZones */
-        DjiAirspaceZones: {
-            /** Zones */
-            zones: components["schemas"]["DjiAirspaceZone"][];
-        };
         /**
          * ErrorCode
          * @enum {string}
          */
-        ErrorCode: "VALIDATION_ERROR" | "UNAUTHENTICATED" | "INVALID_PASSWORD" | "LOGIN_RATE_LIMITED" | "FEEDBACK_RATE_LIMITED" | "LINK_PARSE_RATE_LIMITED" | "ORIGIN_FORBIDDEN" | "NOT_FOUND" | "IMAGE_LIMIT_REACHED" | "INVALID_IMAGE" | "PAYLOAD_TOO_LARGE" | "INVALID_BACKUP" | "BACKUP_VERSION_UNSUPPORTED" | "BACKUP_MISMATCH" | "MAP_NOT_CONFIGURED" | "MAP_UPSTREAM_ERROR" | "MAP_QUOTA_EXCEEDED" | "MAP_UPSTREAM_TIMEOUT" | "AIRSPACE_UPSTREAM_ERROR" | "AIRSPACE_UPSTREAM_TIMEOUT" | "ROUTE_NO_RESULT" | "ROUTE_POINT_UNAVAILABLE" | "METHOD_NOT_ALLOWED" | "REQUEST_ERROR" | "INTERNAL_ERROR";
+        ErrorCode: "VALIDATION_ERROR" | "UNAUTHENTICATED" | "INVALID_PASSWORD" | "LOGIN_RATE_LIMITED" | "FEEDBACK_RATE_LIMITED" | "LINK_PARSE_RATE_LIMITED" | "ORIGIN_FORBIDDEN" | "NOT_FOUND" | "IMAGE_LIMIT_REACHED" | "INVALID_IMAGE" | "HEIC_NOT_SUPPORTED" | "PAYLOAD_TOO_LARGE" | "INVALID_BACKUP" | "BACKUP_VERSION_UNSUPPORTED" | "BACKUP_MISMATCH" | "MAP_NOT_CONFIGURED" | "MAP_UPSTREAM_ERROR" | "MAP_QUOTA_EXCEEDED" | "MAP_UPSTREAM_TIMEOUT" | "ROUTE_NO_RESULT" | "ROUTE_POINT_UNAVAILABLE" | "METHOD_NOT_ALLOWED" | "REQUEST_ERROR" | "INTERNAL_ERROR";
         /** ErrorDetail */
         ErrorDetail: {
             code: components["schemas"]["ErrorCode"];
@@ -1585,7 +1542,7 @@ export interface operations {
                     "application/octet-stream": Blob;
                 };
             };
-            /** @description A site session is required unless public demo mode is enabled */
+            /** @description A site session is required */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -1594,7 +1551,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Unknown SDK service path */
+            /** @description Unknown SDK endpoint or the proxy is disabled */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1612,7 +1569,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description Amap quota or frequency limit reached */
+            /** @description Amap quota or local proxy rate limit reached */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -2036,76 +1993,6 @@ export interface operations {
             };
             /** @description Unexpected server error */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getDjiAirspaceZones: {
-        parameters: {
-            query: {
-                west: number;
-                south: number;
-                east: number;
-                north: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DjiAirspaceZones"];
-                };
-            };
-            /** @description A site session is required unless public demo mode is enabled */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description The request contains invalid fields */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Unexpected server error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description DJI FlySafe returned an error */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description DJI FlySafe timed out */
-            504: {
                 headers: {
                     [name: string]: unknown;
                 };

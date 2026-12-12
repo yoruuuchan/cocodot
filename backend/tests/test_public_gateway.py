@@ -221,9 +221,12 @@ def test_demo_without_password_disables_credential_proxy_and_protects_private_da
         assert proxy.status_code == 404
         assert client.get(f"{API}/places").status_code == 401
         assert client.post(f"{API}/places", json={}).status_code == 401
-        assert client.post(
-            PARSE, json={"text": "地点：渡口"}, headers={"Origin": WEB_ORIGIN}
-        ).status_code == 200
+        assert (
+            client.post(
+                PARSE, json={"text": "地点：渡口"}, headers={"Origin": WEB_ORIGIN}
+            ).status_code
+            == 200
+        )
         assert client.post(f"{API}/auth/login", json={"password": PASSWORD}).status_code == 401
 
     monkeypatch.setenv("URBEX_PUBLIC_DEMO", "false")
