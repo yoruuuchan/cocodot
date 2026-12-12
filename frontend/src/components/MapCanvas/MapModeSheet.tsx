@@ -4,14 +4,12 @@ import { ChevronRight, X } from 'lucide-react';
 import type { MapLayerMode } from '../../api/types';
 import { glassHaptics } from '../../utils/glassHaptics';
 import { GLASS_SPRING } from '../../utils/glassOptics';
-import { AirspaceOverlayCheckbox } from './AirspaceOverlayCheckbox';
 
 interface MapModeSheetProps {
   open: boolean;
   mode: MapLayerMode;
   useLiveAmap: boolean;
-  airspaceOverlayEnabled: boolean;
-  onToggleAirspaceOverlay: () => void;
+  onOpenAirspaceReference: () => void;
   onSelect: (mode: MapLayerMode) => void;
   onClose: () => void;
   onOpenKeyGuide?: () => void;
@@ -81,14 +79,13 @@ function ModeThumbnail({ id }: { id: MapLayerMode }) {
 }
 
 /**
- * Apple Maps iOS 26 style bottom translucent sheet for selecting map modes (标准 / 路况 / 卫星).
+ * Translucent bottom sheet for selecting map display modes and opening flight airspace reference.
  */
 export function MapModeSheet({
   open,
   mode,
   useLiveAmap,
-  airspaceOverlayEnabled,
-  onToggleAirspaceOverlay,
+  onOpenAirspaceReference,
   onSelect,
   onClose,
   onOpenKeyGuide,
@@ -109,6 +106,8 @@ export function MapModeSheet({
           <motion.section
             className="am-map-mode-sheet"
             data-glass-tier="veil"
+            role="dialog"
+            aria-modal="true"
             aria-label="地图模式"
             initial={{ y: 42, opacity: 0, scale: 0.97 }}
             animate={{ y: 0, opacity: 1, scale: 1 }}
@@ -132,6 +131,7 @@ export function MapModeSheet({
             <div className="am-map-mode-grid">
               {MODES.map((item) => {
                 const selected = mode === item.id;
+                const needsAmapKey = !useLiveAmap && item.id !== 'vector';
                 return (
                   <button
                     key={item.id}
@@ -147,17 +147,50 @@ export function MapModeSheet({
                     <span className="am-map-mode-thumb">
                       <ModeThumbnail id={item.id} />
                     </span>
-                    <span className="am-map-mode-label">{item.label}</span>
+                    <span className="am-map-mode-label">
+                      {item.label}
+                      {needsAmapKey ? ' · 高德' : ''}
+                    </span>
                   </button>
                 );
               })}
             </div>
 
-            <AirspaceOverlayCheckbox
-              enabled={airspaceOverlayEnabled}
-              onToggle={onToggleAirspaceOverlay}
-              size="mobile"
-            />
+            <button
+              type="button"
+              className="map-airspace-option map-airspace-entry-btn"
+              onClick={() => {
+                glassHaptics.selection();
+                onClose();
+                onOpenAirspaceReference();
+              }}
+            >
+              <span className="map-airspace-icon-wrap" aria-hidden="true">
+                <svg
+                  className="map-airspace-drone-icon"
+                  width="21"
+                  height="21"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M9 9 6 6M15 9l3-3M9 15l-3 3m9-3 3 3" />
+                  <circle cx="5" cy="5" r="3" />
+                  <circle cx="19" cy="5" r="3" />
+                  <circle cx="5" cy="19" r="3" />
+                  <circle cx="19" cy="19" r="3" />
+                  <rect x="9" y="8" width="6" height="8" rx="3" />
+                </svg>
+              </span>
+              <span className="map-airspace-copy">
+                <span className="map-airspace-title">飞行空域参考</span>
+                <span className="map-airspace-sub">WGS-84 坐标与 UOM / DJI GEO 入口</span>
+              </span>
+              <ChevronRight size={16} strokeWidth={2} className="am-muted-chevron" />
+            </button>
 
             {!useLiveAmap && onOpenKeyGuide && (
               <div className="am-map-mode-foot">
@@ -169,7 +202,7 @@ export function MapModeSheet({
                     onOpenKeyGuide();
                   }}
                 >
-                  <span>接入高德地图</span>
+                  <span>配置高德 Key（支持卫星与路况）</span>
                   <ChevronRight size={13} strokeWidth={2} />
                 </button>
               </div>

@@ -55,6 +55,18 @@
   /* Minimum touch target */
   --hit-min: 44px;
 
+  /* Unified stacking scale */
+  --z-map: 1;
+  --z-controls: 20;
+  --z-sheet: 30;
+  --z-popover: 45;
+  --z-modal: 70;
+  --z-toast: 85;
+  --z-lightbox: 90;
+  --z-confirm: 120;
+  --z-fpv: 210;
+  --z-airspace: 230;
+
   /* Motion — aligned with GLASS Design System/tokens/motion.css */
   --spring-crisp-stiffness: 380;
   --spring-crisp-damping: 28;

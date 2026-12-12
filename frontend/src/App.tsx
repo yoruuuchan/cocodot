@@ -6,6 +6,7 @@ import {
   api,
   getFriendlyErrorMessage,
   isLocalFirstMode,
+  isLocationSettingsError,
   setUnauthorizedListener,
 } from './api/client';
 import { isNativeApp } from './local/amapKeys';
@@ -20,6 +21,7 @@ import type {
   PlaceFilters,
   PlaceStatus,
   PlaceSummary,
+  RouteDetail,
   RouteLocation,
   SavedRoute,
 } from './api/types';
@@ -69,6 +71,7 @@ import { formatNowHHMM, wgs84ToGcj02Display } from './utils/format';
 import { glassHaptics } from './utils/glassHaptics';
 import { getPreciseLocation, getQuickLocationSilent } from './utils/location';
 import type { LocationCardData } from './utils/locationCardCanvas';
+import { openAppSettings } from './utils/nativeBridge';
 import {
   clearRecentByScope,
   loadRecentPlaces,
@@ -132,9 +135,11 @@ export function App() {
     isLocalFirstMode() ? 'authenticated' : 'checking',
   );
 
-  // Core data
+  // Core data (separate full library vs active search/filter results for OPT-09)
   const [mapConfig, setMapConfig] = useState<MapConfig | null>(null);
-  const [places, setPlaces] = useState<PlaceSummary[]>([]);
+  const [allPlaces, setAllPlaces] = useState<PlaceSummary[]>([]);
+  const [allPlacesLoaded, setAllPlacesLoaded] = useState(false);
+  const [filteredPlaces, setFilteredPlaces] = useState<PlaceSummary[]>([]);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
   const [filterOptions, setFilterOptions] = useState<PlaceFilters>({ categories: [], tags: [], areas: [] });
   const [basket, setBasket] = useState<Basket>({ items: [], count: 0 });
@@ -249,11 +254,15 @@ export function App() {
     haptic?: 'drop' | 'snap' | 'selection';
   } | null>(null);
 
-  // Toasts
+  // Toasts & child back-stack handlers (CD-17)
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const mapRef = useRef<MapCameraHandle | null>(null);
   const listAbortRef = useRef<AbortController | null>(null);
   const detailAbortRef = useRef<AbortController | null>(null);
+  const lightboxBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const mapOverlayBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const routeBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const homeBackHandlerRef = useRef<(() => boolean) | null>(null);
 
   // Full-screen sheets that cover the map and carry no glass of their own: the engine sleeps
   // while any of them is open, and wakes on close. A sheet that does render glass (a confirm
@@ -281,14 +290,14 @@ export function App() {
     );
   }, [theme, prefs.glassEnabled]);
 
-  // Android native StatusBar icon tone: the native calls only follow the theme.
+  // Android native StatusBar icon tone: force light icons over dark theme and FPV dark backdrop (CD-23).
   useEffect(() => {
     if (!isNativeApp()) return;
     void StatusBar.setStyle({
-      style: theme === 'yoru' ? StatusBarStyle.Dark : StatusBarStyle.Light,
+      style: theme === 'yoru' || droneHudActive ? StatusBarStyle.Dark : StatusBarStyle.Light,
     }).catch(() => {});
     void StatusBar.setOverlaysWebView({ overlay: true }).catch(() => {});
-  }, [theme]);
+  }, [theme, droneHudActive]);
 
   // Optional silent geolocation on startup when enabled in Settings
   useEffect(() => {
@@ -343,6 +352,24 @@ export function App() {
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  const pushLocationFeedbackToast = useCallback(
+    (msg: string, tone: 'info' | 'error' = 'info', openSettings = false) => {
+      if (tone === 'error' && openSettings && isNativeApp()) {
+        pushToast(msg, {
+          tone: 'error',
+          durationMs: 6500,
+          actionLabel: '去设置',
+          onAction: () => {
+            void openAppSettings();
+          },
+        });
+        return;
+      }
+      pushToast(msg, { tone: tone === 'error' ? 'error' : 'info' });
+    },
+    [pushToast],
+  );
 
   const closeRouteExport = useCallback(() => {
     routeExportRequest.current?.abort();
@@ -399,19 +426,38 @@ export function App() {
     return () => window.clearTimeout(t);
   }, [searchText]);
 
+  const fetchAllPlaces = useCallback(async (): Promise<PlaceSummary[] | null> => {
+    try {
+      const res = await api.listPlaces({});
+      setAllPlaces(res.items);
+      setAllPlacesLoaded(true);
+      return res.items;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const fetchPlaces = useCallback(
     async (
       qVal = debouncedSearch,
       filtersVal = activeFilters,
+      options: { syncAll?: boolean } = {},
     ): Promise<PlaceSummary[] | null> => {
       listAbortRef.current?.abort();
       const controller = new AbortController();
       listAbortRef.current = controller;
       setLoadingPlaces(true);
+      const isUnfiltered = qVal.trim().length === 0 && countActiveFilters(filtersVal) === 0;
       try {
         const res = await api.listPlaces({ ...filtersVal, q: qVal }, controller.signal);
         if (controller.signal.aborted) return null;
-        setPlaces(res.items);
+        setFilteredPlaces(res.items);
+        if (isUnfiltered) {
+          setAllPlaces(res.items);
+          setAllPlacesLoaded(true);
+        } else if (options.syncAll) {
+          void fetchAllPlaces();
+        }
         return res.items;
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return null;
@@ -421,23 +467,28 @@ export function App() {
         if (!controller.signal.aborted) setLoadingPlaces(false);
       }
     },
-    [debouncedSearch, activeFilters, pushToast],
+    [debouncedSearch, activeFilters, fetchAllPlaces, pushToast],
   );
 
   const refreshMetadata = useCallback(async () => {
     try {
-      const [cfg, flt, bsk, library, routes] = await Promise.all([
+      const [cfg, flt, bsk, library, routes, allRes] = await Promise.all([
         api.getMapConfig(),
         api.getPlaceFilters(),
         api.getBasket(),
         api.listCollections(),
         api.listSavedRoutes().catch(() => [] as SavedRoute[]),
+        api.listPlaces({}).catch(() => null),
       ]);
       setMapConfig(cfg);
       setFilterOptions(flt);
       setBasket(bsk);
       setCollections(library);
       setSavedRoutes(routes);
+      if (allRes) {
+        setAllPlaces(allRes.items);
+        setAllPlacesLoaded(true);
+      }
     } catch (err) {
       pushToast(getFriendlyErrorMessage(err, '初始化地图配置失败'), { tone: 'error' });
     }
@@ -455,11 +506,11 @@ export function App() {
     void fetchPlaces(debouncedSearch, activeFilters);
   }, [authState, debouncedSearch, activeFilters, fetchPlaces]);
 
-  // Seed realistic multi-timeframe recent searches (today / this week / earlier) in local demo mode
+  // Seed realistic multi-timeframe recent views (today / this week / earlier) in local demo mode
   useEffect(() => {
-    if (authState !== 'authenticated' || !isLocalFirstMode() || places.length === 0) return;
-    setRecentPlaces(seedDemoRecentPlacesIfNeeded(places));
-  }, [authState, places]);
+    if (authState !== 'authenticated' || !isLocalFirstMode() || allPlaces.length === 0) return;
+    setRecentPlaces(seedDemoRecentPlacesIfNeeded(allPlaces));
+  }, [authState, allPlaces]);
 
   // Load detail & nearby for selected place
   const loadPlaceDetail = useCallback(
@@ -520,7 +571,8 @@ export function App() {
 
       if (options.fly !== false) {
         const target =
-          places.find((p) => p.id === placeId) ??
+          allPlaces.find((p) => p.id === placeId) ??
+          filteredPlaces.find((p) => p.id === placeId) ??
           basket.items.find((p) => p.id === placeId) ??
           nearbyPlaces.find((p) => p.id === placeId);
         if (target) {
@@ -537,7 +589,7 @@ export function App() {
         }
       }
     },
-    [loadPlaceDetail, places, basket.items, nearbyPlaces],
+    [loadPlaceDetail, allPlaces, filteredPlaces, basket.items, nearbyPlaces],
   );
 
   const resolveMyLocationSnapshot = useCallback(async (): Promise<LocationCardData> => {
@@ -623,9 +675,13 @@ export function App() {
       const snapshot = await resolveMyLocationSnapshot();
       setLocationShareCard(snapshot);
     } catch (err) {
-      pushToast(getFriendlyErrorMessage(err, '获取当前位置失败'), { tone: 'error' });
+      pushLocationFeedbackToast(
+        getFriendlyErrorMessage(err, '获取当前位置失败'),
+        'error',
+        isLocationSettingsError(err),
+      );
     }
-  }, [resolveMyLocationSnapshot, pushToast]);
+  }, [resolveMyLocationSnapshot, pushLocationFeedbackToast]);
 
   const handleCopyMyLocationName = useCallback(async (): Promise<boolean> => {
     try {
@@ -641,14 +697,18 @@ export function App() {
         return true;
       }
       glassHaptics.reject();
-      pushToast('复制失败，当前浏览器限制写入剪贴板', { tone: 'error' });
+      pushToast('复制失败，当前环境限制写入剪贴板', { tone: 'error' });
       return false;
     } catch (err) {
       glassHaptics.reject();
-      pushToast(getFriendlyErrorMessage(err, '获取当前位置失败'), { tone: 'error' });
+      pushLocationFeedbackToast(
+        getFriendlyErrorMessage(err, '获取当前位置失败'),
+        'error',
+        isLocationSettingsError(err),
+      );
       return false;
     }
-  }, [resolveMyLocationSnapshot, pushToast]);
+  }, [resolveMyLocationSnapshot, pushToast, pushLocationFeedbackToast]);
 
   const handleMarkMyLocation = useCallback(async () => {
     try {
@@ -670,17 +730,20 @@ export function App() {
       pushToast('已标记当前位置，可补充地点信息后保存', { tone: 'ok' });
     } catch (err) {
       glassHaptics.reject();
-      pushToast(getFriendlyErrorMessage(err, '定位失败，可直接点「地图选点」落针'), {
-        tone: 'error',
-      });
+      pushLocationFeedbackToast(
+        getFriendlyErrorMessage(err, '定位失败，可直接点「地图选点」落针'),
+        'error',
+        isLocationSettingsError(err),
+      );
     }
-  }, [pushToast]);
+  }, [pushToast, pushLocationFeedbackToast]);
 
   const handleSharePlaceSummary = useCallback(
     async (placeId: string, fallbackName: string) => {
       try {
         const target =
-          places.find((p) => p.id === placeId) ??
+          allPlaces.find((p) => p.id === placeId) ??
+          filteredPlaces.find((p) => p.id === placeId) ??
           basket.items.find((p) => p.id === placeId) ??
           (await api.getPlace(placeId));
         const res = await sharePlace(target);
@@ -693,7 +756,7 @@ export function App() {
         pushToast(getFriendlyErrorMessage(err, `分享「${fallbackName}」失败`), { tone: 'error' });
       }
     },
-    [places, basket.items, pushToast],
+    [allPlaces, filteredPlaces, basket.items, pushToast],
   );
 
   const handleDeleteSavedRoute = useCallback(
@@ -837,7 +900,7 @@ export function App() {
       const updated = await api.updatePlace(placeId, patch);
       setPlaceDetail(updated);
       await Promise.all([
-        fetchPlaces(),
+        fetchPlaces(debouncedSearch, activeFilters, { syncAll: true }),
         api.getPlaceFilters().then(setFilterOptions),
         api.getBasket().then(setBasket),
       ]);
@@ -869,7 +932,10 @@ export function App() {
     try {
       const refreshed = await api.getPlace(placeId);
       setPlaceDetail(refreshed);
-      await Promise.all([fetchPlaces(), api.getBasket().then(setBasket)]);
+      await Promise.all([
+        fetchPlaces(debouncedSearch, activeFilters, { syncAll: true }),
+        api.getBasket().then(setBasket),
+      ]);
     } catch {
       // ignore refresh error
     }
@@ -898,7 +964,10 @@ export function App() {
       } else if (lightboxIndex !== null && lightboxIndex >= refreshed.images.length) {
         setLightboxIndex(refreshed.images.length - 1);
       }
-      await Promise.all([fetchPlaces(), api.getBasket().then(setBasket)]);
+      await Promise.all([
+        fetchPlaces(debouncedSearch, activeFilters, { syncAll: true }),
+        api.getBasket().then(setBasket),
+      ]);
       glassHaptics.confirm();
       pushToast('已删除参考图，封面已同步更新', { tone: 'ok' });
     } catch (err) {
@@ -917,7 +986,7 @@ export function App() {
       setDraftPin(null);
       setPickedFormCoord(null);
       await Promise.all([
-        fetchPlaces(),
+        fetchPlaces(debouncedSearch, activeFilters, { syncAll: true }),
         api.getPlaceFilters().then(setFilterOptions),
         api.getBasket().then(setBasket),
       ]);
@@ -990,7 +1059,7 @@ export function App() {
       }
 
       await Promise.all([
-        fetchPlaces(),
+        fetchPlaces(debouncedSearch, activeFilters, { syncAll: true }),
         api.getPlaceFilters().then(setFilterOptions),
         api.getBasket().then(setBasket),
       ]);
@@ -1063,7 +1132,10 @@ export function App() {
           const updated = await api.updatePlace(relocatingPlace.id, { coordinate: coord });
           setPlaceDetail(updated);
           setSurface({ kind: 'detail', placeId: updated.id });
-          await Promise.all([fetchPlaces(), api.getBasket().then(setBasket)]);
+          await Promise.all([
+        fetchPlaces(debouncedSearch, activeFilters, { syncAll: true }),
+        api.getBasket().then(setBasket),
+      ]);
           mapRef.current?.flyTo(updated.amapCoordinate.lng, updated.amapCoordinate.lat);
           glassHaptics.confirm();
           pushToast(`已更新「${updated.name}」的位置`, { tone: 'ok' });
@@ -1122,7 +1194,60 @@ export function App() {
     );
   };
 
-  // Android hardware back button closes overlays gracefully before exiting app
+  const syncSavedRouteFromDetail = useCallback((detail: RouteDetail) => {
+    const summary: SavedRoute = {
+      id: detail.id,
+      name: detail.name,
+      draft: detail.draft,
+      completedStopIds: detail.completedStopIds,
+      createdAt: detail.createdAt,
+      updatedAt: detail.updatedAt,
+    };
+    setSavedRoutes((current) => {
+      const exists = current.some((item) => item.id === summary.id);
+      if (exists) {
+        return current.map((item) => (item.id === summary.id ? summary : item));
+      }
+      return [summary, ...current];
+    });
+  }, []);
+
+  const browseCollection = useCallback(
+    (collectionId: string) => {
+      const target = collections.find((c) => c.id === collectionId);
+      setSearchText('');
+      setDebouncedSearch('');
+      const nextFilters: ActiveFilters = { ...EMPTY_FILTERS, collectionId };
+      setActiveFilters(nextFilters);
+      setSurface({ kind: 'none' });
+      setPlaceDetail(null);
+      if (target) pushToast(`已筛选合集「${target.name}」`, { tone: 'info' });
+      void fetchPlaces('', nextFilters).then((list) => {
+        if (list && list.length > 0) mapRef.current?.fitPlaces(list);
+      });
+    },
+    [collections, fetchPlaces, pushToast],
+  );
+
+  // Unified Android hardware back-stack manager (CD-17)
+  const cancelActiveMapPick = useCallback(() => {
+    const onCancel = mapPicker.current?.cancel;
+    mapPicker.current = null;
+    setMapPickLabel(null);
+    onCancel?.();
+    setPickMode(false);
+    setRelocatingPlace(null);
+  }, []);
+
+  const closeRoutePanel = useCallback(() => {
+    mapPicker.current = null;
+    setMapPickLabel(null);
+    closeRouteExport();
+    setRouteOverlay(null);
+    void api.listSavedRoutes().then(setSavedRoutes).catch(() => {});
+    setSurface(isMobile ? { kind: 'none' } : { kind: 'basket' });
+  }, [closeRouteExport, isMobile]);
+
   const backStateRef = useRef({
     lightboxIndex,
     keyGuideOpen,
@@ -1132,8 +1257,12 @@ export function App() {
     settingsOpen,
     mobileAddOpen,
     filterOpen,
-    surfaceKind: surface.kind,
+    droneHudActive,
+    pickingActive: mapPickLabel !== null || pickMode,
+    surface,
     mobileHomeSnap,
+    closeRoutePanel,
+    cancelActiveMapPick,
   });
   backStateRef.current = {
     lightboxIndex,
@@ -1144,8 +1273,12 @@ export function App() {
     settingsOpen,
     mobileAddOpen,
     filterOpen,
-    surfaceKind: surface.kind,
+    droneHudActive,
+    pickingActive: mapPickLabel !== null || pickMode,
+    surface,
     mobileHomeSnap,
+    closeRoutePanel,
+    cancelActiveMapPick,
   };
 
   useEffect(() => {
@@ -1153,29 +1286,97 @@ export function App() {
     const handlePromise = CapApp.addListener('backButton', () => {
       const s = backStateRef.current;
       if (s.lightboxIndex !== null) {
-        setLightboxIndex(null);
-      } else if (s.keyGuideOpen) {
+        if (!lightboxBackHandlerRef.current?.()) {
+          setLightboxIndex(null);
+        }
+        return;
+      }
+      if (s.keyGuideOpen) {
         setKeyGuideOpen(false);
-      } else if (s.routeExportOpen) {
+        return;
+      }
+      if (s.routeExportOpen) {
         closeRouteExport();
-      } else if (s.locationShareOpen) {
+        return;
+      }
+      if (s.locationShareOpen) {
         setLocationShareCard(null);
-      } else if (s.feedbackOpen) {
+        return;
+      }
+      if (s.feedbackOpen) {
         setFeedbackOpen(false);
-      } else if (s.settingsOpen) {
-        setSettingsOpen(false);
-      } else if (s.mobileAddOpen) {
+        return;
+      }
+      if (s.settingsOpen) {
+        const settingsSubBack = document.querySelector<HTMLButtonElement>(
+          '.settings-modal .settings-back-btn',
+        );
+        if (settingsSubBack) {
+          settingsSubBack.click();
+        } else {
+          setSettingsOpen(false);
+        }
+        return;
+      }
+      if (s.mobileAddOpen) {
         setMobileAddOpen(false);
-      } else if (s.filterOpen) {
+        return;
+      }
+      if (s.filterOpen) {
         setFilterOpen(false);
-      } else if (s.surfaceKind !== 'none') {
+        return;
+      }
+      if (mapOverlayBackHandlerRef.current?.()) {
+        return;
+      }
+      if (s.droneHudActive) {
+        setDroneHudActive(false);
+        return;
+      }
+      if (s.pickingActive) {
+        s.cancelActiveMapPick();
+        return;
+      }
+      if (s.surface.kind === 'routes') {
+        if (!routeBackHandlerRef.current?.()) {
+          s.closeRoutePanel();
+        }
+        return;
+      }
+      if (s.surface.kind === 'edit') {
+        setPickMode(false);
+        setDraftPin(null);
+        setPickedFormCoord(null);
+        setSurface({ kind: 'detail', placeId: s.surface.place.id });
+        return;
+      }
+      if (s.surface.kind === 'create') {
+        setPickMode(false);
+        setDraftPin(null);
+        setPickedFormCoord(null);
+        setCreatePrefill(null);
+        setSurface({ kind: 'none' });
+        return;
+      }
+      if (s.surface.kind === 'library') {
+        mapPicker.current = null;
+        setMapPickLabel(null);
+        setSurface({ kind: 'none' });
+        return;
+      }
+      if (s.surface.kind !== 'none') {
         setSurface({ kind: 'none' });
         setPlaceDetail(null);
-      } else if (s.mobileHomeSnap !== 'collapsed') {
-        setMobileHomeSnap('collapsed');
-      } else {
-        void CapApp.exitApp();
+        return;
       }
+      if (homeBackHandlerRef.current?.()) {
+        return;
+      }
+      if (s.mobileHomeSnap !== 'collapsed') {
+        setMobileHomeSnap('collapsed');
+        return;
+      }
+      void CapApp.exitApp();
     });
     return () => {
       void handlePromise.then((listener) => listener.remove());
@@ -1267,23 +1468,26 @@ export function App() {
   }
 
   // Keep the active map point clear of the side panel and bottom sheet.
+  // OPT-04: preserve layer/locate capsule while actively picking a pin on mobile.
   const pickingOnMap = mapPickLabel !== null;
+  const isActivelyPicking = pickingOnMap || pickMode;
   const isHomeSurface = surface.kind === 'none';
   const desktopRightInset = !isMobile && !pickingOnMap && surface.kind !== 'none' ? 404 : 0;
   const mobileBottomInset =
-    isMobile && surface.kind === 'detail'
-      ? mobileDetailHeightPx
-      : isMobile && surface.kind === 'routes'
-        ? mobileRouteHeightPx
-        : isMobile && isHomeSurface
-          ? mobileHomeHeightPx
-          : 0;
+    isActivelyPicking
+      ? 0
+      : isMobile && surface.kind === 'detail'
+        ? mobileDetailHeightPx
+        : isMobile && surface.kind === 'routes'
+          ? mobileRouteHeightPx
+          : isMobile && isHomeSurface
+            ? mobileHomeHeightPx
+            : 0;
   const hideMobileMapControls =
-    pickingOnMap ||
-    (!isHomeSurface && surface.kind !== 'detail' && surface.kind !== 'routes') ||
-    (isHomeSurface && mobileHomeControlsHidden) ||
-    (surface.kind === 'detail' && mobileDetailControlsHidden) ||
-    (surface.kind === 'routes' && mobileRouteControlsHidden) ||
+    (!isActivelyPicking && !isHomeSurface && surface.kind !== 'detail' && surface.kind !== 'routes') ||
+    (!isActivelyPicking && isHomeSurface && mobileHomeControlsHidden) ||
+    (!isActivelyPicking && surface.kind === 'detail' && mobileDetailControlsHidden) ||
+    (!isActivelyPicking && surface.kind === 'routes' && mobileRouteControlsHidden) ||
     filterOpen ||
     mobileAddOpen ||
     settingsOpen ||
@@ -1320,10 +1524,10 @@ export function App() {
       <MapStage
         ref={mapRef}
         mapConfig={mapConfig}
-        places={places}
+        places={filteredPlaces}
         selectedPlaceId={selectedPlaceId}
         basketIds={basketIds}
-        pickMode={pickMode || pickingOnMap}
+        pickMode={isActivelyPicking}
         pickBannerText={
           mapPickLabel ?? (relocatingPlace
             ? `点击地图新位置，更新「${relocatingPlace.name}」坐标`
@@ -1336,14 +1540,17 @@ export function App() {
         isMobile={isMobile}
         rightInsetPx={desktopRightInset}
         bottomInsetPx={mobileBottomInset}
+        mobileControlsBottomPx={isActivelyPicking ? 28 : undefined}
         mobileHomeControls={
-          isHomeSurface
-            ? { transform: mobileHomeControlsTransform, opacity: mobileHomeControlsOpacity }
-            : surface.kind === 'detail'
-              ? { bottom: mobileDetailControlsBottom, opacity: mobileDetailControlsOpacity }
-              : surface.kind === 'routes'
-                ? { bottom: mobileRouteControlsBottom, opacity: mobileRouteControlsOpacity }
-                : undefined
+          isActivelyPicking
+            ? undefined
+            : isHomeSurface
+              ? { transform: mobileHomeControlsTransform, opacity: mobileHomeControlsOpacity }
+              : surface.kind === 'detail'
+                ? { bottom: mobileDetailControlsBottom, opacity: mobileDetailControlsOpacity }
+                : surface.kind === 'routes'
+                  ? { bottom: mobileRouteControlsBottom, opacity: mobileRouteControlsOpacity }
+                  : undefined
         }
         hideMobileControls={hideMobileMapControls}
         droneHudActive={droneHudActive}
@@ -1351,7 +1558,9 @@ export function App() {
         onExitDroneHud={() => setDroneHudActive(false)}
         onSelectPlace={(id) => {
           if (pickingOnMap) {
-            const point = places.find((place) => place.id === id);
+            const point =
+              filteredPlaces.find((place) => place.id === id) ??
+              allPlaces.find((place) => place.id === id);
             if (point) mapPick(point.amapCoordinate);
           } else {
             openPlaceDetail(id);
@@ -1373,29 +1582,24 @@ export function App() {
           }
         }}
         onMapPick={mapPick}
-        onCancelPickMode={() => {
-          const onCancel = mapPicker.current?.cancel;
-          stopMapPick();
-          onCancel?.();
-          setPickMode(false);
-          setRelocatingPlace(null);
-        }}
-        onLocateFeedback={(msg, tone) =>
-          pushToast(msg, { tone: tone === 'error' ? 'error' : 'info' })
-        }
+        onCancelPickMode={cancelActiveMapPick}
+        onLocateFeedback={pushLocationFeedbackToast}
         onUserLocationChange={(loc) => {
           setUserWgsCoord({ lng: loc.wgsLng, lat: loc.wgsLat });
         }}
         onOpenKeyGuide={() => setKeyGuideOpen(true)}
+        registerOverlayBackHandler={(handler) => {
+          mapOverlayBackHandlerRef.current = handler;
+        }}
       />
 
-      {/* Floating top controls — Desktop only; Mobile uses Apple Maps bottom sheet */}
+      {/* Floating top controls — Desktop only; Mobile uses bottom sheet */}
       {!isMobile && !pickingOnMap && !droneHudActive && (
         <FloatingControls
           isMobile={false}
           searchText={searchText}
           onSearchChange={setSearchText}
-          places={places}
+          places={filteredPlaces}
           loadingPlaces={loadingPlaces}
           activeFilterCount={activeFilterCount}
           filterOpen={filterOpen}
@@ -1425,7 +1629,7 @@ export function App() {
         />
       )}
 
-      {/* Apple Maps iOS 26 Mobile Home Sheet (图1 / 图3 / 图4 / 图6 / 图7 / 图8 / 图9) */}
+      {/* Mobile Home Bottom Sheet */}
       {isMobile && !pickingOnMap && !droneHudActive && surface.kind === 'none' && (
         <MobileHomeSheet
           hidden={mobileSettingsOpen}
@@ -1433,7 +1637,9 @@ export function App() {
           onSnapChange={setMobileHomeSnap}
           searchText={searchText}
           onSearchChange={setSearchText}
-          places={places}
+          places={allPlaces}
+          placesLoaded={allPlacesLoaded}
+          searchResults={filteredPlaces}
           loadingPlaces={loadingPlaces}
           activeFilterCount={activeFilterCount}
           onOpenFilter={() => setFilterOpen(true)}
@@ -1497,6 +1703,9 @@ export function App() {
           }}
           onVisualStateChange={updateMobileHomeVisual}
           onSettledHeightChange={setMobileHomeHeightPx}
+          registerBackHandler={(handler) => {
+            homeBackHandlerRef.current = handler;
+          }}
         />
       )}
 
@@ -1509,7 +1718,7 @@ export function App() {
             filters={filterOptions}
             collections={collections}
             value={activeFilters}
-            matchedCount={places.length}
+            matchedCount={filteredPlaces.length}
             onChange={setActiveFilters}
             onReset={() => setActiveFilters(EMPTY_FILTERS)}
             onChooseMapCenter={pickFilterCenter}
@@ -1559,6 +1768,7 @@ export function App() {
           onCopySuccess={(msg) => pushToast(msg, { tone: 'ok' })}
           userWgsCoord={userWgsCoord}
           collections={collections}
+          onSelectCollection={browseCollection}
           onOpenRoutes={() => {
             setMobileRouteSnap('half');
             setSurface({ kind: 'routes', initialView: 'edit' });
@@ -1622,7 +1832,7 @@ export function App() {
           mobileSnap={mobileRouteSnap}
           onMobileSnapChange={setMobileRouteSnap}
           onMobileVisualStateChange={updateMobileRouteVisual}
-          places={places}
+          places={allPlaces}
           collections={collections}
           basket={basket}
           allowPoiSearch={Boolean(mapConfig?.placeSearchAvailable)}
@@ -1646,13 +1856,14 @@ export function App() {
           onOpenExport={openLiveRouteExport}
           onCloseExport={closeRouteExport}
           onExportSavedRoute={handleShareSavedRoute}
-          onClose={() => {
-            stopMapPick();
-            closeRouteExport();
-            setRouteOverlay(null);
-            void api.listSavedRoutes().then(setSavedRoutes).catch(() => {});
-            setSurface(isMobile ? { kind: 'none' } : { kind: 'basket' });
+          onSavedRouteUpdated={syncSavedRouteFromDetail}
+          onSavedRouteDeleted={(id) =>
+            setSavedRoutes((current) => current.filter((route) => route.id !== id))
+          }
+          registerBackHandler={(handler) => {
+            routeBackHandlerRef.current = handler;
           }}
+          onClose={closeRoutePanel}
         />
       )}
       {surface.kind === 'library' && (
@@ -1673,18 +1884,7 @@ export function App() {
               }
             }
           }}
-          onBrowseCollection={(collectionId) => {
-            const target = collections.find((c) => c.id === collectionId);
-            setSearchText('');
-            setDebouncedSearch('');
-            const nextFilters: ActiveFilters = { ...EMPTY_FILTERS, collectionId };
-            setActiveFilters(nextFilters);
-            setSurface({ kind: 'none' });
-            if (target) pushToast(`已筛选合集「${target.name}」`, { tone: 'info' });
-            void fetchPlaces('', nextFilters).then((list) => {
-              if (list && list.length > 0) mapRef.current?.fitPlaces(list);
-            });
-          }}
+          onBrowseCollection={browseCollection}
           onPlanCollection={(collection) => void handlePlanFromCollection(collection)}
           onFocusCoordinate={focusCoordinate}
           onPickOnMap={(onPicked) => startMapPick('点击地图选择常用出发点', onPicked)}
@@ -1712,7 +1912,10 @@ export function App() {
               : undefined
           }
           onGeoJsonImported={async () => {
-            await Promise.all([fetchPlaces(), api.getPlaceFilters().then(setFilterOptions)]);
+            await Promise.all([
+              fetchPlaces(debouncedSearch, activeFilters, { syncAll: true }),
+              api.getPlaceFilters().then(setFilterOptions),
+            ]);
           }}
           onResetDemo={
             isLocalFirstMode()
@@ -1792,7 +1995,7 @@ export function App() {
           void api.getMapConfig().then((cfg) => {
             setMapConfig(cfg);
             pushToast(
-              cfg.sdk ? '已切换至高德 2.0 实时底图' : '已切换至开源免费真地图（免 Key）',
+              cfg.sdk ? '已切换至高德 2.0 实时底图' : '已切换至 OpenFreeMap 开源矢量底图',
               { tone: 'ok' },
             );
           });
@@ -1808,7 +2011,10 @@ export function App() {
           index={lightboxIndex}
           onIndexChange={setLightboxIndex}
           onClose={() => setLightboxIndex(null)}
-          onDelete={(imageId) => void handleDeleteImage(placeDetail.id, imageId)}
+          onDelete={(imageId) => handleDeleteImage(placeDetail.id, imageId)}
+          registerBackHandler={(handler) => {
+            lightboxBackHandlerRef.current = handler;
+          }}
         />
       )}
 

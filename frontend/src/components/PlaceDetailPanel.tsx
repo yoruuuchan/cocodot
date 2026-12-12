@@ -46,6 +46,8 @@ import {
   type PlaceDetail,
   type PlaceStatus,
 } from '../api/types';
+import { isNativeApp } from '../local/amapKeys';
+import { sanitizeExternalUrl } from '../local/urlSafety';
 import {
   formatAccessDate,
   formatCoordPair,
@@ -57,6 +59,7 @@ import {
 import { useAppPreferences } from '../utils/appPreferences';
 import { glassHaptics } from '../utils/glassHaptics';
 import { applyRubberBand, GLASS_SPRING } from '../utils/glassOptics';
+import { openExternalUrl } from '../utils/nativeBridge';
 import { buildExternalNavUrl, NAV_APP_LABELS } from '../utils/routes';
 import { copyTextToClipboard, sharePlace } from '../utils/sharing';
 import { useUserProfile } from '../utils/userProfile';
@@ -65,6 +68,35 @@ import { GlassConfirmDialog } from './glass/GlassConfirmDialog';
 import { GlassMenu } from './glass/GlassMenu';
 import { TextMorph } from './glass/TextMorph';
 import { LiquidGlassLayer } from './glass/LiquidGlassLayer';
+
+function isValidAccessInfoDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = match[3] ? Number(match[3]) : 1;
+  if (year < 1900 || year > 2100 || month < 1 || month > 12) return false;
+  if (match[3]) {
+    if (day < 1 || day > 31) return false;
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return (
+      date.getUTCFullYear() === year &&
+      date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day
+    );
+  }
+  return true;
+}
+
+function getTodayDateString(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+function getCurrentMonthString(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
 
 function haversineMeters(
   a: { lng: number; lat: number },
@@ -155,6 +187,7 @@ interface PlaceDetailPanelProps {
   onCopySuccess: (msg: string) => void;
   userWgsCoord?: { lng: number; lat: number } | null;
   collections?: PlaceCollection[];
+  onSelectCollection?: (collectionId: string) => void;
   onOpenRoutes: () => void;
 }
 
@@ -184,15 +217,19 @@ export function PlaceDetailPanel({
   onCopySuccess,
   userWgsCoord,
   collections = [],
+  onSelectCollection,
   onOpenRoutes,
 }: PlaceDetailPanelProps) {
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [accessMenuOpen, setAccessMenuOpen] = useState(false);
   const [accessDateDraft, setAccessDateDraft] = useState('');
+  const [accessDateError, setAccessDateError] = useState<string | null>(null);
   const [visitedPrompt, setVisitedPrompt] = useState(false);
   const [nearbyOpen, setNearbyOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [pendingDeleteImageId, setPendingDeleteImageId] = useState<string | null>(null);
+  const [deletingImage, setDeletingImage] = useState(false);
   const [viewportH, setViewportH] = useState(() =>
     typeof window !== 'undefined' ? window.innerHeight : 844,
   );
@@ -245,6 +282,8 @@ export function PlaceDetailPanel({
     setAccessMenuOpen(false);
     setVisitedPrompt(false);
     setConfirmDelete(false);
+    setPendingDeleteImageId(null);
+    setAccessDateError(null);
     setMobileScrolled(false);
     setAccessDateDraft(place?.accessInfoDate || '');
   }, [place?.id, place?.accessInfoDate]);
@@ -332,6 +371,12 @@ export function PlaceDetailPanel({
   if (!place && !loading) return null;
 
   const images = place?.images ?? [];
+  const safeLinks = place
+    ? place.links.flatMap((link) => {
+        const safeUrl = sanitizeExternalUrl(link.url);
+        return safeUrl ? [{ ...link, url: safeUrl }] : [];
+      })
+    : [];
   const remainingImageSlots = Math.max(0, 5 - images.length);
 
   const handleStatusPick = async (nextStatus: PlaceStatus) => {
@@ -341,7 +386,7 @@ export function PlaceDetailPanel({
     const shouldNudge =
       place.status !== 'visited' &&
       nextStatus === 'visited' &&
-      place.accessStatus !== 'unknown';
+      place.accessStatus === 'unknown';
     await onQuickPatch(place.id, { status: nextStatus });
     if (shouldNudge) {
       setVisitedPrompt(true);
@@ -351,15 +396,21 @@ export function PlaceDetailPanel({
   const handleAccessPick = async (nextAccess: AccessStatus) => {
     if (!place) return;
     if (nextAccess === 'unknown') {
+      setAccessDateError(null);
       setAccessMenuOpen(false);
       await onQuickPatch(place.id, { accessStatus: 'unknown', accessInfoDate: null });
       return;
     }
     const cleanDate = accessDateDraft.trim();
-    const validDate = /^\d{4}-\d{2}(-\d{2})?$/.test(cleanDate) ? cleanDate : null;
+    if (cleanDate && !isValidAccessInfoDate(cleanDate)) {
+      glassHaptics.reject();
+      setAccessDateError('请输入有效的公历日期，如 2026-12 或 2026-12-12');
+      return;
+    }
+    setAccessDateError(null);
     await onQuickPatch(place.id, {
       accessStatus: nextAccess,
-      accessInfoDate: validDate,
+      accessInfoDate: cleanDate || null,
     });
     setAccessMenuOpen(false);
   };
@@ -372,12 +423,18 @@ export function PlaceDetailPanel({
     const cleanDate = accessDateDraft.trim();
     const prevDate = (place.accessInfoDate || '').trim();
     if (place.accessStatus !== 'unknown' && cleanDate !== prevDate) {
-      const validDate = /^\d{4}-\d{2}(-\d{2})?$/.test(cleanDate) ? cleanDate : null;
+      if (cleanDate && !isValidAccessInfoDate(cleanDate)) {
+        glassHaptics.reject();
+        setAccessDateError('请输入有效的公历日期，如 2026-12 或 2026-12-12');
+        return;
+      }
+      setAccessDateError(null);
       await onQuickPatch(place.id, {
         accessStatus: place.accessStatus,
-        accessInfoDate: validDate,
+        accessInfoDate: cleanDate || null,
       });
     }
+    setAccessDateError(null);
     setAccessMenuOpen(false);
   };
 
@@ -398,6 +455,23 @@ export function PlaceDetailPanel({
       setDeleting(false);
       setConfirmDelete(false);
     }
+  };
+
+  const handleConfirmDeleteImage = async () => {
+    if (!place || !pendingDeleteImageId || deletingImage) return;
+    setDeletingImage(true);
+    try {
+      await onDeleteImage(place.id, pendingDeleteImageId);
+    } finally {
+      setDeletingImage(false);
+      setPendingDeleteImageId(null);
+    }
+  };
+
+  const handleOpenExternalLink = (event: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+    if (!isNativeApp()) return;
+    event.preventDefault();
+    void openExternalUrl(url);
   };
 
   const handleSheetPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -601,7 +675,7 @@ export function PlaceDetailPanel({
                       className="collage-thumb-del"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onDeleteImage(place.id, img.id);
+                        setPendingDeleteImageId(img.id);
                       }}
                       title="删除图片"
                       aria-label="删除图片"
@@ -733,15 +807,16 @@ export function PlaceDetailPanel({
             <span>链接</span>
           </div>
           <div className="detail-info-val">
-            {place.links.length > 0 ? (
+            {safeLinks.length > 0 ? (
               <div className="detail-links-list">
-                {place.links.map((link, idx) => (
+                {safeLinks.map((link, idx) => (
                   <a
                     key={`${link.url}-${idx}`}
                     href={link.url}
                     target="_blank"
                     rel="noreferrer noopener"
                     className="detail-link-row"
+                    onClick={(e) => handleOpenExternalLink(e, link.url)}
                   >
                     <ChevronRight size={13} strokeWidth={2} className="detail-link-chev" />
                     <span className="detail-link-title">
@@ -891,15 +966,43 @@ export function PlaceDetailPanel({
         <GlassMenu open={accessMenuOpen} className="inline-menu wide">
           <div className="inline-menu-head">能不能进与情报时间</div>
           <div className="inline-menu-date">
-            <label htmlFor="quick-access-date">情报时间（可选，如 2026-11）</label>
+            <div className="access-date-head">
+              <label htmlFor="quick-access-date">情报时间（可选）</label>
+              <div className="access-date-quick-pills">
+                <button
+                  type="button"
+                  className="access-date-pill"
+                  onClick={() => {
+                    setAccessDateDraft(getTodayDateString());
+                    setAccessDateError(null);
+                  }}
+                >
+                  今天
+                </button>
+                <button
+                  type="button"
+                  className="access-date-pill"
+                  onClick={() => {
+                    setAccessDateDraft(getCurrentMonthString());
+                    setAccessDateError(null);
+                  }}
+                >
+                  本月
+                </button>
+              </div>
+            </div>
             <input
               id="quick-access-date"
               type="text"
               className="ya-input"
               placeholder="YYYY-MM 或 YYYY-MM-DD"
               value={accessDateDraft}
-              onChange={(e) => setAccessDateDraft(e.target.value)}
+              onChange={(e) => {
+                setAccessDateDraft(e.target.value);
+                if (accessDateError) setAccessDateError(null);
+              }}
             />
+            {accessDateError && <div className="field-feedback error">{accessDateError}</div>}
           </div>
           {ACCESS_STATUS_ORDER.map((acc) => (
             <button
@@ -917,23 +1020,37 @@ export function PlaceDetailPanel({
     </div>
   ) : null;
 
-  // Delete confirmation modal
+  // Delete confirmation modals
   const deleteModal = (
-    <GlassConfirmDialog
-      open={Boolean(confirmDelete && place)}
-      title={place ? `删除「${place.name}」？` : '删除地点？'}
-      description="删除后地点会先移出地图和待规划，几秒内仍可以通过提示栏撤销恢复。"
-      confirmLabel="确认删除"
-      tone="danger"
-      busy={deleting}
-      onConfirm={handleConfirmDelete}
-      onCancel={() => {
-        if (!deleting) setConfirmDelete(false);
-      }}
-    />
+    <>
+      <GlassConfirmDialog
+        open={Boolean(confirmDelete && place)}
+        title={place ? `删除「${place.name}」？` : '删除地点？'}
+        description="删除后地点会先移出地图和待规划，几秒内仍可以通过提示栏撤销恢复。"
+        confirmLabel="确认删除"
+        tone="danger"
+        busy={deleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => {
+          if (!deleting) setConfirmDelete(false);
+        }}
+      />
+      <GlassConfirmDialog
+        open={pendingDeleteImageId !== null}
+        title="删除这张参考图？"
+        description="删除后无法恢复，若删除封面图将自动由下一张参考图接替封面。"
+        confirmLabel="确认删除"
+        tone="danger"
+        busy={deletingImage}
+        onConfirm={handleConfirmDeleteImage}
+        onCancel={() => {
+          if (!deletingImage) setPendingDeleteImageId(null);
+        }}
+      />
+    </>
   );
 
-  // ---------------- MOBILE APPLE MAPS BOTTOM SHEET (图11–图14 + 底部折叠浮窗) ----------------
+  // ---------------- MOBILE PLACE DETAIL BOTTOM SHEET ----------------
   if (isMobile) {
     const distanceFromUser =
       place && userWgsCoord ? haversineMeters(userWgsCoord, place.coordinate) : null;
@@ -1054,7 +1171,7 @@ export function PlaceDetailPanel({
             >
             {place ? (
               <div className="am-detail-body">
-                {/* 1. Centered Apple Maps Hero Header: Title -> Category + Address -> Status Pills */}
+                {/* 1. Centered Place Detail Hero Header: Title -> Category + Address -> Status Pills */}
                 <header className="am-place-hero">
                   <h2 className="am-place-title">{place.name}</h2>
                   {heroSubtitle && <p className="am-place-subtitle">{heroSubtitle}</p>}
@@ -1188,7 +1305,10 @@ export function PlaceDetailPanel({
                           aria-label="情报时间"
                           placeholder="可选，如 2026-12"
                           value={accessDateDraft}
-                          onChange={(e) => setAccessDateDraft(e.target.value)}
+                          onChange={(e) => {
+                            setAccessDateDraft(e.target.value);
+                            if (accessDateError) setAccessDateError(null);
+                          }}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') void handleAccessDone();
                           }}
@@ -1198,24 +1318,56 @@ export function PlaceDetailPanel({
                             type="button"
                             className="am-picker-clear"
                             aria-label="清空情报时间"
-                            onClick={() => setAccessDateDraft('')}
+                            onClick={() => {
+                              setAccessDateDraft('');
+                              setAccessDateError(null);
+                            }}
                           >
                             <X size={13} strokeWidth={2.2} />
                           </button>
                         )}
                       </label>
+                      <div className="access-date-quick-pills mobile">
+                        <button
+                          type="button"
+                          className="access-date-pill"
+                          onClick={() => {
+                            setAccessDateDraft(getTodayDateString());
+                            setAccessDateError(null);
+                          }}
+                        >
+                          今天
+                        </button>
+                        <button
+                          type="button"
+                          className="access-date-pill"
+                          onClick={() => {
+                            setAccessDateDraft(getCurrentMonthString());
+                            setAccessDateError(null);
+                          }}
+                        >
+                          本月
+                        </button>
+                      </div>
+                      {accessDateError && <div className="field-feedback error">{accessDateError}</div>}
                     </motion.div>
                   )}
                 </AnimatePresence>
 
                 {/* Unified Action Bar: Primary Nav + Secondary Route + Pin */}
                 <div className="am-place-actions">
-                  <a
-                    href={buildExternalNavUrl(prefs.navApp, place, prefs.defaultRouteMode) ?? '#'}
-                    target="_blank"
-                    rel="noreferrer noopener"
+                  <button
+                    type="button"
                     className="am-detail-primary-cta"
                     aria-label={`${NAV_APP_LABELS[prefs.navApp]}导航`}
+                    onClick={() => {
+                      const navUrl = buildExternalNavUrl(prefs.navApp, place, prefs.defaultRouteMode);
+                      if (navUrl) {
+                        void openExternalUrl(navUrl).catch(() => {
+                          onCopySuccess('无法拉起外部导航应用，请检查浏览器或地图应用权限');
+                        });
+                      }
+                    }}
                   >
                     <Navigation size={16} strokeWidth={2.2} aria-hidden="true" />
                     <span>导航</span>
@@ -1224,7 +1376,7 @@ export function PlaceDetailPanel({
                         · {formatDistance(distanceFromUser)}
                       </span>
                     )}
-                  </a>
+                  </button>
 
                   <button
                     type="button"
@@ -1384,17 +1536,18 @@ export function PlaceDetailPanel({
                       </div>
                     )}
 
-                    {place.links.length > 0 && (
+                    {safeLinks.length > 0 && (
                       <div className="am-info-item">
                         <span className="am-info-label">外部链接</span>
                         <div className="detail-links-list">
-                          {place.links.map((link, idx) => (
+                          {safeLinks.map((link, idx) => (
                             <a
                               key={`m-link-${link.url}-${idx}`}
                               href={link.url}
                               target="_blank"
                               rel="noreferrer noopener"
                               className="detail-link-row"
+                              onClick={(e) => handleOpenExternalLink(e, link.url)}
                             >
                               <span className="detail-link-title">
                                 {link.title
@@ -1417,14 +1570,24 @@ export function PlaceDetailPanel({
                             getPreferredCoord(place).lat,
                           )}
                         </span>
-                        <button
-                          type="button"
-                          className="am-coord-copy-btn"
-                          aria-label="复制坐标"
-                          onClick={() => copyPreferredCoord(place)}
-                        >
-                          复制
-                        </button>
+                        <div className="am-coord-actions">
+                          <button
+                            type="button"
+                            className="am-coord-copy-btn"
+                            aria-label="复制坐标"
+                            onClick={() => copyPreferredCoord(place)}
+                          >
+                            复制
+                          </button>
+                          <button
+                            type="button"
+                            className="am-coord-copy-btn"
+                            aria-label="在地图上改坐标"
+                            onClick={() => onRelocate(place)}
+                          >
+                            改坐标
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1438,13 +1601,31 @@ export function PlaceDetailPanel({
                     <div className="am-card am-grouped-list">
                       {matchedCollections.map((col) => (
                         <div key={col.id} className="am-list-row-wrap">
-                          <div className="am-list-row static">
-                            <CategoryBadge category={place.category} size={38} />
-                            <span className="am-list-main">
-                              <span className="am-list-title">{col.name}</span>
-                              <span className="am-list-sub">地点合集 · {col.placeIds.length} 个地点</span>
-                            </span>
-                          </div>
+                          {onSelectCollection ? (
+                            <button
+                              type="button"
+                              className="am-list-row"
+                              onClick={() => {
+                                glassHaptics.selection();
+                                onSelectCollection(col.id);
+                              }}
+                            >
+                              <CategoryBadge category={place.category} size={38} />
+                              <span className="am-list-main">
+                                <span className="am-list-title">{col.name}</span>
+                                <span className="am-list-sub">地点合集 · {col.placeIds.length} 个地点</span>
+                              </span>
+                              <ChevronRight size={16} strokeWidth={2} className="am-muted-chevron" aria-hidden="true" />
+                            </button>
+                          ) : (
+                            <div className="am-list-row static">
+                              <CategoryBadge category={place.category} size={38} />
+                              <span className="am-list-main">
+                                <span className="am-list-title">{col.name}</span>
+                                <span className="am-list-sub">地点合集 · {col.placeIds.length} 个地点</span>
+                              </span>
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>

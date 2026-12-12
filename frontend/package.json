@@ -24,8 +24,8 @@
     "@capacitor/status-bar": "^9.0.2",
     "@number-flow/react": "^0.6.2",
     "jszip": "^3.10.2",
-    "leaflet": "^1.9.4",
     "lucide-react": "^0.469.0",
+    "maplibre-gl": "^6.22.0",
     "motion": "^15.0.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
@@ -33,7 +33,6 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^9.1.1",
-    "@types/leaflet": "^1.9.23",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@types/three": "^0.187.0",

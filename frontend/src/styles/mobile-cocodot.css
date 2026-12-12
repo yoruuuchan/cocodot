@@ -1,5 +1,5 @@
 /* ============================================================
-   Apple Maps iOS 26 Mobile UI & Shared Modal / Category Styles
+   CocoDot Mobile UI & Shared Modal / Category Styles
    Harmonized with Mobile Design Spec v1 + GLASS Design System
    Supports both akari (light) and yoru (dark) themes cleanly.
    ============================================================ */
@@ -18,11 +18,11 @@
   --am-blue-soft: rgba(47, 110, 247, 0.12);
   --am-blue-soft-hover: rgba(47, 110, 247, 0.2);
 
-  /* Authoritative GLASS prism dispersion rim + zero-fog clear optical lens */
-  --am-ios-blue: #007aff;
-  --am-ios-pill-bg: rgba(0, 122, 255, 0.11);
-  --am-ios-pill-bg-active: rgba(0, 122, 255, 0.19);
-  --am-ios-add-bg: rgba(0, 122, 255, 0.12);
+  /* Brand primary blue + optical prism tokens */
+  --am-ios-blue: #2f6ef7;
+  --am-ios-pill-bg: rgba(47, 110, 247, 0.11);
+  --am-ios-pill-bg-active: rgba(47, 110, 247, 0.19);
+  --am-ios-add-bg: rgba(47, 110, 247, 0.12);
   --am-search-glass-bg: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.14) 0%,
@@ -63,16 +63,16 @@
 }
 
 [data-theme='yoru'] {
-  /* Authentic Apple Maps Neutral Graphite Dark Mode (zero navy cast) */
-  --am-blue: #0a84ff;
-  --am-blue-hover: #3399ff;
-  --am-blue-soft: rgba(10, 132, 255, 0.17);
-  --am-blue-soft-hover: rgba(10, 132, 255, 0.26);
+  /* Neutral Graphite Dark Mode (zero navy cast) */
+  --am-blue: #5c87ff;
+  --am-blue-hover: #7aa0ff;
+  --am-blue-soft: rgba(92, 135, 255, 0.17);
+  --am-blue-soft-hover: rgba(92, 135, 255, 0.26);
 
-  --am-ios-blue: #0a84ff;
-  --am-ios-pill-bg: rgba(10, 132, 255, 0.17);
-  --am-ios-pill-bg-active: rgba(10, 132, 255, 0.26);
-  --am-ios-add-bg: rgba(10, 132, 255, 0.17);
+  --am-ios-blue: #5c87ff;
+  --am-ios-pill-bg: rgba(92, 135, 255, 0.17);
+  --am-ios-pill-bg-active: rgba(92, 135, 255, 0.26);
+  --am-ios-add-bg: rgba(92, 135, 255, 0.17);
   --am-search-glass-bg: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.08) 0%,
@@ -260,7 +260,7 @@
   50% { opacity: 0.45; transform: scale(0.9); }
 }
 
-/* ==================== Shared Apple Maps Glass Close / Action Circles ==================== */
+/* ==================== Shared Glass Close / Action Circles ==================== */
 .am-circle-close,
 .am-circle-confirm {
   width: 36px;
@@ -619,14 +619,14 @@
   z-index: -1;
 }
 
-/* The header stays over the scroll container so its contents can pass behind the pill. */
+/* Smooth top fade behind floating search pill to prevent text clash while scrolling (OPT-09) */
 .am-home-sheet:not(.is-collapsed) .am-sheet-header-drag {
   border-radius: calc(var(--am-home-radius) - 1px) calc(var(--am-home-radius) - 1px) 0 0;
   background: linear-gradient(
     to bottom,
-    rgba(var(--am-sheet-rgb), calc(0.9 * var(--am-pill-reveal, 1) * var(--am-sheet-alpha, 1))) 0%,
-    rgba(var(--am-sheet-rgb), calc(0.45 * var(--am-pill-reveal, 1) * var(--am-sheet-alpha, 1))) 16%,
-    rgba(var(--am-sheet-rgb), 0) 28%,
+    rgba(var(--am-sheet-rgb), calc(0.94 * var(--am-pill-reveal, 1) * var(--am-sheet-alpha, 1))) 0%,
+    rgba(var(--am-sheet-rgb), calc(0.82 * var(--am-pill-reveal, 1) * var(--am-sheet-alpha, 1))) 52%,
+    rgba(var(--am-sheet-rgb), calc(0.36 * var(--am-pill-reveal, 1) * var(--am-sheet-alpha, 1))) 82%,
     rgba(var(--am-sheet-rgb), 0) 100%
   );
 }
@@ -694,7 +694,7 @@
   scale: calc(1 - 0.12 * var(--am-header-trim)) calc(1 - 0.1 * var(--am-header-trim));
 }
 
-/* True Liquid Glass floating search pill + custom uploadable avatar (1:1 Apple Maps iOS 26) */
+/* Liquid Glass floating search pill + settings action */
 .am-search-row {
   display: flex;
   align-items: center;
@@ -1030,7 +1030,7 @@
   padding: 0 4px;
 }
 
-/* Quick circles (1:1 Apple Maps 图1: 76px ice-blue + 添加 & pinned circles) */
+/* Quick circles (76px soft-blue + 添加 & pinned circles) */
 .am-quick-circles {
   display: flex;
   align-items: flex-start;
@@ -1096,7 +1096,7 @@
   text-align: center;
 }
 
-/* Home Sheet Apple Maps 1:1 Grouped List Card Polish */
+/* Home Sheet Grouped List Card Polish */
 .am-home-sheet .am-card {
   border-radius: 26px;
   border: none;
@@ -1471,7 +1471,7 @@
   padding: 4px 6px;
 }
 
-/* 你的路线清单 Horizontal Carousel (1:1 Apple Maps 你的指南 tall full-bleed cards) */
+/* Saved Routes Horizontal Carousel */
 .am-guide-carousel {
   display: flex;
   gap: 12px;
@@ -1532,7 +1532,7 @@
   margin-bottom: 54px;
 }
 
-/* Tall buttery-smooth white mist fade matching Apple Maps 图1/图2 */
+/* Tall smooth top mist fade for route cover cards */
 .am-guide-cover-fade {
   position: absolute;
   inset: 0;
@@ -2079,6 +2079,7 @@
 
 .am-chip {
   min-height: 34px;
+  max-width: 100%;
   padding: 6px 13px;
   border-radius: 999px;
   border: 1.5px solid transparent;
@@ -2091,11 +2092,19 @@
   align-items: center;
   gap: 5px;
   cursor: pointer;
+  overflow: hidden;
   transition:
     background var(--dur-fast) ease,
     border-color var(--dur-fast) ease,
     color var(--dur-fast) ease,
     transform var(--dur-tap) ease;
+}
+
+.am-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .am-chip:active {
@@ -2119,6 +2128,9 @@
 .am-flat-editor {
   margin: 0;
   padding: 16px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -2194,8 +2206,10 @@
 .am-flat-check-list {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   max-height: 260px;
   overflow-y: auto;
+  overflow-x: hidden;
   margin: 0 -16px;
   border-top: 1px solid var(--am-divider);
   border-bottom: 1px solid var(--am-divider);
@@ -2205,6 +2219,8 @@
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
   padding: 11px 16px;
   cursor: pointer;
 }
@@ -2506,11 +2522,11 @@
 }
 
 .am-edit-row.is-selected {
-  background: rgba(0, 122, 255, 0.055);
+  background: rgba(47, 110, 247, 0.055);
 }
 
 [data-theme='yoru'] .am-edit-row.is-selected {
-  background: rgba(10, 132, 255, 0.13);
+  background: rgba(92, 135, 255, 0.13);
 }
 
 .am-edit-delete-btn {
@@ -2621,19 +2637,20 @@
 .am-edit-check-circle.checked {
   border-color: var(--am-ios-blue);
   background: var(--am-ios-blue);
-  box-shadow: 0 3px 10px -2px rgba(0, 122, 255, 0.45);
+  box-shadow: 0 3px 10px -2px rgba(47, 110, 247, 0.45);
 }
 
 .am-edit-select-row-btn:active .am-edit-check-circle {
   transform: scale(0.9);
 }
 
-/* Bottom-right circular blue checkmark button matching 图3 */
+/* Bottom-right circular blue checkmark button */
 .am-edit-done-fab {
   position: absolute;
   right: 20px;
   bottom: max(18px, env(safe-area-inset-bottom));
   z-index: 40;
+  pointer-events: auto;
   width: 50px;
   height: 50px;
   border-radius: 50%;
@@ -2645,8 +2662,8 @@
   cursor: pointer;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.36),
-    0 10px 26px -6px rgba(0, 122, 255, 0.52),
-    0 2px 6px rgba(0, 122, 255, 0.24);
+    0 10px 26px -6px rgba(47, 110, 247, 0.52),
+    0 2px 6px rgba(47, 110, 247, 0.24);
   transition: transform var(--dur-tap) ease, filter var(--dur-fast) ease;
 }
 
@@ -2761,7 +2778,7 @@
   background: var(--am-ios-blue);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    0 8px 20px -5px rgba(0, 122, 255, 0.46);
+    0 8px 20px -5px rgba(47, 110, 247, 0.46);
 }
 
 .am-pin-section-head {
@@ -2835,7 +2852,7 @@
 .am-glass-dialog-scrim {
   position: fixed;
   inset: 0;
-  z-index: 88;
+  z-index: var(--z-confirm, 120);
   background: rgba(10, 15, 28, 0.28);
   display: grid;
   place-items: center;
@@ -2968,7 +2985,7 @@
   color: #ffffff;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    0 8px 18px -6px rgba(0, 122, 255, 0.48);
+    0 8px 18px -6px rgba(47, 110, 247, 0.48);
 }
 
 /* ==================== Mobile Add Place Sheet (图2) ==================== */
@@ -3218,7 +3235,7 @@
   min-width: 0;
 }
 
-/* ==================== Mobile Apple Maps Place Detail Sheet ==================== */
+/* ==================== Mobile Place Detail Sheet ==================== */
 .am-detail-sheet {
   --am-detail-dock: clamp(0, (var(--am-detail-lift) - var(--am-detail-collapsed-lift)) / var(--am-detail-dock-travel), 1);
   --am-detail-inset: calc(var(--am-detail-open-inset) + (var(--am-detail-floating-inset) - var(--am-detail-open-inset)) * (1 - var(--am-detail-dock)));
@@ -3791,7 +3808,7 @@
   color: var(--am-blue);
 }
 
-/* Centered Apple Maps iOS 26 Place Detail Hero Header */
+/* Centered Place Detail Hero Header */
 .am-place-hero {
   display: flex;
   flex-direction: column;
@@ -4537,6 +4554,13 @@
   gap: 10px;
 }
 
+.am-coord-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .am-coord-copy-btn {
   height: 30px;
   padding: 0 12px;
@@ -5045,7 +5069,7 @@
   to { transform: rotate(360deg); }
 }
 
-/* ==================== Open-Source Free Leaflet Real Map ==================== */
+/* ==================== Open-Source MapLibre + OpenFreeMap Vector Map ==================== */
 .open-map-host {
   position: absolute;
   inset: 0;
@@ -5054,15 +5078,15 @@
   background: var(--bg-base);
 }
 
-.open-map-host .leaflet-container {
+.open-map-host .maplibregl-map {
   background: #f0f0f0;
 }
 
-[data-theme='yoru'] .open-map-host .leaflet-container {
-  background: #2b2b2d;
+[data-theme='yoru'] .open-map-host .maplibregl-map {
+  background: #1a1b1f;
 }
 
-.open-map-host.picking .leaflet-container {
+.open-map-host.picking .maplibregl-canvas-container {
   cursor: crosshair !important;
 }
 
@@ -5073,9 +5097,35 @@
   z-index: 1;
 }
 
-.open-leaflet-div-icon {
-  background: transparent !important;
-  border: none !important;
+.open-map-host .maplibregl-ctrl-attrib {
+  font-size: 10.5px;
+  line-height: 1.35;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.8);
+  color: rgba(14, 21, 37, 0.76);
+}
+
+.open-map-host .maplibregl-ctrl-attrib a {
+  color: inherit;
+}
+
+[data-theme='yoru'] .open-map-host .maplibregl-ctrl-attrib {
+  background: rgba(14, 21, 37, 0.76);
+  color: rgba(230, 234, 246, 0.82);
+}
+
+@media (max-width: 859px) {
+  .open-map-host .maplibregl-ctrl-bottom-right {
+    top: max(8px, env(safe-area-inset-top));
+    left: 10px;
+    right: auto;
+    bottom: auto;
+  }
+
+  .open-map-host .maplibregl-ctrl-bottom-right .maplibregl-ctrl {
+    margin: 0;
+  }
 }
 
 .am-traffic-notice {
@@ -5876,7 +5926,7 @@
   }
 }
 
-/* ==================== Apple Maps iOS 26 Route Planner & Trip Sheet (图1 / 图2 / 图3) ==================== */
+/* ==================== Mobile Route Planner & Trip Sheet ==================== */
 .am-route-sheet {
   --am-route-dock: clamp(0, (var(--am-route-lift) - var(--am-route-collapsed-lift)) / var(--am-route-dock-travel), 1);
   --am-route-inset: calc(var(--am-route-open-inset) + (var(--am-route-floating-inset) - var(--am-route-open-inset)) * (1 - var(--am-route-dock)));
@@ -6096,7 +6146,7 @@
   pointer-events: none;
 }
 
-/* Centered Apple Maps Guide Hero (图2 / 图3) */
+/* Centered Route Guide Hero */
 .am-route-hero {
   position: relative;
   display: flex;
@@ -6246,6 +6296,8 @@
   border: 0;
   padding: 0;
   margin: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .am-route-group {
@@ -6941,6 +6993,28 @@
   gap: 8px;
 }
 
+.am-route-fallback-msg {
+  margin: 0;
+  font-size: 13px;
+  font-weight: var(--weight-regular);
+  line-height: 1.48;
+  color: var(--ink-2);
+  white-space: normal;
+  word-break: break-word;
+}
+
+.am-picker-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.am-picker-settings-btn {
+  flex-shrink: 0;
+}
+
 .am-route-recalc-btn {
   display: inline-flex;
   align-items: center;
@@ -7576,8 +7650,8 @@
 .settings-icon-opt.active .settings-icon-thumb {
   box-shadow:
     0 0 0 2px var(--am-card-bg, var(--bg-elevated)),
-    0 0 0 4.5px var(--am-ios-blue, #007aff),
-    0 4px 12px rgba(0, 122, 255, 0.22);
+    0 0 0 4.5px var(--am-ios-blue, #2f6ef7),
+    0 4px 12px rgba(47, 110, 247, 0.22);
 }
 
 .settings-icon-check {
@@ -7587,12 +7661,12 @@
   width: 19px;
   height: 19px;
   border-radius: 50%;
-  background: var(--am-ios-blue, #007aff);
+  background: var(--am-ios-blue, #2f6ef7);
   color: #ffffff;
   display: grid;
   place-items: center;
   border: 2px solid var(--am-card-bg, var(--bg-elevated));
-  box-shadow: 0 2px 5px rgba(0, 122, 255, 0.35);
+  box-shadow: 0 2px 5px rgba(47, 110, 247, 0.35);
 }
 
 .settings-icon-label {
@@ -7604,6 +7678,141 @@
 }
 
 .settings-icon-opt.active .settings-icon-label {
-  color: var(--am-ios-blue, #007aff);
+  color: var(--am-ios-blue, #2f6ef7);
   font-weight: 600;
+}
+
+/* ==================== Flight Airspace Reference Sheet (Compliant CD-21) ==================== */
+.am-airspace-scrim {
+  z-index: var(--z-airspace, 230);
+}
+
+.am-airspace-sheet {
+  width: min(440px, 100%);
+  max-height: min(86dvh, 620px);
+  display: flex;
+  flex-direction: column;
+  background: var(--am-sheet-solid);
+  border-radius: 26px;
+  box-shadow: inset 0 1px 0 var(--am-sheet-rim), var(--am-sheet-shadow);
+  overflow: hidden;
+}
+
+.am-airspace-sheet.mobile {
+  width: 100%;
+  max-width: 520px;
+  border-radius: 26px 26px 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.am-airspace-body {
+  padding: 0 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.am-airspace-coord-card {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.am-airspace-coord-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.am-airspace-coord-label {
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.am-airspace-crs-badge {
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--am-blue-soft);
+  color: var(--am-blue);
+  flex-shrink: 0;
+}
+
+.am-airspace-coord-value {
+  font-size: 15px;
+  font-weight: var(--weight-semibold);
+  color: var(--ink-1);
+  letter-spacing: 0.02em;
+  user-select: all;
+}
+
+.am-airspace-links {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.am-airspace-link-btn {
+  width: 100%;
+  border: none;
+  padding: 13px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.am-airspace-link-ico {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.am-airspace-link-ico.uom {
+  background: var(--am-blue-soft);
+  color: var(--am-blue);
+}
+
+.am-airspace-link-ico.geo {
+  background: var(--warning-100);
+  color: var(--warning-500);
+}
+
+.am-airspace-link-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.am-airspace-link-title {
+  font-size: 14.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--ink-1);
+}
+
+.am-airspace-link-sub {
+  font-size: 12px;
+  color: var(--ink-3);
+  line-height: 1.35;
+}
+
+.am-airspace-disclaimer {
+  margin: 2px 2px 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-3);
 }

@@ -6,19 +6,6 @@ export type AmapSdk = components['schemas']['AmapSdk'];
 export type BackupSummary = components['schemas']['BackupSummary'];
 export type Basket = components['schemas']['Basket'];
 export type CoordinateInput = components['schemas']['CoordinateInput'];
-/** @deprecated Temporary bridge shim until W2-B removes legacy DJI airspace overlays. */
-export interface DjiAirspaceZone {
-  id: string;
-  name: string;
-  type: number | null;
-  level: number | null;
-  color: string;
-  polygons: Array<Array<[number, number]>>;
-}
-/** @deprecated Temporary bridge shim until W2-B removes legacy DJI airspace overlays. */
-export interface DjiAirspaceZones {
-  zones: DjiAirspaceZone[];
-}
 export type ErrorCode = components['schemas']['ErrorCode'];
 export type ErrorDetail = components['schemas']['ErrorDetail'];
 export type ErrorField = components['schemas']['ErrorField'];
@@ -143,7 +130,7 @@ export interface LinkParseResult {
 }
 
 export const APP_NAME = 'CocoDot';
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = (import.meta.env.VITE_APP_VERSION as string | undefined) || '1.2.0';
 export const GITHUB_REPO_URL = 'https://github.com/yoruuuchan/urbex-route';
 export const GITHUB_RELEASES_API =
   'https://api.github.com/repos/yoruuuchan/urbex-route/releases/latest';

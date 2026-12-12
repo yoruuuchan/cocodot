@@ -5,6 +5,7 @@ import type { CoordinateInput, MapLayerMode } from '../../api/types';
 import { haversineMeters } from '../../local/coords';
 import { formatDistance } from '../../utils/format';
 import { glassHaptics } from '../../utils/glassHaptics';
+import { writeClipboardText } from '../../utils/nativeBridge';
 import type { MapCameraState } from './FallbackCanvasMap';
 import type { EarthDiveTelemetry } from './EarthDiveIntro';
 
@@ -13,7 +14,6 @@ interface DroneHudOverlayProps {
   isMoving: boolean;
   scaleLabel: string;
   mapLayerMode: MapLayerMode;
-  airspaceOverlayEnabled: boolean;
   theme: 'akari' | 'yoru';
   userWgsCoord?: { lng: number; lat: number } | null;
   diveActive?: boolean;
@@ -22,7 +22,7 @@ interface DroneHudOverlayProps {
   is3dBuildings?: boolean;
   onToggle3dView?: () => void;
   onToggleSatellite: () => void;
-  onToggleAirspace: () => void;
+  onOpenAirspaceReference: () => void;
   onDropPin: (coord: CoordinateInput) => void;
   onNotify: (message: string, tone?: 'info' | 'error') => void;
   onExit: () => void;
@@ -134,10 +134,8 @@ function formatLockingCoord(value: number, lockRatio: number, tickSeed: number):
 
 async function copyText(text: string): Promise<boolean> {
   try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
+    const ok = await writeClipboardText(text);
+    if (ok) return true;
   } catch {
     // fall through to textarea fallback
   }
@@ -161,7 +159,6 @@ export function DroneHudOverlay({
   isMoving,
   scaleLabel,
   mapLayerMode,
-  airspaceOverlayEnabled,
   theme,
   userWgsCoord,
   diveActive = false,
@@ -170,7 +167,7 @@ export function DroneHudOverlay({
   is3dBuildings = false,
   onToggle3dView,
   onToggleSatellite,
-  onToggleAirspace,
+  onOpenAirspaceReference,
   onDropPin,
   onNotify,
   onExit,
@@ -624,7 +621,7 @@ export function DroneHudOverlay({
         </div>
       </div>
 
-      {/* Upper telemetry rows: Left = ELRS / GPS, Right = DJI O3/O4 Link */}
+      {/* Upper telemetry rows: Left = RC / GPS, Right = Digital Video Link */}
       <div className={`fpv-osd-upper-grid fpv-boot-slot${showLinkCompass ? ' on' : ''}`} aria-hidden="true">
         <div className="fpv-osd-col left">
           <div className={`fpv-osd-line${isLowLq ? ' fpv-warn-text' : ''}`}>
@@ -652,7 +649,7 @@ export function DroneHudOverlay({
           </div>
           <div className="fpv-osd-line">
             <span className="fpv-osd-sub">5.8G CH4</span>
-            <span>{isDiving ? 'O4 AIR' : scaleLabel}</span>
+            <span>{isDiving ? 'FPV LINK' : scaleLabel}</span>
           </div>
         </div>
       </div>
@@ -802,12 +799,11 @@ export function DroneHudOverlay({
           </button>
           <button
             type="button"
-            className={`fpv-osd-btn ${airspaceOverlayEnabled ? 'active' : ''}`}
+            className="fpv-osd-btn"
             onClick={() => {
-              glassHaptics.toggle(!airspaceOverlayEnabled);
-              onToggleAirspace();
+              glassHaptics.selection();
+              onOpenAirspaceReference();
             }}
-            aria-pressed={airspaceOverlayEnabled}
           >
             <svg
               width="14"
@@ -827,7 +823,7 @@ export function DroneHudOverlay({
               <circle cx="19" cy="19" r="3" />
               <rect x="9" y="8" width="6" height="8" rx="3" />
             </svg>
-            <span>{airspaceOverlayEnabled ? '空域已开' : '叠加空域'}</span>
+            <span>空域参考</span>
           </button>
           <button type="button" className="fpv-osd-btn primary" onClick={handleDropPin}>
             <MapPin size={13} strokeWidth={2.1} />

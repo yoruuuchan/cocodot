@@ -39,8 +39,10 @@ import {
   type PlaceSummary,
   type SavedRoute,
 } from '../../api/types';
+import { isNativeApp } from '../../local/amapKeys';
 import { applyRubberBand, GLASS_SPRING } from '../../utils/glassOptics';
 import { fpvHaptics, glassHaptics } from '../../utils/glassHaptics';
+import { openExternalUrl } from '../../utils/nativeBridge';
 import { getRecentTimeBucket, type RecentPlaceEntry, type RecentTimeBucket } from '../../utils/recentSearches';
 import { useUserProfile } from '../../utils/userProfile';
 import { CategoryBadge } from '../CategoryBadge';
@@ -73,6 +75,8 @@ interface MobileHomeSheetProps {
   searchText: string;
   onSearchChange: (value: string) => void;
   places: PlaceSummary[];
+  placesLoaded?: boolean;
+  searchResults?: PlaceSummary[];
   loadingPlaces: boolean;
   activeFilterCount: number;
   onOpenFilter: () => void;
@@ -101,6 +105,18 @@ interface MobileHomeSheetProps {
   onActivateDroneHud?: () => void;
   onVisualStateChange?: (state: MobileHomeVisualState) => void;
   onSettledHeightChange?: (height: number) => void;
+  registerBackHandler?: (handler: (() => boolean) | null) => void;
+}
+
+function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^v/i, '').split('-')[0].split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, '').split('-')[0].split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i += 1) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -147,6 +163,8 @@ export function MobileHomeSheet({
   searchText,
   onSearchChange,
   places,
+  placesLoaded = false,
+  searchResults,
   loadingPlaces,
   activeFilterCount,
   onOpenFilter,
@@ -175,6 +193,7 @@ export function MobileHomeSheet({
   onActivateDroneHud,
   onVisualStateChange,
   onSettledHeightChange,
+  registerBackHandler,
 }: MobileHomeSheetProps) {
   const [subview, setSubview] = useState<HomeSubview>('home');
   const {
@@ -467,10 +486,10 @@ export function MobileHomeSheet({
   const activePlaceIds = useMemo(() => new Set(places.map((p) => p.id)), [places]);
   const validRecentPlaces = useMemo(
     () =>
-      activePlaceIds.size > 0
+      placesLoaded || activePlaceIds.size > 0
         ? recentPlaces.filter((entry) => activePlaceIds.has(entry.placeId))
         : recentPlaces,
-    [recentPlaces, activePlaceIds],
+    [recentPlaces, activePlaceIds, placesLoaded],
   );
 
   const pinnedPlaces = useMemo(() => {
@@ -776,10 +795,17 @@ export function MobileHomeSheet({
     ];
 
     return savedRoutes.map((route, idx) => {
-      const stopIds = route.draft.stopIds ?? [];
-      const stopCount = stopIds.length;
-      const doneCount = route.completedStopIds?.length ?? 0;
-      const stopCovers = stopIds
+      const rawStopIds = route.draft.stopIds ?? [];
+      const activeStopIds =
+        placesLoaded || activePlaceIds.size > 0
+          ? rawStopIds.filter((id) => activePlaceIds.has(id))
+          : rawStopIds;
+      const activeStopIdSet = new Set(activeStopIds);
+      const stopCount = activeStopIds.length;
+      const doneCount = (route.completedStopIds ?? []).filter((id) =>
+        activeStopIdSet.has(id),
+      ).length;
+      const stopCovers = activeStopIds
         .map((id) => placeCoverById.get(id))
         .filter((url): url is string => Boolean(url));
       const uniqueStopCover = stopCovers.find((url) => !usedCovers.has(url));
@@ -800,7 +826,7 @@ export function MobileHomeSheet({
         palette: palettes[idx % palettes.length],
       };
     });
-  }, [basketCover, savedRoutes, places, placeCoverById]);
+  }, [basketCover, savedRoutes, places, placeCoverById, activePlaceIds, placesLoaded]);
 
   const openRouteCardMenu = useCallback(
     (
@@ -981,7 +1007,7 @@ export function MobileHomeSheet({
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = (await response.json()) as { tag_name?: string; html_url?: string };
       const latest = (data.tag_name || '').replace(/^v/i, '');
-      if (!latest || latest === APP_VERSION) {
+      if (!latest || compareSemver(latest, APP_VERSION) <= 0) {
         onToast(`当前已是最新版本 v${APP_VERSION}`, 'ok');
       } else {
         onToast(`发现新版本 v${latest}，可前往 GitHub Releases 更新`, 'info');
@@ -1134,6 +1160,59 @@ export function MobileHomeSheet({
       </div>
     );
   };
+
+  // Register granular Android back-stack unwinding for home subviews, edit mode, menus & dialogs (CD-17)
+  const homeBackRef = useRef<() => boolean>(() => false);
+  homeBackRef.current = () => {
+    if (pendingDelete !== null) {
+      if (!deletingPending) setPendingDelete(null);
+      return true;
+    }
+    if (pinSheetOpen) {
+      setPinSheetOpen(false);
+      return true;
+    }
+    if (routeMenu || openMenuId || shareLocMenuOpen) {
+      setRouteMenu(null);
+      setOpenMenuId(null);
+      setShareLocMenuOpen(false);
+      return true;
+    }
+    if (multiSelectMode) {
+      setMultiSelectMode(false);
+      setSelectedEditIds(new Set());
+      return true;
+    }
+    if (editingSubview !== null) {
+      setEditingSubview(null);
+      return true;
+    }
+    if (subview === 'places-pinned' || subview === 'places-saved') {
+      setSubview('places');
+      return true;
+    }
+    if (subview !== 'home') {
+      setSubview('home');
+      return true;
+    }
+    if (searchText.trim().length > 0) {
+      onSearchChange('');
+      return true;
+    }
+    if (snap !== 'collapsed') {
+      onSnapChange('collapsed');
+      return true;
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    if (!registerBackHandler) return;
+    registerBackHandler(() => homeBackRef.current());
+    return () => registerBackHandler(null);
+  }, [registerBackHandler]);
+
+  const matchedSearchPlaces = searchResults ?? places;
 
   return (
     <section
@@ -1308,7 +1387,7 @@ export function MobileHomeSheet({
                     : subview === 'places-saved'
                       ? '已存地点'
                       : subview === 'recents'
-                        ? '最近搜索'
+                        ? '最近查看'
                         : '路线'}
               </h2>
             </div>
@@ -1464,13 +1543,13 @@ export function MobileHomeSheet({
               )}
             </div>
           ) : subview === 'recents' ? (
-            /* ==================== 图6：最近搜索完整页 ==================== */
+            /* ==================== 最近查看完整页 ==================== */
             <div className="am-subview-body">
               {validRecentPlaces.length === 0 ? (
                 places.length > 0 ? (
                   <div className="am-group-block">
                     <div className="am-group-head">
-                      <span>收藏地点（点击后将记录到最近搜索）</span>
+                      <span>收藏地点（查看后将记录到最近查看）</span>
                     </div>
                     <div className="am-card am-grouped-list">
                       {places.slice(0, 12).map((place) =>
@@ -1487,7 +1566,7 @@ export function MobileHomeSheet({
                   </div>
                 ) : (
                   <div className="am-card am-empty-card">
-                    还没有最近搜索记录。在顶部搜索或点击地图上的收藏地点后会自动记在这里。
+                    还没有最近查看记录。在顶部搜索或点击地图上的收藏地点后会自动记在这里。
                   </div>
                 )
               ) : (
@@ -1645,16 +1724,16 @@ export function MobileHomeSheet({
             /* ==================== Live Private Search Results ==================== */
             <div className="am-subview-body">
               <div className="am-group-head">
-                <span>收藏匹配 · {places.length}</span>
+                <span>收藏匹配 · {matchedSearchPlaces.length}</span>
                 <span className="am-muted-caption">仅搜索我的收藏</span>
               </div>
-              {places.length === 0 ? (
+              {matchedSearchPlaces.length === 0 ? (
                 <div className="am-card am-empty-card">
                   没有匹配的收藏地点。可以点「+ 添加」直接新增或粘贴链接。
                 </div>
               ) : (
                 <div className="am-card am-grouped-list">
-                  {places.slice(0, 15).map((place) =>
+                  {matchedSearchPlaces.slice(0, 15).map((place) =>
                     renderPlaceRow({
                       menuKey: `srch-${place.id}`,
                       placeId: place.id,
@@ -1711,7 +1790,7 @@ export function MobileHomeSheet({
                 </div>
               </section>
 
-              {/* 2. 最近搜索 > （图4 -> 图6 & 图7） */}
+              {/* 2. 最近查看 > */}
               <section className="am-section">
                 <button
                   type="button"
@@ -1721,12 +1800,12 @@ export function MobileHomeSheet({
                     setSubview('recents');
                   }}
                 >
-                  <span>最近搜索</span>
+                  <span>最近查看</span>
                   <ChevronRight size={17} strokeWidth={2.2} className="am-muted-chevron" />
                 </button>
 
                 {previewRecents.length === 0 ? (
-                  <div className="am-card am-empty-card">还没有收藏或搜索过的地点</div>
+                  <div className="am-card am-empty-card">还没有查看过的收藏地点</div>
                 ) : (
                   <div className="am-card am-grouped-list">
                     {previewRecents.map((entry) =>
@@ -1943,6 +2022,11 @@ export function MobileHomeSheet({
                     target="_blank"
                     rel="noreferrer noopener"
                     className="am-github-link"
+                    onClick={(e) => {
+                      if (!isNativeApp()) return;
+                      e.preventDefault();
+                      void openExternalUrl(GITHUB_REPO_URL);
+                    }}
                   >
                     <span>GitHub</span>
                     <ChevronRight size={13} strokeWidth={2.4} />

@@ -50,7 +50,7 @@ small {
   font-weight: var(--weight-caption);
 }
 
-:root .leaflet-container {
+:root .maplibregl-map {
   font-family: var(--font-ui);
   font-weight: var(--weight-caption);
 }

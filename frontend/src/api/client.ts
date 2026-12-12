@@ -12,7 +12,6 @@ import type {
   CollectionDraft,
   DepartureDraft,
   DeparturePoint,
-  DjiAirspaceZones,
   ErrorCode,
   ErrorField,
   ErrorResponse,
@@ -21,7 +20,6 @@ import type {
   GeoJsonImportResult,
   LinkExtractResult,
   LinkParseResult,
-  MapBoundsWgs84,
   MapConfig,
   NearbyPlaces,
   PlaceCreatePayload,
@@ -95,6 +93,35 @@ const FRIENDLY_ERROR_MESSAGES: Partial<Record<ErrorCode, string>> = {
   VALIDATION_ERROR: '部分字段格式不符合要求，请检查后重试',
 };
 
+const LOCATION_DISABLED_RE =
+  /location services are not enabled|location_mode|gps.*disabled|location.*disabled|provider.*disabled/i;
+const LOCATION_PERMISSION_RE =
+  /user denied|permission.*denied|location permission|not granted|定位权限未授予|定位权限不可用/i;
+const LOCATION_TIMEOUT_RE = /location.*timed?\s*out|position acquisition timed out|timeout expired/i;
+const LOCATION_UNAVAILABLE_RE =
+  /position unavailable|location unavailable|unable to retrieve location|failed to get location|os-plug-gloc/i;
+
+export function isLocationSettingsError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  return LOCATION_DISABLED_RE.test(msg) || LOCATION_PERMISSION_RE.test(msg);
+}
+
+function mapNativeLocationError(message: string): string | null {
+  if (LOCATION_DISABLED_RE.test(message)) {
+    return '系统定位服务未开启，请先在手机设置中打开位置信息';
+  }
+  if (LOCATION_PERMISSION_RE.test(message)) {
+    return '定位权限未授予，请在系统应用权限中开启位置权限，或在地图上选点';
+  }
+  if (LOCATION_TIMEOUT_RE.test(message)) {
+    return '获取当前位置超时，请到开阔处重试或在地图上选点';
+  }
+  if (LOCATION_UNAVAILABLE_RE.test(message)) {
+    return '设备定位暂时不可用，请确认系统定位已开启，或在地图上选点';
+  }
+  return null;
+}
+
 export function getFriendlyErrorMessage(err: unknown, fallback = '操作失败，请稍后重试'): string {
   if (err instanceof ApiClientError) {
     if (err.code === 'LOGIN_RATE_LIMITED' && err.retryAfterSeconds) {
@@ -110,6 +137,8 @@ export function getFriendlyErrorMessage(err: unknown, fallback = '操作失败�
     return FRIENDLY_ERROR_MESSAGES[err.code as ErrorCode] || err.message || fallback;
   }
   if (err instanceof Error && err.message) {
+    const mappedLocation = mapNativeLocationError(err.message);
+    if (mappedLocation) return mappedLocation;
     return err.message;
   }
   return fallback;
@@ -549,19 +578,6 @@ export const api = {
       return localStore.getMapConfig();
     }
     return request<MapConfig>('/api/v1/map/config');
-  },
-
-  getDjiAirspaceZones: (bounds: MapBoundsWgs84, signal?: AbortSignal) => {
-    const qs = toQueryString([
-      ['west', bounds.west],
-      ['south', bounds.south],
-      ['east', bounds.east],
-      ['north', bounds.north],
-    ]);
-    return request<DjiAirspaceZones>(`/api/v1/airspace/dji-zones${qs}`, {
-      signal,
-      suppressUnauthorized: isLocalFirstMode(),
-    });
   },
 
   searchPoi: (
