@@ -465,6 +465,9 @@ export function initLiquidGlassPointer(): void {
   if (enableRefract) {
     const tracked = new WeakSet<HTMLElement>();
     let pending = false;
+    let deferredAfterMotion = false;
+    const isGlassMotionActive = () =>
+      document.documentElement.dataset.glassMotion === 'true';
 
     const clearRefractionFromElement = (node: HTMLElement) => {
       if (node.dataset.lgFilter) {
@@ -475,6 +478,10 @@ export function initLiquidGlassPointer(): void {
     };
 
     const resizeObs = new ResizeObserver((entries) => {
+      if (isGlassMotionActive()) {
+        deferredAfterMotion = true;
+        return;
+      }
       for (const entry of entries) {
         if (entry.target instanceof HTMLElement) {
           if (!entry.target.matches(REFRACT_SELECTOR) || entry.target.matches(REFRACT_EXCLUSION_SELECTOR)) {
@@ -490,6 +497,10 @@ export function initLiquidGlassPointer(): void {
 
     const scan = () => {
       pending = false;
+      if (isGlassMotionActive()) {
+        deferredAfterMotion = true;
+        return;
+      }
       if (!isGlassEnabled()) {
         document.querySelectorAll<HTMLElement>('[data-lg-filter]').forEach((node) => {
           resizeObs.unobserve(node);
@@ -531,6 +542,11 @@ export function initLiquidGlassPointer(): void {
       subtree: true,
       attributes: true,
       attributeFilter: ['data-map-layer', 'data-glass-tier', 'data-glass-enabled'],
+    });
+    window.addEventListener('glass-motion-end', () => {
+      if (!deferredAfterMotion) return;
+      deferredAfterMotion = false;
+      scheduleScan();
     });
     scheduleScan();
   }
