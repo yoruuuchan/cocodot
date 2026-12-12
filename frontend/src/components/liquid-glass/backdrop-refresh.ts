@@ -1,45 +1,45 @@
-import { notifyGlassBackdropChanged } from './engine';
+import {
+  notifyGlassBackdropChanged,
+  notifyGlassMotion,
+  settleGlassMotion,
+} from './engine';
 
-const MOTION_INTERVAL = 1000 / 30;
 export const MAP_BACKDROP_SETTLE_DELAYS = [180, 450] as const;
 
-/** Sample motion at most 30 times a second, including the last update of a burst. */
+/**
+ * Coordinate backdrop refreshes with the E0 motion-freeze window:
+ * - While a sheet or map is moving (`move`), keep the WebGL2 glass engine paused instead of
+ *   re-drawing at 30 Hz. Sheet motion (`settleDelays.length === 0 && !sceneChanged`) also
+ *   enables Level-2 canvas degradation so moving hosts avoid GPU canvas compositing overhead.
+ * - On `settle`, release the motion window cleanly and perform the post-settle refresh(es).
+ */
 export function createGlassBackdropRefresh(settleDelays: readonly number[] = [], sceneChanged = false) {
-  let lastMotion = -Infinity;
-  let motionTimer: number | undefined;
   const settleTimers = new Set<number>();
+  const isSheetMotion = settleDelays.length === 0 && !sceneChanged;
 
   const cancelSettled = () => {
     for (const timer of settleTimers) window.clearTimeout(timer);
     settleTimers.clear();
   };
   const cancel = () => {
-    window.clearTimeout(motionTimer);
-    motionTimer = undefined;
-    lastMotion = -Infinity;
     cancelSettled();
-  };
-  const repaintMoving = () => {
-    motionTimer = undefined;
-    lastMotion = performance.now();
-    notifyGlassBackdropChanged({ sceneChanged });
   };
   const repaintSettled = () => notifyGlassBackdropChanged({ includeAround: true, sceneChanged });
 
   return {
     move: () => {
       cancelSettled();
-      const wait = MOTION_INTERVAL - (performance.now() - lastMotion);
-      if (wait <= 0) {
-        window.clearTimeout(motionTimer);
-        repaintMoving();
-      } else if (motionTimer === undefined) {
-        motionTimer = window.setTimeout(repaintMoving, Math.ceil(wait));
-      }
+      notifyGlassMotion({ degradeCanvas: isSheetMotion, sceneChanged });
     },
     settle: () => {
       cancel();
-      repaintSettled();
+      const handledByMotionRelease = settleGlassMotion({
+        sceneChanged,
+        includeAround: true,
+      });
+      if (!handledByMotionRelease) {
+        repaintSettled();
+      }
       for (const delay of settleDelays) {
         const timer = window.setTimeout(() => {
           settleTimers.delete(timer);

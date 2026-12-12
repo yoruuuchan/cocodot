@@ -327,12 +327,23 @@ let sharedSceneCanvas: HTMLCanvasElement | null = null
 let scrollBandCanvas: HTMLCanvasElement | null = null
 let scrollBandVersion = 0
 
+export type GlassPauseOptions = {
+  refreshShared?: boolean
+  invalidateBackdrops?: boolean
+  includeAround?: boolean
+}
+
+export type GlassMotionOptions = {
+  degradeCanvas?: boolean
+  sceneChanged?: boolean
+}
+
 export type GlassEngine = {
   add: (view: GlassView) => void
   remove: (view: GlassView) => void
   readonly paused: boolean
   readonly rafPending: boolean
-  setPaused: (paused: boolean) => void
+  setPaused: (paused: boolean, options?: GlassPauseOptions) => void
   notifyBackdropChanged: (options?: BackdropChangeOptions) => void
   /**
    * The canvas the page paints its scene into (the map's `canvas.amap-layer`), or null when there
@@ -3119,7 +3130,7 @@ function createEngine(initiallyPaused: boolean): GlassEngine | null {
     wake()
   }
 
-  const setPaused = (next: boolean) => {
+  const setPaused = (next: boolean, options?: GlassPauseOptions) => {
     if (paused === next) return
     paused = next
     if (paused) {
@@ -3137,9 +3148,20 @@ function createEngine(initiallyPaused: boolean): GlassEngine | null {
       }
       return
     }
-    for (const v of views) v.invalidateBackdrop?.()
-    // Waking may have let the page move on without telling: read the scene again.
-    sharedDirty = true
+    const refreshShared = options?.refreshShared ?? true
+    const invalidateBackdrops = options?.invalidateBackdrops ?? refreshShared
+    const includeAround = options?.includeAround ?? false
+    for (const v of views) {
+      if (invalidateBackdrops || !v.sharedActive) v.invalidateBackdrop?.()
+      if (includeAround) {
+        const around = mirrored.get(v)
+        if (around) around.due = true
+      }
+    }
+    // Only re-upload the shared map texture when the scene changed or no texture is cached yet.
+    if (refreshShared || !sharedScene.tex) {
+      sharedDirty = true
+    }
     invalidateAll()
   }
 
@@ -3507,16 +3529,252 @@ function createEngine(initiallyPaused: boolean): GlassEngine | null {
 }
 
 let engine: GlassEngine | null | undefined
-let enginePaused = false
+let externalPaused = false
+let motionPaused = false
+let canvasDegraded = false
+let pendingSceneChanged = false
+let pendingBackdropInvalidate = false
+let pendingIncludeAround = false
+let motionIdleTimer = 0
+let motionSettleTimer = 0
+let motionSettleRetries = 0
+let activeSheetDrag = false
+let motionListenersInstalled = false
+
+const MOTION_IDLE_MS = 180
+const MOTION_SETTLE_RELEASE_MS = 48
+const MOTION_MOVING_RETRY_MS = 60
+const MOTION_MAX_MOVING_RETRIES = 10
+const MOVING_SHEET_SELECTOR = '.am-home-sheet.is-moving, .am-detail-sheet.is-moving, .am-route-sheet.is-moving'
+const SHEET_HANDLE_SELECTOR = '.am-sheet-header-drag, .am-grabber-bar'
+const SHEET_INTERACTIVE_SELECTOR = 'button, input, a, textarea, select'
+const DRAG_THRESHOLD_PX = 4
+
+function isGlassGloballyEnabled(): boolean {
+  if (typeof document === 'undefined') return false
+  return document.documentElement.getAttribute('data-glass-enabled') !== 'false'
+}
+
+function setCanvasDegraded(next: boolean) {
+  const effective = next && isGlassGloballyEnabled()
+  if (canvasDegraded === effective) return
+  canvasDegraded = effective
+  if (typeof document === 'undefined') return
+  if (effective) document.documentElement.dataset.glassMotion = 'true'
+  else delete document.documentElement.dataset.glassMotion
+}
+
+function syncEnginePause(forceSharedRefresh: boolean) {
+  const nextPaused = externalPaused || motionPaused
+  if (!engine) return
+  if (nextPaused) {
+    engine.setPaused(true)
+    return
+  }
+  const refreshShared = forceSharedRefresh || pendingSceneChanged
+  const invalidateBackdrops = forceSharedRefresh || pendingBackdropInvalidate
+  const includeAround = pendingIncludeAround
+  pendingSceneChanged = false
+  pendingBackdropInvalidate = false
+  pendingIncludeAround = false
+  engine.setPaused(false, { refreshShared, invalidateBackdrops, includeAround })
+}
+
+function endGlassMotion() {
+  if (typeof window !== 'undefined') {
+    window.clearTimeout(motionIdleTimer)
+    window.clearTimeout(motionSettleTimer)
+  }
+  motionIdleTimer = 0
+  motionSettleTimer = 0
+  motionSettleRetries = 0
+  const wasDegraded = canvasDegraded
+  setCanvasDegraded(false)
+  if (motionPaused) {
+    motionPaused = false
+    syncEnginePause(false)
+  }
+  if (wasDegraded && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('glass-motion-end'))
+  }
+}
+
+function tryReleaseGlassMotion() {
+  motionIdleTimer = 0
+  if (activeSheetDrag) {
+    if (typeof window !== 'undefined') {
+      motionIdleTimer = window.setTimeout(tryReleaseGlassMotion, 320)
+    }
+    return
+  }
+  const sheetMoving = typeof document !== 'undefined' && document.querySelector(MOVING_SHEET_SELECTOR) !== null
+  if (sheetMoving && motionSettleRetries < MOTION_MAX_MOVING_RETRIES) {
+    motionSettleRetries += 1
+    if (typeof window !== 'undefined') {
+      motionIdleTimer = window.setTimeout(tryReleaseGlassMotion, MOTION_MOVING_RETRY_MS)
+    }
+    return
+  }
+  endGlassMotion()
+}
+
+/**
+ * E0 Probe B + Level-2 mitigation:
+ * Freeze the shared WebGL2 glass engine throughout sheet drag, spring settle, scroll,
+ * and map pan gestures; during sheet drag/settle (`degradeCanvas: true`), also hide glass
+ * `<canvas>` elements behind a lightweight translucent CSS fill so Chromium's compositor
+ * stops blending oversized GPU canvas layers over the moving sheet.
+ */
+export function notifyGlassMotion(options: GlassMotionOptions = {}) {
+  if (typeof window === 'undefined') return
+  if (!isGlassGloballyEnabled()) return
+  window.clearTimeout(motionSettleTimer)
+  motionSettleTimer = 0
+  motionSettleRetries = 0
+  if (options.sceneChanged) pendingSceneChanged = true
+  if (!motionPaused) {
+    motionPaused = true
+    syncEnginePause(false)
+  }
+  if (options.degradeCanvas) {
+    setCanvasDegraded(true)
+  }
+  window.clearTimeout(motionIdleTimer)
+  motionIdleTimer = window.setTimeout(tryReleaseGlassMotion, MOTION_IDLE_MS)
+}
+
+/**
+ * Signal that a motion burst (sheet spring settle or map pan) has reached rest.
+ * Returns true when an active motion window took ownership of the post-settle redraw.
+ */
+export function settleGlassMotion(options?: { sceneChanged?: boolean; includeAround?: boolean }): boolean {
+  if (options?.sceneChanged) pendingSceneChanged = true
+  if (options?.includeAround) pendingIncludeAround = true
+  if (!motionPaused && !canvasDegraded) return false
+  if (typeof window === 'undefined') {
+    endGlassMotion()
+    return true
+  }
+  pendingBackdropInvalidate = true
+  window.clearTimeout(motionSettleTimer)
+  motionSettleTimer = window.setTimeout(() => {
+    motionSettleTimer = 0
+    tryReleaseGlassMotion()
+  }, MOTION_SETTLE_RELEASE_MS)
+  return true
+}
+
+/** Whether the shared glass engine is currently paused (either externally or by active motion). */
+export function isGlassEnginePaused(): boolean {
+  return externalPaused || motionPaused
+}
+
+function installGlassMotionListeners() {
+  if (motionListenersInstalled || typeof window === 'undefined') return
+  motionListenersInstalled = true
+
+  let touchOrigin: { x: number; y: number; onSheetHandle: boolean } | null = null
+
+  const onTouchStart = (e: TouchEvent) => {
+    if (!isGlassGloballyEnabled()) return
+    const first = e.touches[0]
+    if (!first) return
+    const target = e.target instanceof Element ? e.target : null
+    const onSheetHandle =
+      Boolean(target?.closest(SHEET_HANDLE_SELECTOR)) &&
+      !target?.closest(SHEET_INTERACTIVE_SELECTOR)
+    touchOrigin = { x: first.clientX, y: first.clientY, onSheetHandle }
+    if (onSheetHandle) {
+      activeSheetDrag = true
+      notifyGlassMotion({ degradeCanvas: false })
+    }
+  }
+
+  const onTouchMove = (e: TouchEvent) => {
+    if (!isGlassGloballyEnabled()) return
+    const first = e.touches[0]
+    if (!first) return
+    if (activeSheetDrag || touchOrigin?.onSheetHandle) {
+      activeSheetDrag = true
+      notifyGlassMotion({ degradeCanvas: true })
+      return
+    }
+    if (touchOrigin) {
+      const moved =
+        Math.abs(first.clientX - touchOrigin.x) >= DRAG_THRESHOLD_PX ||
+        Math.abs(first.clientY - touchOrigin.y) >= DRAG_THRESHOLD_PX
+      if (moved) {
+        notifyGlassMotion({ degradeCanvas: false })
+      }
+    }
+  }
+
+  const releasePointer = () => {
+    touchOrigin = null
+    if (!activeSheetDrag) return
+    activeSheetDrag = false
+    if (motionPaused) {
+      window.clearTimeout(motionIdleTimer)
+      motionIdleTimer = window.setTimeout(tryReleaseGlassMotion, MOTION_IDLE_MS)
+    }
+  }
+
+  const onPointerDown = (e: PointerEvent) => {
+    if (e.pointerType === 'touch' || !isGlassGloballyEnabled()) return
+    if (!e.isPrimary || e.button !== 0) return
+    const target = e.target instanceof Element ? e.target : null
+    const onSheetHandle =
+      Boolean(target?.closest(SHEET_HANDLE_SELECTOR)) &&
+      !target?.closest(SHEET_INTERACTIVE_SELECTOR)
+    if (onSheetHandle) {
+      activeSheetDrag = true
+      notifyGlassMotion({ degradeCanvas: false })
+    }
+  }
+
+  const onScroll = () => {
+    if (!isGlassGloballyEnabled()) return
+    notifyGlassMotion({ degradeCanvas: false })
+  }
+
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'hidden') {
+      activeSheetDrag = false
+      touchOrigin = null
+    }
+  }
+
+  window.addEventListener('touchstart', onTouchStart, { capture: true, passive: true })
+  window.addEventListener('touchmove', onTouchMove, { capture: true, passive: true })
+  window.addEventListener('touchend', releasePointer, { capture: true, passive: true })
+  window.addEventListener('touchcancel', releasePointer, { capture: true, passive: true })
+  window.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true })
+  window.addEventListener('pointerup', releasePointer, { capture: true, passive: true })
+  window.addEventListener('pointercancel', releasePointer, { capture: true, passive: true })
+  window.addEventListener('blur', releasePointer, { passive: true })
+  window.addEventListener('scroll', onScroll, { capture: true, passive: true })
+  document.addEventListener('visibilitychange', onVisibilityChange)
+}
 
 /** Pause the shared engine even if its first view has yet to mount. */
 export function setGlassEnginePaused(paused: boolean) {
-  enginePaused = paused
-  engine?.setPaused(paused)
+  externalPaused = paused
+  if (paused) {
+    setCanvasDegraded(false)
+    syncEnginePause(false)
+  } else {
+    syncEnginePause(true)
+  }
 }
 
 /** Refresh an existing engine when the scene changes without resizing the glass. */
 export function notifyGlassBackdropChanged(options?: BackdropChangeOptions) {
+  if (motionPaused) {
+    pendingBackdropInvalidate = true
+    if (options?.sceneChanged) pendingSceneChanged = true
+    if (options?.includeAround) pendingIncludeAround = true
+    return
+  }
   engine?.notifyBackdropChanged(options)
 }
 
@@ -3531,13 +3789,18 @@ export function setGlassSharedSceneCanvas(canvas: HTMLCanvasElement | null) {
   engine?.setSharedSceneCanvas(canvas)
 }
 
-/** Draw glass that reads the shared scene again, where it moved but the page did not (no engine made yet: nothing to do). */
+/**
+ * Called frame-by-frame while a bottom sheet translates over the map.
+ * Per E0 Probe B + Level-2 findings, freeze WebGL2 redraws and degrade moving glass canvases
+ * until the sheet settles rather than re-shading every frame of the drag/spring curve.
+ */
 export function wakeGlassSharedRedraw() {
-  engine?.wakeSharedRedraw()
+  notifyGlassMotion({ degradeCanvas: true })
 }
 
 /** Draw every glass again from the textures it has (a scroll moved what the glass reads). */
 export function wakeGlassRedraw() {
+  if (externalPaused || motionPaused) return
   engine?.wakeRedraw()
 }
 
@@ -3555,15 +3818,23 @@ export function setGlassScrollBand(canvas: HTMLCanvasElement | null, version: nu
 if (typeof window !== 'undefined') {
   Object.defineProperty(window, '__glassDebug', {
     configurable: true,
-    get: () => ({ ...glassDebugCounts, rafPending: engine?.rafPending ?? false, paused: enginePaused }),
+    get: () => ({
+      ...glassDebugCounts,
+      rafPending: engine?.rafPending ?? false,
+      paused: externalPaused || motionPaused,
+      externalPaused,
+      motionPaused,
+      canvasDegraded,
+    }),
   })
 }
 
 /** The shared engine (created on first use, client only). `null` = no WebGL2: use the CSS look. */
 export function getGlassEngine(): GlassEngine | null {
   if (typeof window === 'undefined') return null
+  installGlassMotionListeners()
   if (engine === undefined) {
-    engine = createEngine(enginePaused)
+    engine = createEngine(externalPaused || motionPaused)
     if (engine && sharedSceneCanvas) engine.setSharedSceneCanvas(sharedSceneCanvas)
   }
   return engine

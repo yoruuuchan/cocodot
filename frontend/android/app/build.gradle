@@ -13,8 +13,9 @@ android {
     defaultConfig {
         applicationId "dev.yoruandakari.urbexroute"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 2
-        versionName "1.1.0"
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 3
+        versionName "1.2.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -27,6 +28,16 @@ android {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
+    }
+}
+
+def frontendPackageJson = file('../../package.json')
+if (frontendPackageJson.exists()) {
+    def pkg = new groovy.json.JsonSlurper().parseText(frontendPackageJson.getText('UTF-8'))
+    if (pkg?.version && pkg.version.toString() != android.defaultConfig.versionName) {
+        throw new GradleException(
+            "Android versionName (${android.defaultConfig.versionName}) must match frontend/package.json (${pkg.version})"
+        )
     }
 }
 

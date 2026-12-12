@@ -7,7 +7,7 @@
 // the scroll (repainted when the glass nears the end of it), so any length keeps reading the band.
 
 import { drawDom } from './dom-snapshot'
-import { setGlassScrollBand } from './engine'
+import { isGlassEnginePaused, setGlassScrollBand } from './engine'
 
 export type ScrollBandFrame = { canvasLeft: number; canvasTop: number; width: number; height: number }
 export type ScrollBandPlan = {
@@ -179,6 +179,8 @@ export function createScrollBand(options: {
      * the paint, or the glass outside the band). A new band is painted here, at most once.
      */
     look(frame: ScrollBandFrame, scrollTop: number): ScrollBandPlan | null {
+      // Do not capture DOM or blur map textures while the glass engine is frozen during motion/scroll.
+      if (isGlassEnginePaused()) return null
       const target = options.scroll()
       if (!target) return null
       if (target !== el) attach(target)

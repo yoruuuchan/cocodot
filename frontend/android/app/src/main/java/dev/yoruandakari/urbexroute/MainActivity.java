@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(GlassHapticsPlugin.class);
         registerPlugin(AppIconPlugin.class);
+        registerPlugin(CocoDotNativePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
     }
