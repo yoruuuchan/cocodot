@@ -12,7 +12,7 @@ import type {
 import { ApiClientError } from '../api/client';
 import { hasLocalAmapJsKey, isNativeApp, loadLocalAmapConfig } from './amapKeys';
 import { loadAmapSdk } from './amapSdk';
-import { gcj02ToWgs84, haversineMeters, toAmapGcj02 } from './coords';
+import { gcj02ToWgs84, haversineMeters, isValidWgs84, toAmapGcj02 } from './coords';
 
 async function getJson(url: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
   if (isNativeApp()) {
@@ -54,22 +54,200 @@ function asNonEmptyString(val: unknown): string | null {
 function parseAmapLocation(raw: unknown): { lng: number; lat: number } | null {
   if (typeof raw !== 'string') return null;
   const parts = raw.split(',').map((s) => Number(s.trim()));
-  if (parts.length !== 2 || !Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) {
+  if (parts.length !== 2 || !isValidWgs84(parts[0], parts[1])) {
     return null;
   }
   return { lng: parts[0], lat: parts[1] };
 }
 
-export async function searchPoiDirect(
+function parseAmapJsLocation(raw: unknown): { lng: number; lat: number } | null {
+  if (!raw) return null;
+  if (typeof raw === 'string') return parseAmapLocation(raw);
+  if (typeof raw === 'object') {
+    const candidate = raw as {
+      getLng?: () => unknown;
+      getLat?: () => unknown;
+      lng?: unknown;
+      lat?: unknown;
+    };
+    const rawLng = typeof candidate.getLng === 'function' ? candidate.getLng() : candidate.lng;
+    const rawLat = typeof candidate.getLat === 'function' ? candidate.getLat() : candidate.lat;
+    const lng = typeof rawLng === 'number' ? rawLng : Number(rawLng);
+    const lat = typeof rawLat === 'number' ? rawLat : Number(rawLat);
+    if (isValidWgs84(lng, lat)) {
+      return { lng, lat };
+    }
+  }
+  return null;
+}
+
+function isAbortError(err: unknown): boolean {
+  return (
+    (typeof DOMException !== 'undefined' && err instanceof DOMException && err.name === 'AbortError') ||
+    (err instanceof Error && err.name === 'AbortError')
+  );
+}
+
+function extractAmapErrorInfo(result: unknown): string {
+  if (typeof result === 'string') return result.trim();
+  if (result && typeof result === 'object') {
+    const record = result as Record<string, unknown>;
+    for (const field of ['info', 'message', 'status']) {
+      if (typeof record[field] === 'string' && record[field].trim()) {
+        return record[field].trim();
+      }
+    }
+  }
+  return '';
+}
+
+function mapAmapJsPoiError(result: unknown): ApiClientError {
+  const info = extractAmapErrorInfo(result);
+  const upper = info.toUpperCase();
+  if (upper.includes('INVALID_USER_SCODE')) {
+    return new ApiClientError(
+      502,
+      'MAP_UPSTREAM_ERROR',
+      '高德安全密钥无效或与 JS Key 不匹配，请检查高德地图 Key 设置',
+    );
+  }
+  if (upper.includes('INVALID_USER_KEY') || upper.includes('USERKEY_PLAT_NOMATCH')) {
+    return new ApiClientError(
+      502,
+      'MAP_UPSTREAM_ERROR',
+      '高德 Web 端 JS Key 无效或类型不匹配，请检查高德地图 Key 设置',
+    );
+  }
+  if (upper.includes('OVER_QUOTA') || upper.includes('QPS') || upper.includes('LIMIT')) {
+    return new ApiClientError(
+      429,
+      'MAP_QUOTA_EXCEEDED',
+      '高德地点搜索调用次数或并发超限，请稍后再试',
+    );
+  }
+  return new ApiClientError(
+    502,
+    'MAP_UPSTREAM_ERROR',
+    info ? `高德地点搜索失败（${info}）` : '高德地点搜索失败，请稍后重试',
+  );
+}
+
+export async function searchPoiViaJsSdk(
+  sdk: AmapSdk,
   params: { q: string; region?: string; page?: number; pageSize?: number },
   signal?: AbortSignal,
 ): Promise<PoiPage> {
-  const { webServiceKey } = loadLocalAmapConfig();
+  signal?.throwIfAborted();
+  let amap: any;
+  try {
+    amap = await loadAmapSdk(sdk);
+  } catch (err) {
+    if (isAbortError(err) || err instanceof ApiClientError) throw err;
+    const message = err instanceof Error && err.message ? err.message : '高德 JS SDK 加载失败';
+    throw new ApiClientError(502, 'MAP_UPSTREAM_ERROR', message);
+  }
+  signal?.throwIfAborted();
+
+  await waitForAmap<void>(
+    (complete) => amap.plugin('AMap.PlaceSearch', complete),
+    signal,
+    () => new ApiClientError(504, 'MAP_UPSTREAM_TIMEOUT', '高德地点搜索插件加载超时，请稍后重试'),
+  );
+  signal?.throwIfAborted();
+
+  if (typeof amap?.PlaceSearch !== 'function') {
+    throw new ApiClientError(502, 'MAP_UPSTREAM_ERROR', '高德地点搜索插件不可用，请重试');
+  }
+
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? 10;
+  const city = params.region?.trim() || '全国';
+  const placeSearch = new amap.PlaceSearch({
+    pageSize,
+    pageIndex: page,
+    city,
+    extensions: 'all',
+  });
+
+  const { status, result } = await waitForAmap<{ status: string; result: unknown }>(
+    (complete) => {
+      placeSearch.search(params.q, (searchStatus: string, searchResult: unknown) => {
+        complete({ status: searchStatus, result: searchResult });
+      });
+    },
+    signal,
+    () => new ApiClientError(504, 'MAP_UPSTREAM_TIMEOUT', '高德地点搜索超时，请检查网络后重试'),
+  );
+
+  if (status === 'no_data') {
+    return { items: [], page, pageSize, hasMore: false };
+  }
+  if (status !== 'complete') {
+    throw mapAmapJsPoiError(result);
+  }
+
+  const poiList =
+    result && typeof result === 'object' && 'poiList' in result
+      ? (result as { poiList?: { count?: unknown; pois?: unknown } }).poiList
+      : undefined;
+  const rawPois = Array.isArray(poiList?.pois)
+    ? (poiList.pois as Array<Record<string, unknown>>)
+    : [];
+
+  const items: Poi[] = [];
+  for (const row of rawPois) {
+    if (!row || typeof row !== 'object') continue;
+    const loc = parseAmapJsLocation(row.location);
+    if (!loc) continue;
+    const wgs = gcj02ToWgs84(loc.lng, loc.lat);
+    if (!isValidWgs84(wgs.lng, wgs.lat)) continue;
+    items.push({
+      providerId: asNonEmptyString(row.id) || `${loc.lng},${loc.lat}`,
+      name: asNonEmptyString(row.name) || '未命名地点',
+      address: asNonEmptyString(row.address),
+      province: asNonEmptyString(row.pname),
+      city: asNonEmptyString(row.cityname),
+      district: asNonEmptyString(row.adname),
+      adcode: asNonEmptyString(row.adcode),
+      coordinate: wgs,
+      amapCoordinate: { lng: loc.lng, lat: loc.lat, coordinateSystem: 'GCJ02' },
+    });
+  }
+
+  const totalCount = Number(poiList?.count ?? 0);
+  const hasMore =
+    Number.isFinite(totalCount) && totalCount > 0
+      ? page * pageSize < totalCount
+      : rawPois.length >= pageSize;
+  return {
+    items,
+    page,
+    pageSize,
+    hasMore,
+  };
+}
+
+export async function searchPoiDirect(
+  params: { q: string; region?: string; page?: number; pageSize?: number },
+  signal?: AbortSignal,
+  fallbackSdk?: AmapSdk | null,
+): Promise<PoiPage> {
+  const config = loadLocalAmapConfig();
+  const { webServiceKey } = config;
   if (!webServiceKey) {
+    const sdk: AmapSdk | null =
+      fallbackSdk !== undefined
+        ? fallbackSdk
+        : config.preferredEngine !== 'open' && hasLocalAmapJsKey(config)
+          ? { version: '2.0', key: config.webJsKey, securityProxyPath: '/_AMapService' }
+          : null;
+    if (sdk) {
+      return searchPoiViaJsSdk(sdk, params, signal);
+    }
     throw new ApiClientError(
       503,
       'MAP_NOT_CONFIGURED',
-      '请先在「设置 → 高德地图 Key」填入 Web 服务 Key，即可直接搜索高德地点',
+      '请先在「设置 → 地图与服务 → 高德地图 Key」配置高德地图 Key，即可在线搜索地点',
     );
   }
   const page = params.page ?? 1;
@@ -88,7 +266,7 @@ export async function searchPoiDirect(
   const data = await getJson(`https://restapi.amap.com/v3/place/text?${qs.toString()}`, signal);
   if (data.status !== '1') {
     const info = String(data.info || '高德 POI 搜索失败');
-    if (info.includes('LIMIT') || info.includes('QPS')) {
+    if (info.includes('LIMIT') || info.includes('QPS') || info.includes('OVER_QUOTA')) {
       throw new ApiClientError(429, 'MAP_QUOTA_EXCEEDED', info);
     }
     throw new ApiClientError(502, 'MAP_UPSTREAM_ERROR', info);
@@ -100,6 +278,7 @@ export async function searchPoiDirect(
     const loc = parseAmapLocation(row.location);
     if (!loc) continue;
     const wgs = gcj02ToWgs84(loc.lng, loc.lat);
+    if (!isValidWgs84(wgs.lng, wgs.lat)) continue;
     items.push({
       providerId: String(row.id || `${loc.lng},${loc.lat}`),
       name: asNonEmptyString(row.name) || '未命名地点',
@@ -217,13 +396,21 @@ type AmapTransferPlan = {
   segments?: Array<{ transit?: { lines?: Array<{ name?: string }> } }>;
 };
 
-function waitForAmap<T>(start: (complete: (result: T) => void) => void, signal?: AbortSignal) {
+function waitForAmap<T>(
+  start: (complete: (result: T) => void) => void,
+  signal?: AbortSignal,
+  createTimeoutError: () => Error = () => new Error('高德公交算路超时'),
+) {
   signal?.throwIfAborted();
   return new Promise<T>((resolve, reject) => {
-    const cancel = () => finish(() => reject(signal?.reason));
-    const timeout = window.setTimeout(() => finish(() => reject(new Error('高德公交算路超时'))), 10000);
+    let settled = false;
+    const cancel = () =>
+      finish(() => reject(signal?.reason ?? new DOMException('Aborted', 'AbortError')));
+    const timeout = globalThis.setTimeout(() => finish(() => reject(createTimeoutError())), 10000);
     function finish(settle: () => void) {
-      window.clearTimeout(timeout);
+      if (settled) return;
+      settled = true;
+      globalThis.clearTimeout(timeout);
       signal?.removeEventListener('abort', cancel);
       settle();
     }

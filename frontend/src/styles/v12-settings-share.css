@@ -3,6 +3,150 @@
   max-height: min(92dvh, var(--vv-height, 100dvh));
 }
 
+.am-add-sheet.v12-add-sheet.v12-add-sheet-search {
+  height: min(78dvh, var(--vv-height, 78dvh));
+}
+
+.v12-add-head-spacer {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+}
+
+.v12-poi-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.v12-poi-search-pill {
+  flex: 1;
+  min-width: 0;
+}
+
+.v12-poi-search-pill input[type='search']::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.v12-poi-search-btn {
+  height: 44px;
+  min-width: 68px;
+  padding: 0 16px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.v12-poi-scroll {
+  gap: 12px;
+}
+
+.v12-poi-initial-hint {
+  margin: 8px 6px 0;
+  text-align: center;
+  color: var(--ink-3);
+  font-size: var(--am-type-caption, 12px);
+  line-height: 1.5;
+}
+
+.v12-poi-status-card {
+  padding: 18px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--ink-2);
+  font-size: var(--am-type-body, 14px);
+}
+
+.v12-poi-empty-card {
+  padding: 24px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.v12-poi-empty-ico {
+  width: 44px;
+  height: 44px;
+}
+
+.v12-poi-empty-title {
+  color: var(--ink-1);
+  font-size: var(--am-type-title, 15px);
+  font-weight: var(--weight-medium, 500);
+  line-height: 1.45;
+}
+
+.v12-poi-empty-sub {
+  margin: 0 0 4px;
+  color: var(--ink-3);
+  font-size: var(--am-type-caption, 12px);
+  line-height: 1.45;
+}
+
+.v12-poi-error-card {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.v12-poi-error-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--error-500, #dc2626);
+  font-size: var(--am-type-body, 14px);
+  line-height: 1.45;
+}
+
+.v12-poi-error-head svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.v12-poi-row {
+  align-items: center;
+}
+
+.v12-poi-row-ico {
+  flex-shrink: 0;
+}
+
+.v12-poi-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.v12-poi-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v12-poi-sub {
+  color: var(--ink-3);
+  font-size: var(--am-type-caption, 12px);
+  font-weight: var(--weight-regular, 400);
+  line-height: 1.38;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v12-poi-more-btn {
+  width: 100%;
+  justify-content: center;
+  min-height: 42px;
+  border-radius: 999px;
+}
+
 .v12-add-sheet .am-add-input-box {
   flex-shrink: 0;
 }
@@ -71,7 +215,7 @@
   margin: 8px 0 0;
 }
 
-/* Compact Nav App dropdown selector (lightweight CSS/React overlay, zero WebGL dependency) */
+/* Compact Nav App dropdown selector (uses shared .glass-menu + LiquidGlassLayer) */
 .v12-nav-select {
   position: relative;
   flex-shrink: 0;
@@ -118,55 +262,27 @@
   flex-shrink: 0;
 }
 
-.v12-nav-select-menu {
+/* Inherits .glass-menu refraction, rim, tint veil, and [data-glass-enabled='false'] matte fallback */
+.glass-menu.v12-nav-menu {
   z-index: 150;
-  padding: 5px;
-  border-radius: 16px;
-  background: var(--am-card-bg, #ffffff);
-  border: 1px solid var(--am-card-border, rgba(15, 23, 42, 0.08));
-  box-shadow:
-    0 14px 36px -8px rgba(15, 23, 42, 0.22),
-    0 4px 12px -2px rgba(15, 23, 42, 0.08),
-    0 0 0 0.5px rgba(15, 23, 42, 0.05);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  animation: v12-pop-menu 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-[data-theme='yoru'] .v12-nav-select-menu {
+[data-theme='yoru'] .glass-menu.v12-nav-menu {
   --ink-1: #f5f5f7;
   --ink-2: #c7c7cc;
   --ink-3: #8e8e93;
-  background: #2c2c2e;
-  border-color: rgba(255, 255, 255, 0.12);
-  box-shadow:
-    0 18px 42px -8px rgba(0, 0, 0, 0.68),
-    0 4px 14px -2px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-@keyframes v12-pop-menu {
-  from {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
 }
 
 .v12-nav-select-option {
   width: 100%;
-  min-height: 38px;
-  padding: 8px 11px;
+  min-height: 40px;
+  padding: 9px 12px;
   border: none;
-  border-radius: 11px;
+  border-radius: 12px;
   background: transparent;
   color: var(--ink-1);
-  font-size: 14px;
-  font-weight: var(--weight-regular, 400);
+  font-size: var(--am-type-body, 14px);
+  font-weight: var(--weight-medium, 500);
   text-align: left;
   display: flex;
   align-items: center;
@@ -188,7 +304,7 @@
 .v12-nav-select-option.selected {
   color: var(--am-ios-blue, #2f6ef7);
   font-weight: var(--weight-semibold, 600);
-  background: var(--am-ios-pill-bg, rgba(47, 110, 247, 0.1));
+  background: var(--am-ios-pill-bg, rgba(47, 110, 247, 0.11));
 }
 
 .v12-nav-select-option:disabled {
@@ -495,7 +611,11 @@
   min-width: 112px;
 }
 
-/* Recommend CocoDot QR card */
+/* Recommend CocoDot standalone subpage & QR card */
+.v12-recommend-page {
+  margin-top: 4px;
+}
+
 .backup-well.v12-release-card,
 .v12-release-card {
   display: flex;
@@ -507,12 +627,52 @@
   gap: 14px;
 }
 
+.backup-well.v12-recommend-card,
+.v12-recommend-card {
+  padding: 28px 20px 24px;
+  gap: 18px;
+}
+
+.v12-recommend-brand {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+}
+
+.v12-recommend-brand strong {
+  font-size: 20px;
+  font-weight: var(--weight-semibold, 600);
+  color: var(--ink-1);
+  letter-spacing: -0.015em;
+}
+
+.v12-recommend-brand span {
+  font-size: var(--am-type-caption, 12px);
+  color: var(--ink-3);
+}
+
+.v12-recommend-qr-frame {
+  padding: 10px;
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow:
+    0 6px 20px -8px rgba(15, 23, 42, 0.16),
+    0 0 0 1px rgba(15, 23, 42, 0.06);
+}
+
+[data-theme='yoru'] .v12-recommend-qr-frame {
+  box-shadow:
+    0 10px 28px -8px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
 .v12-release-qr {
   display: block;
   flex: none;
   max-width: 100%;
   height: auto;
-  border-radius: 10px;
+  border-radius: 8px;
 }
 
 .v12-release-card-content {
@@ -521,11 +681,28 @@
   align-items: center;
   text-align: center;
   min-width: 0;
-  gap: 10px;
+  gap: 12px;
+  width: 100%;
 }
 
 .v12-release-card-content p {
   margin: 0;
+}
+
+.v12-recommend-caption {
+  max-width: 260px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.v12-recommend-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
 }
 
 .v12-release-url {

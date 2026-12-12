@@ -7,9 +7,10 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { Share } from '@capacitor/share';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   Check,
@@ -26,9 +27,11 @@ import {
   LogOut,
   Map as MapIcon,
   MessageSquareWarning,
+  QrCode,
   RefreshCw,
   RotateCcw,
   ScrollText,
+  Share2,
   Upload,
   X,
 } from 'lucide-react';
@@ -64,11 +67,13 @@ import {
 } from '../utils/appPreferences';
 import { formatTimestamp } from '../utils/format';
 import { glassHaptics, useGlassHapticsEnabled } from '../utils/glassHaptics';
+import { GLASS_SPRING } from '../utils/glassOptics';
 import { openExternalUrl } from '../utils/nativeBridge';
 import { generateQrCode } from '../utils/qrCode';
 import { NAV_APP_LABELS } from '../utils/routes';
-import { copyTextToClipboard, shareOrDownloadBlob } from '../utils/sharing';
+import { canNativeShareText, copyTextToClipboard, shareOrDownloadBlob } from '../utils/sharing';
 import { GlassConfirmDialog } from './glass/GlassConfirmDialog';
+import { LiquidGlassLayer } from './glass/LiquidGlassLayer';
 import { LiquidGlassSegmented } from './glass/LiquidGlassSegmented';
 import { LiquidGlassSwitch, type LiquidGlassSwitchHandle } from './glass/LiquidGlassSwitch';
 import { LegalMarkdown, type BuiltInLegalDocumentFile } from './LegalMarkdown';
@@ -84,17 +89,19 @@ interface SettingsModalProps {
   onOpenKeyGuide?: () => void;
   onOpenFeedback?: () => void;
   onNotify?: (text: string, tone?: 'ok' | 'info' | 'error') => void;
+  onGlassOverlayActiveChange?: (active: boolean) => void;
   onLogout: () => Promise<void>;
   onClose: () => void;
 }
 
-type SettingsPage = 'root' | 'data' | 'map' | 'about';
+type SettingsPage = 'root' | 'data' | 'map' | 'about' | 'recommend';
 
 const PAGE_TITLES: Record<SettingsPage, string> = {
   root: '设置',
   data: '数据与备份',
   map: '地图与服务',
   about: '关于与开源许可',
+  recommend: '推荐 CocoDot',
 };
 
 const NAV_APP_CHOICES = [
@@ -167,61 +174,33 @@ function NavAppDropdown({
   value,
   options,
   labelId,
-  portalContainerRef,
   onChange,
+  onOverlayActiveChange,
 }: {
   value: NavAppPreference;
   options: readonly NavAppOption[];
   labelId: string;
-  portalContainerRef: RefObject<HTMLElement | null>;
   onChange: (next: NavAppPreference) => void;
+  onOverlayActiveChange?: (active: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [menuStyle, setMenuStyle] = useState<CSSProperties | null>(null);
+  const reduceMotion = useReducedMotion();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const openRef = useRef(false);
+  openRef.current = open;
   const menuId = useId();
 
   const currentOption = options.find((opt) => opt.value === value) ?? options[0];
 
-  const updateMenuPosition = useCallback(() => {
+  const computeMenuStyle = useCallback((): CSSProperties | null => {
     const trigger = triggerRef.current;
-    if (!trigger) return;
+    if (!trigger) return null;
     const rect = trigger.getBoundingClientRect();
     const menuWidth = Math.max(176, Math.min(212, Math.round(rect.width + 32)));
-    const estimatedHeight = options.length * 42 + 12;
+    const estimatedHeight = options.length * 42 + 16;
     const margin = 12;
-    const portalContainer = portalContainerRef.current;
-
-    if (portalContainer) {
-      const containerRect = portalContainer.getBoundingClientRect();
-      const left = Math.max(
-        margin,
-        Math.min(
-          rect.right - containerRect.left - menuWidth,
-          containerRect.width - menuWidth - margin,
-        ),
-      );
-      const spaceBelow = containerRect.bottom - rect.bottom - margin;
-      const spaceAbove = rect.top - containerRect.top - margin;
-      const openUpward = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
-      setMenuStyle(
-        openUpward
-          ? {
-              position: 'absolute',
-              left: `${left}px`,
-              bottom: `${Math.max(margin, containerRect.bottom - rect.top + 6)}px`,
-              width: `${menuWidth}px`,
-            }
-          : {
-              position: 'absolute',
-              left: `${left}px`,
-              top: `${Math.min(containerRect.height - margin - 48, rect.bottom - containerRect.top + 6)}px`,
-              width: `${menuWidth}px`,
-            },
-      );
-      return;
-    }
 
     const left = Math.max(
       margin,
@@ -230,30 +209,37 @@ function NavAppDropdown({
     const spaceBelow = window.innerHeight - rect.bottom - margin;
     const spaceAbove = rect.top - margin;
     const openUpward = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
-    setMenuStyle(
-      openUpward
-        ? {
-            position: 'fixed',
-            left: `${left}px`,
-            bottom: `${Math.max(margin, window.innerHeight - rect.top + 6)}px`,
-            width: `${menuWidth}px`,
-          }
-        : {
-            position: 'fixed',
-            left: `${left}px`,
-            top: `${Math.min(window.innerHeight - margin - 48, rect.bottom + 6)}px`,
-            width: `${menuWidth}px`,
-          },
-    );
-  }, [options.length, portalContainerRef]);
+    const triggerCenterX = rect.left + rect.width / 2;
+    const originX = Math.max(18, Math.min(menuWidth - 18, Math.round(triggerCenterX - left)));
+
+    return openUpward
+      ? {
+          position: 'fixed',
+          left: `${left}px`,
+          bottom: `${Math.max(margin, window.innerHeight - rect.top + 6)}px`,
+          width: `${menuWidth}px`,
+          transformOrigin: `${originX}px bottom`,
+        }
+      : {
+          position: 'fixed',
+          left: `${left}px`,
+          top: `${Math.min(window.innerHeight - margin - 48, rect.bottom + 6)}px`,
+          width: `${menuWidth}px`,
+          transformOrigin: `${originX}px top`,
+        };
+  }, [options.length]);
+
+  const updateMenuPosition = useCallback(() => {
+    const next = computeMenuStyle();
+    if (next) setMenuStyle(next);
+  }, [computeMenuStyle]);
 
   useLayoutEffect(() => {
-    if (!open) {
-      setMenuStyle(null);
-      return;
-    }
+    if (!open) return;
     updateMenuPosition();
   }, [open, updateMenuPosition]);
+
+  useEffect(() => () => onOverlayActiveChange?.(false), [onOverlayActiveChange]);
 
   useEffect(() => {
     if (!open) return;
@@ -296,6 +282,18 @@ function NavAppDropdown({
     };
   }, [open, updateMenuPosition]);
 
+  const handleToggle = () => {
+    glassHaptics.selection();
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    const next = computeMenuStyle();
+    if (next) setMenuStyle(next);
+    onOverlayActiveChange?.(true);
+    setOpen(true);
+  };
+
   const handleSelect = (option: NavAppOption) => {
     if (option.disabled || !isSupportedNavApp(option.value)) return;
     glassHaptics.selection();
@@ -303,6 +301,8 @@ function NavAppDropdown({
     setOpen(false);
     triggerRef.current?.focus();
   };
+
+  const closed = { opacity: 0, scale: reduceMotion ? 1 : 0.82 };
 
   return (
     <div className="v12-nav-select">
@@ -314,49 +314,60 @@ function NavAppDropdown({
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         aria-labelledby={labelId}
-        onClick={() => {
-          glassHaptics.selection();
-          setOpen((prev) => !prev);
-        }}
+        onClick={handleToggle}
       >
         <span className="v12-nav-select-value">{currentOption?.label ?? '高德地图'}</span>
         <ChevronsUpDown size={14} strokeWidth={2} className="v12-nav-select-ico" aria-hidden="true" />
       </button>
 
-      {open &&
-        menuStyle &&
-        typeof document !== 'undefined' &&
+      {typeof document !== 'undefined' &&
         createPortal(
-          <div
-            ref={menuRef}
-            id={menuId}
-            role="listbox"
-            aria-labelledby={labelId}
-            className="v12-nav-select-menu"
-            style={menuStyle}
-            onClick={(event) => event.stopPropagation()}
+          <AnimatePresence
+            onExitComplete={() => {
+              if (!openRef.current) onOverlayActiveChange?.(false);
+            }}
           >
-            {options.map((option) => {
-              const selected = option.value === value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  disabled={option.disabled}
-                  className={`v12-nav-select-option${selected ? ' selected' : ''}`}
-                  onClick={() => handleSelect(option)}
-                >
-                  <span className="v12-nav-select-option-label">{option.label}</span>
-                  {selected && (
-                    <Check size={15} strokeWidth={2.4} className="v12-nav-select-check" aria-hidden="true" />
-                  )}
-                </button>
-              );
-            })}
-          </div>,
-          portalContainerRef.current ?? document.body,
+            {open && menuStyle && (
+              <motion.div
+                key="v12-nav-glass-menu"
+                ref={menuRef}
+                id={menuId}
+                role="listbox"
+                aria-labelledby={labelId}
+                className="glass-menu v12-nav-menu"
+                data-glass-host=""
+                style={menuStyle}
+                initial={closed}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ ...closed, transition: { ...GLASS_SPRING, opacity: { duration: 0.14 } } }}
+                transition={{ ...GLASS_SPRING, opacity: { duration: 0.16 } }}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <LiquidGlassLayer tier="dew" />
+                {options.map((option) => {
+                  const selected = option.value === value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      disabled={option.disabled}
+                      className={`v12-nav-select-option${selected ? ' selected' : ''}`}
+                      onClick={() => handleSelect(option)}
+                    >
+                      <span className="v12-nav-select-option-label">{option.label}</span>
+                      {selected && (
+                        <Check size={15} strokeWidth={2.4} className="v12-nav-select-check" aria-hidden="true" />
+                      )}
+                    </button>
+                  );
+                })}
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body,
         )}
     </div>
   );
@@ -488,14 +499,120 @@ function ReleaseQrCode() {
   );
 }
 
-function SettingsAbout({ onNotify }: { onNotify: SettingsModalProps['onNotify'] }) {
+function SettingsRecommend() {
+  const [statusMessage, setStatusMessage] = useState('');
+  const [sharing, setSharing] = useState(false);
+  const canShareLink = isNativeApp() || canNativeShareText();
+
+  const handleCopyLink = async () => {
+    const copied = await copyTextToClipboard(RELEASES_URL);
+    if (copied) {
+      glassHaptics.confirm();
+      setStatusMessage('已复制发布页链接');
+    } else {
+      glassHaptics.reject();
+      setStatusMessage('可长按下方链接手动复制');
+    }
+  };
+
+  const handleShareLink = async () => {
+    if (sharing) return;
+    setSharing(true);
+    const shareText = `${APP_NAME} — 本地优先的地点收藏与路线规划工具`;
+    try {
+      if (isNativeApp()) {
+        await Share.share({
+          title: APP_NAME,
+          text: shareText,
+          url: RELEASES_URL,
+          dialogTitle: `分享 ${APP_NAME}`,
+        });
+        glassHaptics.confirm();
+        return;
+      }
+      if (canNativeShareText()) {
+        await navigator.share({
+          title: APP_NAME,
+          text: shareText,
+          url: RELEASES_URL,
+        });
+        glassHaptics.confirm();
+        return;
+      }
+    } catch (error) {
+      if (
+        (error instanceof DOMException && error.name === 'AbortError') ||
+        (error instanceof Error && /cancel|abort|dismiss/i.test(error.message))
+      ) {
+        return;
+      }
+      const copied = await copyTextToClipboard(RELEASES_URL);
+      setStatusMessage(copied ? '已复制发布页链接' : '可长按下方链接手动复制');
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  return (
+    <section className="settings-block v12-recommend-page">
+      <div className="backup-well ya-sunken v12-release-card v12-recommend-card">
+        <div className="v12-recommend-brand">
+          <strong>{APP_NAME}</strong>
+          <span className="ya-mono">v{APP_VERSION}</span>
+        </div>
+        <div className="v12-recommend-qr-frame">
+          <ReleaseQrCode />
+        </div>
+        <div className="v12-release-card-content">
+          <p className="v12-recommend-caption">扫码打开 GitHub 发布页，分享给一起探索的朋友</p>
+          <div className="v12-recommend-actions">
+            <button
+              type="button"
+              className="ya-btn ya-btn-primary ya-btn-sm"
+              onClick={() => void handleCopyLink()}
+            >
+              <Copy size={14} strokeWidth={1.85} />
+              <span>复制 Release 链接</span>
+            </button>
+            {canShareLink && (
+              <button
+                type="button"
+                className="ya-btn ya-btn-secondary ya-btn-sm"
+                disabled={sharing}
+                onClick={() => void handleShareLink()}
+              >
+                <Share2 size={14} strokeWidth={1.85} />
+                <span>分享链接</span>
+              </button>
+            )}
+          </div>
+          {statusMessage && <p className="backup-row-sub" role="status">{statusMessage}</p>}
+          {statusMessage === '可长按下方链接手动复制' && (
+            <p className="v12-release-url ya-mono">{RELEASES_URL}</p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function SettingsAbout({
+  onNotify,
+  onDialogActiveChange,
+}: {
+  onNotify: SettingsModalProps['onNotify'];
+  onDialogActiveChange?: (active: boolean) => void;
+}) {
   const updateRequest = useRef<AbortController | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [releaseTag, setReleaseTag] = useState<string | null>(null);
-  const [copyMessage, setCopyMessage] = useState('');
   const [openDocs, setOpenDocs] = useState<Partial<Record<BuiltInLegalDocumentFile, boolean>>>({});
   const docRefs = useRef<Partial<Record<BuiltInLegalDocumentFile, HTMLDetailsElement | null>>>({});
   useEffect(() => () => updateRequest.current?.abort(), []);
+  useLayoutEffect(() => {
+    onDialogActiveChange?.(releaseTag !== null);
+  }, [releaseTag, onDialogActiveChange]);
+  useEffect(() => () => onDialogActiveChange?.(false), [onDialogActiveChange]);
 
   const openBuiltInDocument = useCallback((file: BuiltInLegalDocumentFile) => {
     setOpenDocs((prev) => ({ ...prev, [file]: true }));
@@ -594,29 +711,6 @@ function SettingsAbout({ onNotify }: { onNotify: SettingsModalProps['onNotify'] 
         </div>
       </section>
 
-      <section className="settings-block">
-        <h3 className="settings-block-title">推荐 CocoDot</h3>
-        <div className="backup-well ya-sunken v12-release-card">
-          <ReleaseQrCode />
-          <div className="v12-release-card-content">
-            <p className="backup-row-sub">扫码打开 GitHub 发布页</p>
-            <button
-              type="button"
-              className="ya-btn ya-btn-secondary ya-btn-sm"
-              onClick={async () => {
-                const copied = await copyTextToClipboard(RELEASES_URL);
-                setCopyMessage(copied ? '已复制发布页链接' : '可长按下方链接手动复制');
-              }}
-            >
-              <Copy size={14} strokeWidth={1.85} />
-              <span>复制 Release 链接</span>
-            </button>
-            {copyMessage && <p className="backup-row-sub" role="status">{copyMessage}</p>}
-            {copyMessage === '可长按下方链接手动复制' && <p className="v12-release-url ya-mono">{RELEASES_URL}</p>}
-          </div>
-        </div>
-      </section>
-
       <GlassConfirmDialog
         open={releaseTag !== null}
         title={releaseTag ? `发现新版本 ${releaseTag}` : '发现新版本'}
@@ -644,6 +738,7 @@ export function SettingsModal({
   onOpenKeyGuide,
   onOpenFeedback,
   onNotify,
+  onGlassOverlayActiveChange,
   onLogout,
   onClose,
 }: SettingsModalProps) {
@@ -652,6 +747,8 @@ export function SettingsModal({
   const nativeApp = isNativeApp();
   const { prefs, updatePreferences } = useAppPreferences();
   const [page, setPage] = useState<SettingsPage>('root');
+  const [navMenuOverlayActive, setNavMenuOverlayActive] = useState(false);
+  const [aboutDialogOverlayActive, setAboutDialogOverlayActive] = useState(false);
   const titleId = useId();
   const [appIcon, setAppIcon] = useState<AppIconId>(() => loadStoredAppIcon());
   const [switchingIcon, setSwitchingIcon] = useState(false);
@@ -659,7 +756,6 @@ export function SettingsModal({
   const hapticsTitleId = useId();
   const navAppLabelId = useId();
   const hapticsSwitchRef = useRef<LiquidGlassSwitchHandle | null>(null);
-  const modalRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const geoJsonInputRef = useRef<HTMLInputElement | null>(null);
@@ -687,6 +783,15 @@ export function SettingsModal({
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
   }, [page]);
+
+  const hasGlassOverlay =
+    (page === 'root' && navMenuOverlayActive) || (page === 'about' && aboutDialogOverlayActive);
+
+  useLayoutEffect(() => {
+    onGlassOverlayActiveChange?.(hasGlassOverlay);
+  }, [hasGlassOverlay, onGlassOverlayActiveChange]);
+
+  useEffect(() => () => onGlassOverlayActiveChange?.(false), [onGlassOverlayActiveChange]);
 
   useEffect(() => {
     if (nativeApp && prefs.navApp !== selectedNavApp) updatePreferences({ navApp: selectedNavApp });
@@ -860,7 +965,6 @@ export function SettingsModal({
   return (
     <div className="modal-scrim center" onClick={onClose}>
       <div
-        ref={modalRef}
         className="settings-modal ya-surface"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
@@ -1042,8 +1146,8 @@ export function SettingsModal({
                       value={selectedNavApp}
                       options={navAppOptions}
                       labelId={navAppLabelId}
-                      portalContainerRef={modalRef}
                       onChange={(next) => updatePreferences({ navApp: next })}
+                      onOverlayActiveChange={setNavMenuOverlayActive}
                     />
                     {unavailableNavApps && (
                       <p className="backup-row-sub v12-settings-nav-note">
@@ -1138,11 +1242,26 @@ export function SettingsModal({
               </section>
 
               {/* Support & Account */}
-              {(onOpenFeedback || !localFirst) && (
-                <section className="settings-block">
-                  <div className="settings-block-title">{localFirst ? '支持' : '支持与账号'}</div>
-                  <div className="backup-well ya-sunken settings-nav-list">
-                    {onOpenFeedback && (
+              <section className="settings-block">
+                <div className="settings-block-title">{localFirst ? '支持' : '支持与账号'}</div>
+                <div className="backup-well ya-sunken settings-nav-list">
+                  <button
+                    type="button"
+                    className="settings-nav-row"
+                    onClick={() => setPage('recommend')}
+                  >
+                    <span className="settings-nav-ico">
+                      <QrCode size={16} strokeWidth={1.85} />
+                    </span>
+                    <div className="route-grow">
+                      <div className="backup-row-title">推荐 CocoDot</div>
+                    </div>
+                    <span className="settings-nav-val">扫码分享</span>
+                    <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" />
+                  </button>
+                  {onOpenFeedback && (
+                    <>
+                      <div className="settings-nav-divider" />
                       <button
                         type="button"
                         className="settings-nav-row"
@@ -1159,9 +1278,11 @@ export function SettingsModal({
                         </div>
                         <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" />
                       </button>
-                    )}
-                    {!localFirst && onOpenFeedback && <div className="settings-nav-divider" />}
-                    {!localFirst && (
+                    </>
+                  )}
+                  {!localFirst && (
+                    <>
+                      <div className="settings-nav-divider" />
                       <button
                         type="button"
                         className="settings-nav-row danger"
@@ -1174,14 +1295,21 @@ export function SettingsModal({
                           <div className="backup-row-title">退出登录</div>
                         </div>
                       </button>
-                    )}
-                  </div>
-                </section>
-              )}
+                    </>
+                  )}
+                </div>
+              </section>
             </>
           )}
 
-          {page === 'about' && <SettingsAbout onNotify={onNotify} />}
+          {page === 'about' && (
+            <SettingsAbout
+              onNotify={onNotify}
+              onDialogActiveChange={setAboutDialogOverlayActive}
+            />
+          )}
+
+          {page === 'recommend' && <SettingsRecommend />}
 
           {page === 'data' && (
             <>

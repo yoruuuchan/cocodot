@@ -2583,19 +2583,19 @@ export const localStore = {
           key: localCfg.webJsKey,
           securityProxyPath: '/_AMapService',
         },
-        placeSearchAvailable: webServiceReady,
+        placeSearchAvailable: true,
         reverseGeocodeAvailable: webServiceReady,
         duplicateRadiusMeters: 250,
       };
     }
 
     // Hosted server Amap SDK when available and user has not explicitly cleared keys.
-    // Derive placeSearchAvailable/reverseGeocodeAvailable from local webServiceKey so Web Demo
-    // does not advertise server-only endpoints that localStore would reject with 503.
+    // AMap.PlaceSearch reuses the JS SDK (via /_AMapService/v3/place/text), while reverse
+    // geocode still requires a local Web Service key.
     if (!isNativeApp() && !hasExplicitlyClearedAmapKeys() && serverMapConfigCache?.sdk) {
       return {
         ...serverMapConfigCache,
-        placeSearchAvailable: webServiceReady,
+        placeSearchAvailable: true,
         reverseGeocodeAvailable: webServiceReady,
       };
     }
@@ -2616,7 +2616,8 @@ export const localStore = {
     params: { q: string; region?: string; page?: number; pageSize?: number },
     signal?: AbortSignal,
   ): Promise<PoiPage> {
-    return searchPoiDirect(params, signal);
+    const config = await this.getMapConfig();
+    return searchPoiDirect(params, signal, config.sdk);
   },
 
   async reverseGeocode(coordinate: CoordinateInput, signal?: AbortSignal): Promise<ReverseGeocode> {

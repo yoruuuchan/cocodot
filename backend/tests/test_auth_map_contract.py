@@ -32,6 +32,7 @@ def test_private_routes_and_browser_session(settings):
         ):
             assert client.get(f"{API}{path}").status_code == 401
         assert client.get("/_AMapService/v4/map/styles").status_code == 401
+        assert client.get("/_AMapService/v3/place/text").status_code == 401
         assert client.post(f"{API}/backups/restore").status_code == 401
         assert client.get(f"{API}/auth/session").json() == {
             "authenticated": False,
@@ -143,6 +144,15 @@ def test_live_map_request_urls_and_secret_boundaries(settings):
                     },
                 },
             )
+        if path == "/v3/place/text":
+            assert request.url.host == "restapi.amap.com"
+            assert request.url.params.get_list("key") == ["browser-test-key"]
+            assert request.url.params.get_list("jscode") == ["js-secret"]
+            assert request.url.params.get("sig") is None
+            assert request.url.params.get("keywords") == "解放碑"
+            return httpx.Response(
+                200, json={"status": "1", "pois": [{"id": "P1", "name": "解放碑"}]}
+            )
         assert path == "/v4/map/styles" and request.url.host == "webapi.amap.com"
         assert request.url.params.get_list("key") == ["browser-test-key"]
         assert request.url.params.get_list("jscode") == ["js-secret"]
@@ -181,7 +191,14 @@ def test_live_map_request_urls_and_secret_boundaries(settings):
             headers={"Referer": "http://testserver/private-path"},
         )
         assert reflected.status_code == 502 and "js-secret" not in reflected.text
-        assert len(requested) == 4
+        proxy_poi = client.get(
+            "/_AMapService/v3/place/text?keywords=%E8%A7%A3%E6%94%BE%E7%A2%91&key=wrong&jscode=wrong&sig=wrong",
+            headers={"Referer": "http://testserver/private-path"},
+        )
+        assert proxy_poi.status_code == 200
+        assert proxy_poi.json()["pois"][0]["name"] == "解放碑"
+        assert "js-secret" not in proxy_poi.text
+        assert len(requested) == 5
 
 
 def test_amap_proxy_rejects_paths_outside_the_exact_allowlist_before_auth(settings):

@@ -222,6 +222,7 @@ export function App() {
   const [mobileAddOpen, setMobileAddOpen] = useState(false);
   const [createPrefill, setCreatePrefill] = useState<MobileAddDraftPrefill | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsGlassOverlayActive, setSettingsGlassOverlayActive] = useState(false);
   const mobileSettingsOpen = isMobile && settingsOpen;
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackContext, setFeedbackContext] = useState<string | undefined>(undefined);
@@ -264,12 +265,19 @@ export function App() {
   const mapOverlayBackHandlerRef = useRef<(() => boolean) | null>(null);
   const routeBackHandlerRef = useRef<(() => boolean) | null>(null);
   const homeBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const mobileAddBackHandlerRef = useRef<(() => boolean) | null>(null);
+
+  useEffect(() => {
+    if (!settingsOpen) {
+      setSettingsGlassOverlayActive(false);
+    }
+  }, [settingsOpen]);
 
   // Full-screen sheets that cover the map and carry no glass of their own: the engine sleeps
-  // while any of them is open, and wakes on close. A sheet that does render glass (a confirm
-  // dialog, a menu) is deliberately not in this set.
+  // while any of them is open, and wakes on close. When Settings hosts an active glass overlay
+  // (nav-app dropdown or update confirm dialog), briefly wake the engine until it closes.
   const glassSleeping =
-    mobileSettingsOpen ||
+    (mobileSettingsOpen && !settingsGlassOverlayActive) ||
     mobileAddOpen ||
     feedbackOpen ||
     keyGuideOpen ||
@@ -1339,7 +1347,9 @@ export function App() {
         return;
       }
       if (s.mobileAddOpen) {
-        setMobileAddOpen(false);
+        if (!mobileAddBackHandlerRef.current?.()) {
+          setMobileAddOpen(false);
+        }
         return;
       }
       if (s.filterOpen) {
@@ -1802,7 +1812,7 @@ export function App() {
           key={
             surface.kind === 'edit'
               ? `edit-${surface.place.id}`
-              : `create-place-${createPrefill?.linkUrl || createPrefill?.name || 'blank'}`
+              : `create-place-${createPrefill?.providerId || createPrefill?.linkUrl || createPrefill?.name || 'blank'}`
           }
           mode={surface.kind}
           editingPlace={surface.kind === 'edit' ? surface.place : null}
@@ -1956,6 +1966,7 @@ export function App() {
               : undefined
           }
           onNotify={(text, tone) => pushToast(text, { tone })}
+          onGlassOverlayActiveChange={setSettingsGlassOverlayActive}
           onLogout={handleLogout}
           onClose={() => setSettingsOpen(false)}
         />
@@ -1964,6 +1975,7 @@ export function App() {
       {/* Mobile Add Place Sheet (图5 — link smart parse + quick entry) */}
       <MobileAddPlaceSheet
         open={mobileAddOpen}
+        canSearchPoi={Boolean(mapConfig?.placeSearchAvailable)}
         onClose={() => setMobileAddOpen(false)}
         onProceedToForm={(prefill) => {
           setRelocatingPlace(null);
@@ -1971,6 +1983,35 @@ export function App() {
           setDraftPin(null);
           setCreatePrefill(prefill ?? null);
           setSurface({ kind: 'create' });
+        }}
+        onSelectPoi={(poi) => {
+          setMobileAddOpen(false);
+          setFilterOpen(false);
+          setRelocatingPlace(null);
+          setPickMode(false);
+          setDraftPin({
+            lng: poi.amapCoordinate.lng,
+            lat: poi.amapCoordinate.lat,
+          });
+          setPickedFormCoord({
+            coordinate: poi.coordinate,
+            amapDisplay: {
+              lng: poi.amapCoordinate.lng,
+              lat: poi.amapCoordinate.lat,
+            },
+            triggerReverseGeocode: false,
+          });
+          setCreatePrefill({
+            providerId: `${poi.providerId}:${poi.coordinate.lng.toFixed(6)},${poi.coordinate.lat.toFixed(6)}`,
+            name: poi.name,
+            address: poi.address ?? undefined,
+            province: poi.province ?? undefined,
+            city: poi.city ?? undefined,
+            district: poi.district ?? undefined,
+            adcode: poi.adcode ?? undefined,
+          });
+          setSurface({ kind: 'create' });
+          mapRef.current?.flyTo(poi.amapCoordinate.lng, poi.amapCoordinate.lat, 16);
         }}
         onPickOnMap={() => {
           setMobileAddOpen(false);
@@ -1980,6 +2021,10 @@ export function App() {
           pushToast('点击地图任意位置落针，自动带入新增地点表单', { tone: 'info' });
         }}
         onMarkMyLocation={handleMarkMyLocation}
+        onOpenKeyGuide={() => setKeyGuideOpen(true)}
+        registerBackHandler={(handler) => {
+          mobileAddBackHandlerRef.current = handler;
+        }}
       />
 
       {/* Location Share Card Modal */}

@@ -219,6 +219,8 @@ def test_demo_without_password_disables_credential_proxy_and_protects_private_da
             )
         proxy = client.get("/_AMapService/v4/map/styles", params={"jscode": "client-value"})
         assert proxy.status_code == 404
+        proxy_poi = client.get("/_AMapService/v3/place/text", params={"keywords": "解放碑"})
+        assert proxy_poi.status_code == 404
         assert client.get(f"{API}/places").status_code == 401
         assert client.post(f"{API}/places", json={}).status_code == 401
         assert (
@@ -250,6 +252,10 @@ def test_demo_with_owner_session_keeps_server_amap_credentials_disabled(settings
     with TestClient(create_app(settings, map_transport=httpx.MockTransport(amap))) as client:
         client.post(f"{API}/auth/login", json={"password": PASSWORD}).raise_for_status()
         assert client.get("/_AMapService/v3/log/init").status_code == 404
+        assert (
+            client.get("/_AMapService/v3/place/text", params={"keywords": "解放碑"}).status_code
+            == 404
+        )
         search = client.get(f"{API}/map/poi", params={"q": "渡口"})
         assert search.status_code == 503 and search.json()["error"]["code"] == "MAP_NOT_CONFIGURED"
 

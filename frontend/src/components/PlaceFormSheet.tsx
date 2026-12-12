@@ -190,10 +190,18 @@ export function PlaceFormSheet({
       : pickedCoordinate?.coordinate ?? null,
   );
   const [address, setAddress] = useState(editingPlace?.address ?? initialPrefill?.address ?? '');
-  const [province, setProvince] = useState<string | null>(editingPlace?.province ?? null);
-  const [city, setCity] = useState<string | null>(editingPlace?.city ?? null);
-  const [district, setDistrict] = useState<string | null>(editingPlace?.district ?? null);
-  const [adcode, setAdcode] = useState<string | null>(editingPlace?.adcode ?? null);
+  const [province, setProvince] = useState<string | null>(
+    editingPlace?.province ?? initialPrefill?.province ?? null,
+  );
+  const [city, setCity] = useState<string | null>(
+    editingPlace?.city ?? initialPrefill?.city ?? null,
+  );
+  const [district, setDistrict] = useState<string | null>(
+    editingPlace?.district ?? initialPrefill?.district ?? null,
+  );
+  const [adcode, setAdcode] = useState<string | null>(
+    editingPlace?.adcode ?? initialPrefill?.adcode ?? null,
+  );
   const [category, setCategory] = useState(editingPlace?.category ?? initialPrefill?.category ?? '');
   const [customCategoryMode, setCustomCategoryMode] = useState(false);
   const [status, setStatus] = useState<PlaceStatus>(editingPlace?.status ?? 'want_to_go');

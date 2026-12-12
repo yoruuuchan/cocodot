@@ -25,6 +25,7 @@ PROXY_ENDPOINTS = {
     "v4/map/styles": f"{AMAP_JS}/v4/map/styles",
     "v3/log/init": f"{AMAP_REST}/v3/log/init",
     "v3/direction/transit/integrated": f"{AMAP_REST}/v3/direction/transit/integrated",
+    "v3/place/text": f"{AMAP_REST}/v3/place/text",
 }
 MUNICIPALITIES = {"北京市", "天津市", "上海市", "重庆市"}
 QUOTA_CODES = {
