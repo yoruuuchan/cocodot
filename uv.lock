@@ -856,10 +856,14 @@ dependencies = [
     { name = "httpx" },
     { name = "itsdangerous" },
     { name = "pillow" },
-    { name = "pillow-heif" },
     { name = "pydantic-settings" },
     { name = "python-multipart" },
     { name = "uvicorn" },
+]
+
+[package.optional-dependencies]
+heif = [
+    { name = "pillow-heif" },
 ]
 
 [package.dev-dependencies]
@@ -877,11 +881,12 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "itsdangerous", specifier = ">=2.2,<3" },
     { name = "pillow", specifier = ">=13,<14" },
-    { name = "pillow-heif", specifier = ">=1.9,<2" },
+    { name = "pillow-heif", marker = "extra == 'heif'", specifier = ">=1.9,<2" },
     { name = "pydantic-settings", specifier = ">=2.8,<3" },
     { name = "python-multipart", specifier = ">=0.0.22,<1" },
     { name = "uvicorn", specifier = ">=0.34,<1" },
 ]
+provides-extras = ["heif"]
 
 [package.metadata.requires-dev]
 dev = [

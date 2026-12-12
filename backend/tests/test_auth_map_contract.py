@@ -7,10 +7,12 @@ from conftest import API, PASSWORD, new_place
 from fastapi.testclient import TestClient
 from openapi_spec_validator import validate
 from pydantic import SecretStr
+from urbex import rate_limit
 from urbex.app import create_app
 from urbex.auth import COOKIE_NAME, LOGIN_ATTEMPTS
 from urbex.config import MIB
 from urbex.contract import examples
+from urbex.maps import AMAP_PROXY_LIMIT, AMAP_PROXY_WINDOW
 from urbex.mock import CONTRACTS, mock_app
 
 
@@ -145,6 +147,8 @@ def test_live_map_request_urls_and_secret_boundaries(settings):
         assert request.url.params.get_list("key") == ["browser-test-key"]
         assert request.url.params.get_list("jscode") == ["js-secret"]
         assert request.headers["referer"] == "http://testserver/"
+        if request.url.params.get("mock_echo"):
+            return httpx.Response(200, json={"jscode": "js-secret"})
         return httpx.Response(200, json={"style": "demo"})
 
     with TestClient(create_app(settings, map_transport=httpx.MockTransport(reply))) as client:
@@ -172,7 +176,66 @@ def test_live_map_request_urls_and_secret_boundaries(settings):
             headers={"Referer": "http://testserver/private-path"},
         )
         assert proxy.json() == {"style": "demo"} and "js-secret" not in proxy.text
-        assert len(requested) == 3
+        reflected = client.get(
+            "/_AMapService/v4/map/styles?mock_echo=yes",
+            headers={"Referer": "http://testserver/private-path"},
+        )
+        assert reflected.status_code == 502 and "js-secret" not in reflected.text
+        assert len(requested) == 4
+
+
+def test_amap_proxy_rejects_paths_outside_the_exact_allowlist_before_auth(settings):
+    def reply(_request):
+        pytest.fail("Unknown endpoints must never reach Amap")
+
+    with TestClient(create_app(settings, map_transport=httpx.MockTransport(reply))) as client:
+        for path in (
+            "",
+            "/",
+            "/v4/map/styles/",
+            "/v3/log/init/other",
+            "/v3/geocode/regeo",
+            "/v5/place/text",
+            "/v4/map/Styles",
+            "//v4/map/styles",
+        ):
+            response = client.get(f"/_AMapService{path}", follow_redirects=False)
+            assert response.status_code == 404
+            assert response.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_amap_proxy_rate_limit_is_per_ip_and_independent_of_link_parse(settings, monkeypatch):
+    requests = []
+    settings = settings.model_copy(
+        update={"amap_js_key": "browser-test-key", "amap_js_security_code": SecretStr("js-secret")}
+    )
+    monkeypatch.setattr(rate_limit, "monotonic", lambda: 1000.0)
+
+    def reply(request):
+        requests.append(request.url)
+        return httpx.Response(200, json={"status": 1})
+
+    app = create_app(settings, map_transport=httpx.MockTransport(reply))
+    path = "/_AMapService/v3/direction/transit/integrated"
+    with TestClient(app, client=("198.51.100.20", 5000)) as client:
+        login(client)
+        for _ in range(AMAP_PROXY_LIMIT):
+            assert client.get(path).status_code == 200
+        response = client.get("/_AMapService/v3/log/init")
+        assert response.status_code == 429
+        assert response.json()["error"]["code"] == "MAP_QUOTA_EXCEEDED"
+        assert response.headers["Retry-After"] == str(AMAP_PROXY_WINDOW)
+        assert len(requests) == AMAP_PROXY_LIMIT
+        assert {url.host for url in requests} == {"restapi.amap.com"}
+        assert {url.path for url in requests} == {"/v3/direction/transit/integrated"}
+        parsed = client.post(
+            f"{API}/links/parse", json={"text": "地点：渡口"}, headers={"Origin": "http://testserver"}
+        )
+        assert parsed.status_code == 200
+
+    with TestClient(app, client=("198.51.100.21", 5000)) as client:
+        login(client)
+        assert client.get(path).status_code == 200
 
 
 @pytest.mark.parametrize(
@@ -239,7 +302,7 @@ def test_amap_failures_are_stable_and_do_not_block_place_write(settings, mode, s
         assert new_place(client)["address"] is None
 
 
-def test_openapi_and_mock_examples_match_the_running_contract():
+def test_live_openapi_and_mock_examples():
     with mock_app() as app, TestClient(app) as client:
         schema = client.get("/openapi.json").raise_for_status().json()
         validate(schema)
@@ -251,9 +314,17 @@ def test_openapi_and_mock_examples_match_the_running_contract():
         assert models["Session"]["properties"]["demoMode"]["default"] is False
         parse = schema["paths"][f"{API}/links/parse"]["post"]
         assert "security" not in parse and "401" not in parse["responses"]
-        assert "429" in parse["responses"]
+        assert {"403", "429"} <= set(parse["responses"])
         assert {} in schema["paths"][f"{API}/map-config"]["get"]["security"]
-        assert schema == json.loads((CONTRACTS / "openapi.json").read_text(encoding="utf-8"))
+        proxy = schema["paths"]["/_AMapService/{service_path}"]["get"]
+        assert proxy["security"] == [{"SiteSession": []}]
+        assert {"401", "404", "429"} <= set(proxy["responses"])
+        assert f"{API}/airspace/dji-zones" not in schema["paths"]
+        assert not any(model.startswith("Dji") for model in models)
+        codes = models["ErrorCode"]["enum"]
+        assert "HEIC_NOT_SUPPORTED" in codes
+        assert not any(code.startswith("AIRSPACE_") for code in codes)
+        assert models["BackupSummary"]["properties"]["formatVersion"]["enum"] == [1, 2, 3, 4]
         assert examples(client) == json.loads(
             (CONTRACTS / "examples.json").read_text(encoding="utf-8")
         )

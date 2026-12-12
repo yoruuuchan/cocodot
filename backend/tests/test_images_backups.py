@@ -8,7 +8,7 @@ import pytest
 from conftest import API, new_place
 from fastapi.testclient import TestClient
 from PIL import Image
-from urbex import backups
+from urbex import backups, images
 from urbex.mock import MOCK_PASSWORD, mock_app
 
 
@@ -53,7 +53,7 @@ def test_compression_cover_and_shared_blob_cleanup(client, settings):
     assert len(list((settings.data_dir / "images").glob("*.webp"))) == 1
 
 
-def test_mobile_image_orientation_and_heic(client):
+def test_mobile_image_orientation(client):
     place = new_place(client)["id"]
     exif = Image.Exif()
     exif[274] = 6
@@ -63,8 +63,48 @@ def test_mobile_image_orientation_and_heic(client):
         .json()
     )
     assert (jpeg["width"], jpeg["height"]) == (160, 240)
+
+
+@pytest.mark.parametrize("format", ["JPEG", "PNG", "WEBP", "AVIF"])
+def test_default_image_formats(client, format):
+    place = new_place(client)["id"]
+    image = upload(client, place, image_bytes(format=format), "upload").raise_for_status().json()
+    assert (image["mediaType"], image["width"], image["height"]) == ("image/webp", 240, 160)
+
+
+@pytest.mark.skipif(not images.HEIF_ENABLED, reason="Requires the optional heif extra")
+def test_heic_upload_with_extra(client):
+    place = new_place(client)["id"]
     heic = upload(client, place, image_bytes(format="HEIF"), "photo.heic").raise_for_status().json()
     assert heic["mediaType"] == "image/webp"
+
+
+@pytest.mark.parametrize("brand", [b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1"])
+def test_heif_magic_reports_disabled_decoder(client, monkeypatch, brand):
+    monkeypatch.setattr(images, "HEIF_ENABLED", False)
+    place = new_place(client)["id"]
+    for ftyp in (
+        b"\x00\x00\x00\x14ftyp" + brand + bytes(4) + b"miaf",
+        b"\x00\x00\x00\x01ftyp" + (28).to_bytes(8, "big") + b"miaf" + bytes(4) + brand,
+    ):
+        response = upload(client, place, ftyp, "no-extension")
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "HEIC_NOT_SUPPORTED"
+    assert not client.get(f"{API}/places/{place}").json()["images"]
+
+
+def test_invalid_bmff_does_not_misreport_heic(client, monkeypatch):
+    monkeypatch.setattr(images, "HEIF_ENABLED", False)
+    place = new_place(client)["id"]
+    false_matches = (
+        b"\x00\x00\x00\x14ftypheic",
+        b"\x00\x00\x00\x10ftypisom" + bytes(4) + b"\x00\x00\x00\x0cfreeheic",
+        b"\x00\x00\x00\x14ftypmif1" + bytes(4) + b"avif",
+    )
+    for payload in false_matches:
+        response = upload(client, place, payload, "photo.heic")
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "INVALID_IMAGE"
 
 
 def test_invalid_image_does_not_touch_place_and_limit_is_concurrent(client):
@@ -92,7 +132,7 @@ def test_backup_round_trip_keeps_deleted_places_and_their_images(client):
     exported = client.get(f"{API}/backups/export").raise_for_status()
     assert exported.headers["content-type"] == "application/zip"
     with ZipFile(BytesIO(exported.content)) as archive:
-        assert json.loads(archive.read("manifest.json"))["formatVersion"] == 3
+        assert json.loads(archive.read("manifest.json"))["formatVersion"] == 4
         assert "images/" in archive.namelist() and "data.json" in archive.namelist()
     report = submit_backup(client, "validate", exported.content).raise_for_status().json()
     assert (report["places"], report["images"], report["basketItems"]) == (2, 1, 2)
@@ -115,6 +155,72 @@ def test_backup_round_trip_keeps_deleted_places_and_their_images(client):
     client.post(f"{API}/places/{b}/restore").raise_for_status()
     assert client.get(attached["url"]).content == media
     assert [item["id"] for item in client.get(f"{API}/basket").json()["items"]] == [b, a]
+
+
+def export_backup_data(client):
+    payload = client.get(f"{API}/backups/export").raise_for_status().content
+    with ZipFile(BytesIO(payload)) as archive:
+        return payload, json.loads(archive.read("data.json"))
+
+
+def rewrite_backup(payload, data, *, version=4):
+    buffer = BytesIO()
+    with ZipFile(BytesIO(payload)) as original, ZipFile(buffer, "w") as updated:
+        manifest = json.loads(original.read("manifest.json"))
+        updated.writestr("manifest.json", json.dumps({**manifest, "formatVersion": version}))
+        updated.writestr("data.json", json.dumps(data))
+        for name in original.namelist():
+            if name.startswith("images/"):
+                updated.writestr(name, original.read(name))
+    return buffer.getvalue()
+
+
+def test_backup_v4_preserves_ordered_preferences_and_reads_v3(client):
+    with mock_app() as donor_app, TestClient(donor_app) as donor:
+        donor.post(f"{API}/auth/login", json={"password": MOCK_PASSWORD}).raise_for_status()
+        exported, data = export_backup_data(donor)
+
+    first, second, *_ = [place["id"] for place in data["places"]]
+    assert all(
+        data[field] for field in ("images", "basket", "routes", "collections", "departurePoints")
+    )
+    data["pinnedIds"] = [second, first]
+    data["savedOrderIds"] = [first, second]
+    v4 = rewrite_backup(exported, data)
+    report = submit_backup(client, "validate", v4).raise_for_status().json()
+    assert report["formatVersion"] == 4
+    assert submit_backup(client, "restore", v4, report["sha256"]).raise_for_status().json() == report
+    assert export_backup_data(client)[1] == data
+
+    legacy_data = {
+        key: value for key, value in data.items() if key not in ("pinnedIds", "savedOrderIds")
+    }
+    v3 = rewrite_backup(exported, legacy_data, version=3)
+    report = submit_backup(client, "validate", v3).raise_for_status().json()
+    assert report["formatVersion"] == 3
+    assert submit_backup(client, "restore", v3, report["sha256"]).raise_for_status().json() == report
+    assert export_backup_data(client)[1] == {**legacy_data, "pinnedIds": [], "savedOrderIds": []}
+
+
+@pytest.mark.parametrize("field", ["pinnedIds", "savedOrderIds"])
+def test_backup_v4_checks_ordered_preferences_before_restore(client, field):
+    place = new_place(client, "应当保留")["id"]
+    exported, data = export_backup_data(client)
+    missing = {key: value for key, value in data.items() if key != field}
+    for invalid in (
+        missing,
+        {**data, field: [place, place]},
+        {**data, field: ["00000000-0000-4000-8000-000000000001"]},
+        {**data, field: ["not-a-uuid"]},
+        {**data, field: place},
+    ):
+        payload = rewrite_backup(exported, invalid)
+        digest = hashlib.sha256(payload).hexdigest()
+        for action, sha256 in (("validate", None), ("restore", digest)):
+            response = submit_backup(client, action, payload, sha256)
+            assert response.status_code == 422
+            assert response.json()["error"]["code"] == "INVALID_BACKUP"
+    assert export_backup_data(client)[1] == data
 
 
 @pytest.mark.parametrize(

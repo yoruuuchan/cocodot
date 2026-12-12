@@ -1,16 +1,11 @@
 import asyncio
 import json
-import math
 import re
-from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable
-from threading import Lock
-from time import monotonic
 
 import httpx
 
 from .config import Settings
-from .errors import ApiError, ErrorCode
 from .link_metadata import PageMetadata
 from .models import LinkParseResult
 from .places import DEFAULT_CATEGORIES, URL_PATTERN, extract_link
@@ -19,7 +14,6 @@ PageLookup = Callable[[str], Awaitable[PageMetadata]]
 AI_TIMEOUT = 5.0
 LINK_PARSE_LIMIT = 6
 LINK_PARSE_WINDOW = 60
-MAX_TRACKED_IPS = 4096
 PLACE_LABELS = {
     "地点名称": "name",
     "地点": "name",
@@ -62,31 +56,6 @@ EXTRACTION_PROMPT = (
     "Use null for unknown strings and [] for unknown tags. Only suggest a name or address supported "
     "by the input. Keep notes concise and categories suitable for a place map."
 )
-
-
-class LinkParseRateLimit:
-    def __init__(self) -> None:
-        self._requests: OrderedDict[str, deque[float]] = OrderedDict()
-        self._lock = Lock()
-
-    def check(self, ip: str) -> None:
-        with self._lock:
-            now = monotonic()
-            requests = self._requests.setdefault(ip, deque())
-            while requests and requests[0] <= now - LINK_PARSE_WINDOW:
-                requests.popleft()
-            if len(requests) >= LINK_PARSE_LIMIT:
-                wait = math.ceil(requests[0] + LINK_PARSE_WINDOW - now)
-                raise ApiError(
-                    429,
-                    ErrorCode.LINK_PARSE_RATE_LIMITED,
-                    "Too many link parsing requests from this IP address",
-                    headers={"Retry-After": str(wait)},
-                )
-            requests.append(now)
-            self._requests.move_to_end(ip)
-            if len(self._requests) > MAX_TRACKED_IPS:
-                self._requests.popitem(last=False)
 
 
 def clean_text(value: object, limit: int, *, multiline: bool = False) -> str | None:

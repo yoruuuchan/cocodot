@@ -11,6 +11,7 @@ from urbex.app import create_app
 from urbex.link_metadata import PageMetadata, fetch_metadata
 
 PATH = f"{API}/links/parse"
+ORIGIN = {"Origin": "http://testserver"}
 URL = "https://share.example/notes"
 SHARE = f"{URL}\n地点：旧泵房\n📍 重庆市南岸区滨江路\n标签：日落、摄影\n#工业遗址[话题]# #日落"
 
@@ -21,7 +22,7 @@ async def example_page(url):
 
 
 def test_link_parse_is_public_and_uses_rules_without_ai(settings):
-    with TestClient(create_app(settings, page_lookup=example_page)) as client:
+    with TestClient(create_app(settings, page_lookup=example_page), headers=ORIGIN) as client:
         assert client.post(PATH, json={"text": SHARE}).raise_for_status().json() == {
             "url": URL,
             "title": "江边旧泵房 - 小红书",
@@ -52,7 +53,7 @@ def test_link_parse_keeps_the_share_suggestions_when_the_page_is_unavailable(set
         f"旧泵房 #工业遗址[话题]# {URL}，复制本条信息，打开【小红书】App查看精彩内容！"
         "\n地址：重庆市南岸区滨江路"
     )
-    with TestClient(create_app(settings, page_lookup=empty_page)) as client:
+    with TestClient(create_app(settings, page_lookup=empty_page), headers=ORIGIN) as client:
         result = client.post(PATH, json={"text": text}).raise_for_status().json()
     assert result["url"] == URL
     assert result["title"] == result["suggestedName"] == "旧泵房"
@@ -108,7 +109,7 @@ def test_link_parse_enriches_with_ai_and_falls_back(settings, mode):
     app = create_app(
         settings, page_lookup=example_page, integration_transport=httpx.MockTransport(completion)
     )
-    with TestClient(app) as client:
+    with TestClient(app, headers=ORIGIN) as client:
         result = client.post(PATH, json={"text": SHARE}).raise_for_status().json()
     assert result["url"] == URL and result["title"] == "江边旧泵房 - 小红书"
     assert result["suggestedAddress"] == "重庆市南岸区滨江路"

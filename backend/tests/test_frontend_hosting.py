@@ -17,6 +17,8 @@ def test_frontend_dist_serves_the_spa_and_leaves_api_and_sdk_routes_available(se
         home = client.get("/")
         assert home.status_code == 200 and home.text == INDEX
         assert home.headers["cache-control"] == "no-cache"
+        assert home.headers["X-Frame-Options"] == "DENY"
+        assert home.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
         assert client.get("/settings/appearance", headers=HTML).text == INDEX
         assert client.head("/settings/appearance", headers=HTML).status_code == 200
 
@@ -30,9 +32,15 @@ def test_frontend_dist_serves_the_spa_and_leaves_api_and_sdk_routes_available(se
         assert client.get(f"{API}/health", headers=HTML).json() == {"status": "ok"}
         assert client.get(f"{API}/places", headers=HTML).status_code == 401
         assert client.get("/_AMapService/v3/log/init", headers=HTML).status_code == 401
+        assert client.get(f"{API}/airspace/dji-zones", headers=HTML).status_code == 404
         assert client.get("/openapi.json").json()["openapi"].startswith("3.1.")
 
 
 def test_backend_starts_before_the_frontend_is_built(client):
     assert client.get("/").status_code == 404
     assert client.get(f"{API}/health").json() == {"status": "ok"}
+
+
+def test_airspace_endpoint_is_gone_for_signed_in_users(client):
+    response = client.get(f"{API}/airspace/dji-zones")
+    assert response.status_code == 404 and response.json()["error"]["code"] == "NOT_FOUND"
