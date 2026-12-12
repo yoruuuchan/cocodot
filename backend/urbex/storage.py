@@ -27,6 +27,7 @@ class Store:
             self.images.mkdir(parents=True, exist_ok=True)
             migrations = sorted(MIGRATIONS.glob("*.sql"))
             with closing(sqlite3.connect(self.db)) as connection:
+                connection.execute("PRAGMA busy_timeout = 5000")
                 connection.execute("PRAGMA journal_mode = WAL")
                 connection.execute("PRAGMA foreign_keys = ON")
                 version = connection.execute("PRAGMA user_version").fetchone()[0]
@@ -42,6 +43,7 @@ class Store:
     def connect(self, *, write: bool = False):
         with self.lock, closing(sqlite3.connect(self.db)) as connection:
             connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA busy_timeout = 5000")
             connection.execute("PRAGMA foreign_keys = ON")
             connection.create_function("casefold", 1, str.casefold, deterministic=True)
             with connection:

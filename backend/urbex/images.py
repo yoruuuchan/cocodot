@@ -3,7 +3,6 @@ from io import BytesIO
 from uuid import UUID, uuid4
 
 from PIL import Image, ImageOps
-from pillow_heif import register_heif_opener
 
 from .config import MAX_IMAGES
 from .errors import ApiError, ErrorCode
@@ -13,11 +12,51 @@ from .storage import Store, now
 
 MAX_EDGE = 2048
 MAX_PIXELS = 64_000_000
-INPUT_FORMATS = ["JPEG", "PNG", "WEBP", "HEIF", "AVIF"]
-register_heif_opener()
+INPUT_FORMATS = ["JPEG", "PNG", "WEBP", "AVIF"]
+HEIF_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1"}
+AVIF_BRANDS = {b"avif", b"avis"}
+
+try:
+    from pillow_heif import register_heif_opener
+except ImportError:
+    HEIF_ENABLED = False
+else:
+    register_heif_opener()
+    HEIF_ENABLED = True
+    INPUT_FORMATS.append("HEIF")
+
+
+def has_heif_brand(data: bytes) -> bool:
+    if len(data) < 16 or data[4:8] != b"ftyp":
+        return False
+    size = int.from_bytes(data[:4], "big")
+    brand_offset = 8
+    if size == 1:
+        size = int.from_bytes(data[8:16], "big")
+        brand_offset = 16
+    elif size == 0:
+        size = len(data)
+
+    compatible_start = brand_offset + 8
+    if not compatible_start <= size <= len(data) or (size - compatible_start) % 4:
+        return False
+    major_brand = data[brand_offset : brand_offset + 4]
+    if major_brand in AVIF_BRANDS:
+        return False
+    is_heif = major_brand in HEIF_BRANDS
+    for offset in range(compatible_start, size, 4):
+        brand = data[offset : offset + 4]
+        if brand in AVIF_BRANDS:
+            return False
+        is_heif |= brand in HEIF_BRANDS
+    return is_heif
 
 
 def compress(data: bytes) -> tuple[bytes, int, int]:
+    if not HEIF_ENABLED and has_heif_brand(data):
+        raise ApiError(
+            422, ErrorCode.HEIC_NOT_SUPPORTED, "HEIC image decoding is not enabled on this server"
+        )
     try:
         with Image.open(BytesIO(data), formats=INPUT_FORMATS) as source:
             if source.width * source.height > MAX_PIXELS:
@@ -31,8 +70,9 @@ def compress(data: bytes) -> tuple[bytes, int, int]:
             image.save(output, "WEBP", quality=82, method=4)
             return output.getvalue(), image.width, image.height
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        formats = "JPEG, PNG, WebP, HEIC or AVIF" if HEIF_ENABLED else "JPEG, PNG, WebP or AVIF"
         raise ApiError(
-            422, ErrorCode.INVALID_IMAGE, "Upload a readable JPEG, PNG, WebP, HEIC or AVIF image"
+            422, ErrorCode.INVALID_IMAGE, f"Upload a readable {formats} image"
         ) from None
 
 

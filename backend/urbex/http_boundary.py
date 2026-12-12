@@ -6,11 +6,26 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from .auth import COOKIE_NAME, Auth
 from .config import GEOJSON_UPLOAD_BYTES, IMAGE_UPLOAD_BYTES, MIB, Settings
 from .errors import ApiError, ErrorCode, error_response
-from .maps import AMAP_PROXY_PATH
+from .maps import AMAP_PROXY_PATH, PROXY_ENDPOINTS
 
 API_PREFIX = "/api/v1"
 WRITE_METHODS = {"POST", "PATCH", "PUT", "DELETE"}
-APP_GATEWAYS = {f"{API_PREFIX}/feedback", f"{API_PREFIX}/links/parse"}
+LINK_PARSE_PATH = f"{API_PREFIX}/links/parse"
+APP_GATEWAYS = {f"{API_PREFIX}/feedback", LINK_PARSE_PATH}
+SECURITY_HEADERS = {
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "X-Content-Type-Options": "nosniff",
+}
+
+
+async def handle_server_error(_request: Request, _exc: Exception):
+    return error_response(
+        500,
+        ErrorCode.INTERNAL_ERROR,
+        "The server could not complete the request",
+        headers=SECURITY_HEADERS,
+    )
 
 
 class HttpBoundary:
@@ -29,13 +44,32 @@ class HttpBoundary:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
-        elif scope["path"] in APP_GATEWAYS and scope["method"] in {"POST", "OPTIONS"}:
-            await self.gateway_cors(scope, receive, send)
+            return
+
+        path = scope["path"]
+        proxy_prefix = f"{AMAP_PROXY_PATH}/"
+        is_amap_proxy = path == AMAP_PROXY_PATH or path.startswith(proxy_prefix)
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                output = MutableHeaders(scope=message)
+                if is_amap_proxy or path.startswith(f"{API_PREFIX}/"):
+                    output["Cache-Control"] = "private, no-store"
+                output.update(SECURITY_HEADERS)
+            await send(message)
+
+        if is_amap_proxy and (
+            self.settings.public_demo or path.removeprefix(proxy_prefix) not in PROXY_ENDPOINTS
+        ):
+            response = error_response(404, ErrorCode.NOT_FOUND, "Unknown Amap SDK path")
+            await response(scope, receive, send_with_headers)
+        elif path.rstrip("/") in APP_GATEWAYS and scope["method"] in {"POST", "OPTIONS"}:
+            await self.gateway_cors(scope, receive, send_with_headers)
         else:
-            await self.handle_http(scope, receive, send)
+            await self.handle_http(scope, receive, send_with_headers)
 
     async def handle_http(self, scope: Scope, receive: Receive, send: Send) -> None:
-        path = scope["path"]
+        path = scope["path"].rstrip("/")
         method = scope["method"]
         headers = Headers(scope=scope)
         if path.startswith(f"{API_PREFIX}/") and method in WRITE_METHODS:
@@ -46,16 +80,21 @@ class HttpBoundary:
                 and path in APP_GATEWAYS
                 and origin in self.settings.allowed_app_origins
             )
-            if origin is not None and origin != expected and not from_app:
+            missing_parse_origin = path == LINK_PARSE_PATH and (
+                not origin or len(headers.getlist("origin")) != 1
+            )
+            if missing_parse_origin or (
+                origin is not None and origin != expected and not from_app
+            ):
                 response = error_response(
-                    403, ErrorCode.ORIGIN_FORBIDDEN, "Use the site's own origin"
+                    403, ErrorCode.ORIGIN_FORBIDDEN, "Send a valid site or allowed app origin"
                 )
                 await response(scope, receive, send)
                 return
 
         upload = False
         maximum = MIB
-        if method == "POST" and path.rstrip("/") in {
+        if method == "POST" and path in {
             f"{API_PREFIX}/backups/validate",
             f"{API_PREFIX}/backups/restore",
         }:
@@ -64,11 +103,11 @@ class HttpBoundary:
         elif (
             method == "POST"
             and path.startswith(f"{API_PREFIX}/places/")
-            and path.rstrip("/").endswith("/images")
+            and path.endswith("/images")
         ):
             maximum = IMAGE_UPLOAD_BYTES + 128 * 1024
             upload = True
-        elif method == "POST" and path.rstrip("/") == f"{API_PREFIX}/geojson":
+        elif method == "POST" and path == f"{API_PREFIX}/geojson":
             maximum = GEOJSON_UPLOAD_BYTES
             upload = True
 
@@ -105,12 +144,4 @@ class HttpBoundary:
                     )
             return message
 
-        async def send_with_headers(message):
-            if message["type"] == "http.response.start":
-                output = MutableHeaders(scope=message)
-                if path.startswith((f"{API_PREFIX}/", f"{AMAP_PROXY_PATH}/")):
-                    output["Cache-Control"] = "private, no-store"
-                output["X-Content-Type-Options"] = "nosniff"
-            await send(message)
-
-        await self.app(scope, read, send_with_headers)
+        await self.app(scope, read, send)

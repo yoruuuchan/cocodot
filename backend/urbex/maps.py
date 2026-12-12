@@ -19,6 +19,13 @@ LOGGER = logging.getLogger(__name__)
 AMAP_REST = "https://restapi.amap.com"
 AMAP_JS = "https://webapi.amap.com"
 AMAP_PROXY_PATH = "/_AMapService"
+AMAP_PROXY_LIMIT = 120
+AMAP_PROXY_WINDOW = 60
+PROXY_ENDPOINTS = {
+    "v4/map/styles": f"{AMAP_JS}/v4/map/styles",
+    "v3/log/init": f"{AMAP_REST}/v3/log/init",
+    "v3/direction/transit/integrated": f"{AMAP_REST}/v3/direction/transit/integrated",
+}
 MUNICIPALITIES = {"北京市", "天津市", "上海市", "重庆市"}
 QUOTA_CODES = {
     "10003",
@@ -33,7 +40,6 @@ QUOTA_CODES = {
     "40000",
     "40002",
 }
-PROXY_PATH = re.compile(r"v[1-9][0-9]*(?:/[A-Za-z0-9_.-]+)+")
 JSONP_CALLBACK = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*")
 ROUTING_PATHS = {
     RouteMode.TRANSIT: "/v5/direction/transit/integrated",
@@ -174,11 +180,13 @@ class AmapProvider:
 
     def configuration(self, duplicate_radius_meters: int) -> MapConfig:
         sdk = None
-        if self.settings.amap_js_key:
+        if not self.settings.public_demo and self.settings.amap_js_key:
             sdk = AmapSdk(
                 key=self.settings.amap_js_key, version="2.0", security_proxy_path=AMAP_PROXY_PATH
             )
-        available = bool(self.settings.amap_web_service_key.get_secret_value())
+        available = not self.settings.public_demo and bool(
+            self.settings.amap_web_service_key.get_secret_value()
+        )
         return MapConfig(
             mode="live",
             base_map=amap_layer(),
@@ -208,7 +216,7 @@ class AmapProvider:
 
     def _rest(self, path: str, params: dict[str, str]) -> dict:
         api_key = self.settings.amap_web_service_key.get_secret_value()
-        if not api_key:
+        if self.settings.public_demo or not api_key:
             raise ApiError(503, ErrorCode.MAP_NOT_CONFIGURED, "Amap Web Service is not configured")
         params = {**params, "key": api_key, "output": "JSON"}
         private_key = self.settings.amap_web_service_private_key.get_secret_value()
@@ -311,12 +319,12 @@ class AmapProvider:
     def proxy(
         self, path: str, params: Sequence[tuple[str, str]], referer: str | None
     ) -> httpx.Response:
-        if not PROXY_PATH.fullmatch(path) or any(part in {".", ".."} for part in path.split("/")):
+        upstream = PROXY_ENDPOINTS.get(path)
+        if self.settings.public_demo or upstream is None:
             raise ApiError(404, ErrorCode.NOT_FOUND, "Unknown Amap SDK path")
         key = self.settings.amap_js_key
         if not key:
             raise ApiError(503, ErrorCode.MAP_NOT_CONFIGURED, "Amap JS API is not configured")
-        upstream = AMAP_JS if path == "v4/map/styles" else AMAP_REST
         security_code = self.settings.amap_js_security_code.get_secret_value()
         clean = [
             (name, value) for name, value in params if name.lower() not in {"key", "jscode", "sig"}
@@ -327,7 +335,7 @@ class AmapProvider:
             url = urlsplit(referer)
             if url.scheme in {"http", "https"} and url.hostname and url.username is None:
                 headers["Referer"] = f"{url.scheme}://{url.netloc}/"
-        response = self._get(f"{upstream}/{path}", params=clean, headers=headers)
+        response = self._get(upstream, params=clean, headers=headers)
         if security_code and security_code.encode() in response.content:
             raise ApiError(502, ErrorCode.MAP_UPSTREAM_ERROR, "Amap returned an unsafe response")
         callback = next((value for name, value in clean if name == "callback"), None)

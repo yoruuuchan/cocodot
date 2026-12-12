@@ -19,7 +19,6 @@ from fastapi.responses import StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import backups, feedback, images, links, places
-from .airspace import DjiAirspaceZones, DjiFlySafe
 from .auth import COOKIE_NAME, Auth, require_session
 from .config import IMAGE_UPLOAD_BYTES, Settings
 from .coordinates import to_amap, to_wgs84
@@ -31,15 +30,14 @@ from .errors import (
     ApiError,
     ErrorCode,
     handle_http_error,
-    handle_server_error,
     handle_validation_error,
     responses,
 )
 from .frontend import FrontendFiles
-from .http_boundary import API_PREFIX, HttpBoundary
+from .http_boundary import API_PREFIX, HttpBoundary, handle_server_error
 from .library_api import library_router
 from .link_metadata import fetch_metadata
-from .maps import AMAP_PROXY_PATH, AmapProvider, MapProvider
+from .maps import AMAP_PROXY_LIMIT, AMAP_PROXY_PATH, AMAP_PROXY_WINDOW, AmapProvider, MapProvider
 from .models import (
     AccessStatus,
     AreaText,
@@ -68,6 +66,7 @@ from .models import (
     Session,
     Sha256,
 )
+from .rate_limit import IpRateLimit
 from .route_api import routes_router
 from .storage import Store
 
@@ -100,28 +99,30 @@ def create_app(
     *,
     provider: MapProvider | None = None,
     map_transport: httpx.BaseTransport | None = None,
-    airspace_transport: httpx.BaseTransport | None = None,
     page_lookup: links.PageLookup = fetch_metadata,
     integration_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     settings = settings if settings is not None else Settings()
     store = Store(settings.data_dir)
     auth = Auth(settings)
-    link_parse_limit = links.LinkParseRateLimit()
+    link_parse_limit = IpRateLimit(
+        links.LINK_PARSE_LIMIT,
+        links.LINK_PARSE_WINDOW,
+        ErrorCode.LINK_PARSE_RATE_LIMITED,
+        "Too many link parsing requests from this IP address",
+    )
+    amap_proxy_limit = IpRateLimit(
+        AMAP_PROXY_LIMIT,
+        AMAP_PROXY_WINDOW,
+        ErrorCode.MAP_QUOTA_EXCEEDED,
+        "Too many Amap SDK proxy requests from this IP address",
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         store.initialize()
-        with (
-            httpx.Client(
-                timeout=httpx.Timeout(5.0, connect=3.0), transport=map_transport
-            ) as client,
-            httpx.Client(
-                timeout=httpx.Timeout(8.0, connect=3.0), transport=airspace_transport
-            ) as airspace_client,
-        ):
+        with httpx.Client(timeout=httpx.Timeout(5.0, connect=3.0), transport=map_transport) as client:
             app.state.amap = AmapProvider(settings, client)
-            app.state.airspace = DjiFlySafe(airspace_client)
             app.state.map_provider = provider if provider is not None else app.state.amap
             async with httpx.AsyncClient(
                 timeout=httpx.Timeout(5.0, connect=2.0), transport=integration_transport
@@ -445,7 +446,7 @@ def create_app(
         ),
     )
     async def parse_link(body: LinkExtractRequest, request: Request) -> LinkParseResult:
-        """Suggest form fields from share text and public page metadata for the site and apps."""
+        """Suggest fields from share text and public pages. An allowed Origin is required."""
         link_parse_limit.check(request.client.host if request.client else "local")
         return await links.parse_link(
             body.text, page_lookup, request.app.state.integration_client, settings
@@ -499,33 +500,8 @@ def create_app(
         openapi_extra=MAP_SESSION_SECURITY,
     )
     def get_map_config(request: Request) -> MapConfig:
-        """Load the site's map configuration with a session or in public demo mode."""
+        """Load the site's map configuration. Public demo mode omits server Amap credentials."""
         return request.app.state.map_provider.configuration(settings.duplicate_radius_meters)
-
-    @public.get(
-        "/airspace/dji-zones",
-        tags=["Map"],
-        operation_id="getDjiAirspaceZones",
-        dependencies=[Depends(require_map_access)],
-        responses=responses(
-            MAP_SESSION_REQUIRED,
-            VALIDATION,
-            (502, "DJI FlySafe returned an error"),
-            (504, "DJI FlySafe timed out"),
-        ),
-        openapi_extra=MAP_SESSION_SECURITY,
-    )
-    def get_dji_airspace_zones(
-        request: Request,
-        west: Annotated[float, Query(ge=-180, le=180)],
-        south: Annotated[float, Query(ge=-90, le=90)],
-        east: Annotated[float, Query(ge=-180, le=180)],
-        north: Annotated[float, Query(ge=-90, le=90)],
-    ) -> DjiAirspaceZones:
-        """Return WGS84 DJI FlySafe zones inside the given map rectangle."""
-        if west >= east or south >= north:
-            raise ApiError(422, ErrorCode.VALIDATION_ERROR, "Use west < east and south < north")
-        return DjiAirspaceZones(zones=request.app.state.airspace.zones(west, south, east, north))
 
     @private.get(
         "/map/poi",
@@ -613,8 +589,7 @@ def create_app(
         tags=["Map"],
         operation_id="proxyAmapSdkGet",
         response_class=Response,
-        dependencies=[Depends(require_map_access)],
-        openapi_extra=MAP_SESSION_SECURITY,
+        dependencies=[Depends(require_session)],
         responses={
             200: {
                 "description": "Response from the Amap JS service",
@@ -624,11 +599,17 @@ def create_app(
                     "application/octet-stream": {"schema": {"type": "string", "format": "binary"}},
                 },
             },
-            **responses(MAP_SESSION_REQUIRED, (404, "Unknown SDK service path"), *MAP_ERRORS),
+            **responses(
+                (401, "A site session is required"),
+                (404, "Unknown SDK endpoint or the proxy is disabled"),
+                *MAP_ERRORS,
+                (429, "Amap quota or local proxy rate limit reached"),
+            ),
         },
     )
     def proxy_amap(service_path: str, request: Request) -> Response:
-        """Same-origin security proxy for the Amap JS SDK. The upstream hosts are selected server-side."""
+        """Proxy allowlisted Amap JS SDK endpoints for private sessions."""
+        amap_proxy_limit.check(request.client.host if request.client else "local")
         upstream = request.app.state.amap.proxy(
             service_path, request.query_params.multi_items(), request.headers.get("referer")
         )

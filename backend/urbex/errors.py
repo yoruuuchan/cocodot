@@ -20,6 +20,7 @@ class ErrorCode(StrEnum):
     NOT_FOUND = "NOT_FOUND"
     IMAGE_LIMIT_REACHED = "IMAGE_LIMIT_REACHED"
     INVALID_IMAGE = "INVALID_IMAGE"
+    HEIC_NOT_SUPPORTED = "HEIC_NOT_SUPPORTED"
     PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
     INVALID_BACKUP = "INVALID_BACKUP"
     BACKUP_VERSION_UNSUPPORTED = "BACKUP_VERSION_UNSUPPORTED"
@@ -28,8 +29,6 @@ class ErrorCode(StrEnum):
     MAP_UPSTREAM_ERROR = "MAP_UPSTREAM_ERROR"
     MAP_QUOTA_EXCEEDED = "MAP_QUOTA_EXCEEDED"
     MAP_UPSTREAM_TIMEOUT = "MAP_UPSTREAM_TIMEOUT"
-    AIRSPACE_UPSTREAM_ERROR = "AIRSPACE_UPSTREAM_ERROR"
-    AIRSPACE_UPSTREAM_TIMEOUT = "AIRSPACE_UPSTREAM_TIMEOUT"
     ROUTE_NO_RESULT = "ROUTE_NO_RESULT"
     ROUTE_POINT_UNAVAILABLE = "ROUTE_POINT_UNAVAILABLE"
     METHOD_NOT_ALLOWED = "METHOD_NOT_ALLOWED"
@@ -84,12 +83,6 @@ async def handle_validation_error(_request: Request, exc: RequestValidationError
     ]
     return error_response(
         422, ErrorCode.VALIDATION_ERROR, "Check the request fields", fields=fields
-    )
-
-
-async def handle_server_error(_request: Request, _exc: Exception):
-    return error_response(
-        500, ErrorCode.INTERNAL_ERROR, "The server could not complete the request"
     )
 
 

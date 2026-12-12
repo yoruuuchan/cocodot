@@ -210,7 +210,7 @@ def test_geojson_export_respects_import_size_limit(client, monkeypatch):
     assert response.json()["error"]["code"] == "PAYLOAD_TOO_LARGE"
 
 
-def test_library_backup_v3_restores_and_accepts_v2(client):
+def test_library_backup_v4_restores_and_accepts_v2(client):
     item = new_place(client, "有附加分类", additionalCategories=["摄影点"])
     group = client.post(
         f"{API}/collections", json={"name": "合集", "placeIds": [item["id"]]}
@@ -226,7 +226,7 @@ def test_library_backup_v3_restores_and_accepts_v2(client):
         )
 
     report = backup("validate", exported).raise_for_status().json()
-    assert (report["formatVersion"], report["collections"], report["departurePoints"]) == (3, 1, 1)
+    assert (report["formatVersion"], report["collections"], report["departurePoints"]) == (4, 1, 1)
     client.delete(f"{API}/collections/{group['id']}").raise_for_status()
     client.delete(f"{API}/departure-points/{point['id']}").raise_for_status()
     backup("restore", exported, sha256=report["sha256"]).raise_for_status()
@@ -241,6 +241,8 @@ def test_library_backup_v3_restores_and_accepts_v2(client):
         contents = json.loads(source.read("data.json"))
         del contents["collections"]
         del contents["departurePoints"]
+        del contents["pinnedIds"]
+        del contents["savedOrderIds"]
         del contents["places"][0]["additionalCategories"]
         old.writestr("manifest.json", json.dumps(manifest))
         old.writestr("data.json", json.dumps(contents))

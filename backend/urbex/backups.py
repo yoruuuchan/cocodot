@@ -13,7 +13,7 @@ from uuid import UUID
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 
 from PIL import Image
-from pydantic import AwareDatetime, Field, ValidationError
+from pydantic import AwareDatetime, Field, StrictInt, ValidationError
 
 from . import library
 from .config import IMAGE_UPLOAD_BYTES, MAX_IMAGES, MIB
@@ -25,11 +25,11 @@ from .route_models import SavedRoute
 from .routes import list_routes, put_route
 from .storage import Store, now
 
-BACKUP_VERSION = 3
+BACKUP_VERSION = 4
 
 
 class Manifest(Model):
-    format_version: int
+    format_version: StrictInt
     created_at: AwareDatetime
 
 
@@ -62,9 +62,16 @@ class ArchiveDataV2(ArchiveDataV1):
     routes: list[SavedRoute]
 
 
-class ArchiveData(ArchiveDataV2):
+class ArchiveDataV3(ArchiveDataV2):
     collections: list[library.PlaceCollection]
     departure_points: list[library.DeparturePoint]
+
+
+class ArchiveData(ArchiveDataV3):
+    """Format v4 adds two ordered place-ID lists to the v3 data.json schema."""
+
+    pinned_ids: list[UUID]
+    saved_order_ids: list[UUID]
 
 
 @dataclass(frozen=True)
@@ -103,6 +110,11 @@ def snapshot(connection: sqlite3.Connection) -> ArchiveData:
     basket = [
         row[0] for row in connection.execute("SELECT place_id FROM basket_items ORDER BY position")
     ]
+    ordering: dict[str, list[str]] = {"pinned": [], "saved": []}
+    for row in connection.execute(
+        "SELECT list_name, place_id FROM place_order ORDER BY list_name, position"
+    ):
+        ordering[row["list_name"]].append(row["place_id"])
     return ArchiveData(
         places=places,
         images=images,
@@ -110,6 +122,8 @@ def snapshot(connection: sqlite3.Connection) -> ArchiveData:
         routes=list_routes(connection),
         collections=library.collections(connection),
         departure_points=library.departure_points(connection),
+        pinned_ids=ordering["pinned"],
+        saved_order_ids=ordering["saved"],
     )
 
 
@@ -171,6 +185,9 @@ def checked_blobs(data: ArchiveData) -> dict[str, ArchivedImage]:
         raise invalid_backup("The backup has duplicate place IDs")
     if len(set(data.basket)) != len(data.basket) or not set(data.basket).issubset(place_ids):
         raise invalid_backup("The backup has invalid basket references")
+    for field, ids in (("pinnedIds", data.pinned_ids), ("savedOrderIds", data.saved_order_ids)):
+        if len(set(ids)) != len(ids) or not place_ids.issuperset(ids):
+            raise invalid_backup(f"The backup has invalid {field} references")
     if len({route.id for route in data.routes}) != len(data.routes) or any(
         not route.draft.place_ids().issubset(place_ids) for route in data.routes
     ):
@@ -223,17 +240,33 @@ def validate_archive(archive: ZipFile, digest: str, max_bytes: int) -> CheckedBa
     ):
         raise invalid_backup()
     manifest = Manifest.model_validate_json(archive.read("manifest.json"))
-    if manifest.format_version not in {1, 2, BACKUP_VERSION}:
+    if manifest.format_version not in {1, 2, 3, BACKUP_VERSION}:
         raise ApiError(
             422, ErrorCode.BACKUP_VERSION_UNSUPPORTED, "This backup format version is not supported"
         )
     contents = archive.read("data.json")
     if manifest.format_version == 1:
         original = ArchiveDataV1.model_validate_json(contents)
-        data = ArchiveData(**original.model_dump(), routes=[], collections=[], departure_points=[])
+        data = ArchiveData(
+            **original.model_dump(),
+            routes=[],
+            collections=[],
+            departure_points=[],
+            pinned_ids=[],
+            saved_order_ids=[],
+        )
     elif manifest.format_version == 2:
         previous = ArchiveDataV2.model_validate_json(contents)
-        data = ArchiveData(**previous.model_dump(), collections=[], departure_points=[])
+        data = ArchiveData(
+            **previous.model_dump(),
+            collections=[],
+            departure_points=[],
+            pinned_ids=[],
+            saved_order_ids=[],
+        )
+    elif manifest.format_version == 3:
+        previous = ArchiveDataV3.model_validate_json(contents)
+        data = ArchiveData(**previous.model_dump(), pinned_ids=[], saved_order_ids=[])
     else:
         data = ArchiveData.model_validate_json(contents)
     blobs = checked_blobs(data)
@@ -366,6 +399,11 @@ def restore(store: Store, archive: ZipFile, backup: CheckedBackup) -> None:
                     library.store_collection(connection, collection)
                 for point in data.departure_points:
                     library.store_departure(connection, point)
+                for list_name, ids in (("pinned", data.pinned_ids), ("saved", data.saved_order_ids)):
+                    connection.executemany(
+                        "INSERT INTO place_order (list_name, position, place_id) VALUES (?, ?, ?)",
+                        ((list_name, position, str(place_id)) for position, place_id in enumerate(ids)),
+                    )
         except Exception:
             store.discard_unreferenced(touched)
             raise
