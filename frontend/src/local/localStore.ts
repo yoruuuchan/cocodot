@@ -429,36 +429,53 @@ function hasUsableCoordinate(row: { wgsLng: number; wgsLat: number; coordinateQu
  * Legacy libraries written before coordinates were validated can hold positions MapLibre rejects
  * (`lng: 181, lat: 91`). Quarantine those rows instead of deleting or clamping them: the numbers
  * stay where they are, and every map-facing query skips the row until the user edits it.
+ *
+ * This runs on every launch (the places are already read for seeding, so the scan is free) so a
+ * row that appears later -- restored by hand, written by an older build that was never upgraded --
+ * is quarantined too, not only the ones present on the first launch after the hotfix.
  */
-async function quarantineInvalidCoordinates(state: StoredStateDoc): Promise<StoredStateDoc> {
-  if ((state.coordinateQuarantine?.version ?? 0) >= COORDINATE_QUARANTINE_VERSION) return state;
+async function quarantineInvalidCoordinates(
+  state: StoredStateDoc,
+  places: StoredPlace[],
+): Promise<StoredStateDoc> {
   const at = new Date().toISOString();
-  let count = 0;
-  for (const place of await getAll<StoredPlace>('places')) {
-    if (!hasUsableCoordinate(place)) {
-      if (!place.coordinateQuarantine) {
-        await putOne('places', {
-          ...place,
-          coordinateQuarantine: { lng: place.wgsLng, lat: place.wgsLat, at },
-        });
-      }
-      count += 1;
+  let total = 0;
+  let newlyQuarantined = 0;
+  for (const place of places) {
+    if (hasUsableCoordinate(place)) continue;
+    total += 1;
+    if (!place.coordinateQuarantine) {
+      newlyQuarantined += 1;
+      await putOne('places', {
+        ...place,
+        coordinateQuarantine: { lng: place.wgsLng, lat: place.wgsLat, at },
+      });
     }
   }
   for (const departure of await getAll<StoredDeparture>('departures')) {
-    if (!hasUsableCoordinate(departure)) {
-      if (!departure.coordinateQuarantine) {
-        await putOne('departures', {
-          ...departure,
-          coordinateQuarantine: { lng: departure.wgsLng, lat: departure.wgsLat, at },
-        });
-      }
-      count += 1;
+    if (hasUsableCoordinate(departure)) continue;
+    total += 1;
+    if (!departure.coordinateQuarantine) {
+      newlyQuarantined += 1;
+      await putOne('departures', {
+        ...departure,
+        coordinateQuarantine: { lng: departure.wgsLng, lat: departure.wgsLat, at },
+      });
     }
+  }
+  const known = state.coordinateQuarantine;
+  // Nothing new and the report is already on disk: leave the state alone.
+  if (newlyQuarantined === 0 && known?.version === COORDINATE_QUARANTINE_VERSION && known.count === total) {
+    return state;
   }
   const next: StoredStateDoc = {
     ...state,
-    coordinateQuarantine: { version: COORDINATE_QUARANTINE_VERSION, count, notified: false },
+    coordinateQuarantine: {
+      version: COORDINATE_QUARANTINE_VERSION,
+      count: total,
+      // A row found later is news again, even if the first notice was already shown.
+      notified: newlyQuarantined > 0 ? false : (known?.notified ?? false),
+    },
   };
   await saveSingletonState(next);
   return next;
@@ -839,9 +856,9 @@ export async function ensureLocalInitialized(): Promise<void> {
       // Incrementally merge newly added demo places without overwriting user data.
       await seedDemoDataset();
     }
-    // Runs once per install after the data above exists: an upgrade keeps rows written by older
-    // builds, and those may hold positions the vector map rejects.
-    await quarantineInvalidCoordinates(await getSingletonState());
+    // Runs after the reads above: an upgrade keeps rows written by older builds, and those may
+    // hold positions the vector map rejects.
+    await quarantineInvalidCoordinates(await getSingletonState(), existingPlaces);
   })().catch((err) => {
     if (initPromise === run) initPromise = null;
     throw err;
