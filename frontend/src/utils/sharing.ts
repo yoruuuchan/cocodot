@@ -2,6 +2,12 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import type { PlaceSummary } from '../api/types';
 import { isNativeApp } from '../local/amapKeys';
+import {
+  canNativeShareFiles as bridgeCanShareFiles,
+  saveImageToGallery,
+  shareImageFile as bridgeShareImageFile,
+  writeClipboardText,
+} from './nativeBridge';
 import { amapMarkerUrl } from './routeExport';
 
 async function blobToBase64(blob: Blob): Promise<string> {
@@ -27,13 +33,14 @@ export async function shareOrDownloadBlob(
       const base64 = await blobToBase64(blob);
       const safeName = fileName.replace(/[^a-zA-Z0-9._-\u4e00-\u9fa5]/g, '_');
       const written = await Filesystem.writeFile({
-        path: safeName,
+        path: `share/${safeName}`,
         data: base64,
         directory: Directory.Cache,
+        recursive: true,
       });
       await Share.share({
         title,
-        url: written.uri,
+        files: [written.uri],
         dialogTitle: title,
       });
       return '已打开系统分享与保存';
@@ -59,13 +66,10 @@ export function downloadBlob(blob: Blob, fileName: string): void {
 }
 
 export async function copyTextToClipboard(content: string): Promise<boolean> {
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(content);
-      return true;
-    } catch {
-      // Fall through to legacy textarea copy fallback
-    }
+  try {
+    if (await writeClipboardText(content)) return true;
+  } catch {
+    // Fall through to the legacy textarea copy fallback.
   }
 
   if (typeof document === 'undefined') return false;
@@ -94,14 +98,8 @@ export function canNativeShareText(): boolean {
 }
 
 export function canNativeShareFiles(mimeType: 'image/png' | 'image/jpeg' = 'image/png'): boolean {
-  if (
-    typeof navigator === 'undefined' ||
-    typeof navigator.share !== 'function' ||
-    typeof navigator.canShare !== 'function' ||
-    typeof File === 'undefined'
-  ) {
-    return false;
-  }
+  if (!bridgeCanShareFiles()) return false;
+  if (isNativeApp()) return true;
   try {
     const ext = mimeType === 'image/jpeg' ? 'jpg' : 'png';
     const probe = new File([new Uint8Array(1)], `route.${ext}`, { type: mimeType });
@@ -138,38 +136,36 @@ export async function shareTextNative(
   return '已保存为文本文件';
 }
 
+export async function saveImageFile(
+  blob: Blob,
+  fileName: string,
+): Promise<{ message: string; tone: 'ok' | 'info' }> {
+  if (isNativeApp()) {
+    const result = await saveImageToGallery(blob, fileName);
+    if (!result.savedToGallery || !result.uri.trim()) {
+      throw new Error('相册未确认写入图片');
+    }
+    return { message: '已保存至相册', tone: 'ok' };
+  }
+
+  downloadBlob(blob, fileName);
+  return { message: '已开始下载图片', tone: 'info' };
+}
+
 export async function shareImageFile(
   blob: Blob,
   fileName: string,
   title: string,
 ): Promise<string | null> {
-  if (isNativeApp()) {
-    return shareOrDownloadBlob(blob, fileName, title);
-  }
-  const mimeType = blob.type || (fileName.endsWith('.jpg') ? 'image/jpeg' : 'image/png');
-  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof File !== 'undefined') {
-    const file = new File([blob], fileName, { type: mimeType });
-    const canShare =
-      typeof navigator.canShare === 'function'
-        ? (() => {
-            try {
-              return navigator.canShare({ files: [file] });
-            } catch {
-              return false;
-            }
-          })()
-        : false;
-    if (canShare) {
-      try {
-        await navigator.share({ title, files: [file] });
-        return '已打开系统分享';
-      } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') return null;
-      }
+  try {
+    await bridgeShareImageFile(blob, fileName, title);
+    return '已打开系统分享';
+  } catch (error) {
+    if (error instanceof Error && (error.name === 'AbortError' || /cancel|dismiss/i.test(error.message))) {
+      return null;
     }
+    throw error;
   }
-  downloadBlob(blob, fileName);
-  return '图片已保存';
 }
 
 export function sharePlace(place: PlaceSummary): Promise<string | null> {

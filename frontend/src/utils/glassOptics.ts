@@ -14,7 +14,7 @@ export interface GlassTierSpec {
 
 /**
  * Authoritative GLASS Design System optical tiers.
- * Source of truth: D:\DESIGN\GLASS Design System\tokens\optics.json & web\optics.ts
+ * Source of truth: the GLASS Design System `tokens/optics.json` and `web/optics.ts`.
  */
 export const GLASS_TIERS: Record<GlassTier, GlassTierSpec> = {
   /** Everyday clear optical glass: 0px blur, 85% refraction, 65% dispersion, 5% tint, 72% bevel */
@@ -93,7 +93,7 @@ export function mapAppThemeToGlass(theme: 'akari' | 'yoru'): GlassTheme {
 
 /**
  * Maps a GLASS tier directly into `bilalgursen/liquid-glass` <GlassLayer optics={...} /> props.
- * Verbatim from D:\DESIGN\GLASS Design System\web\optics.ts
+ * Verbatim from the GLASS Design System `web/optics.ts`.
  */
 export function getBilalOptics(tier: GlassTier, theme: GlassTheme = 'nocturne') {
   const isLight = theme === 'daylight';

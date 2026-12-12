@@ -1,0 +1,209 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+    inputs:
+      heif:
+        description: Also test the optional HEIF decoder
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend and release checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Test, typecheck and build
+        working-directory: frontend
+        run: npm ci && npm run test && npm run typecheck && npm run build
+      - name: Verify the offline QR and coordinate redaction
+        working-directory: frontend
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import { readFile } from 'node:fs/promises';
+          import { createServer } from 'vite';
+
+          const vite = await createServer({
+            optimizeDeps: { noDiscovery: true },
+            server: { middlewareMode: true },
+            appType: 'custom',
+          });
+          try {
+            const { APP_VERSION, GITHUB_REPO_URL } = await vite.ssrLoadModule('/src/api/types.ts');
+            const { version } = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'));
+            // The injected VITE_APP_VERSION must reach every consumer of the shared constant.
+            assert.equal(APP_VERSION, version);
+            const { generateQrCode } = await vite.ssrLoadModule('/src/utils/qrCode.ts');
+            const qr = generateQrCode(`${GITHUB_REPO_URL}/releases`);
+            const matrix = qr.map((row) => row.map(Number).join('')).join('\n');
+            // This matrix was independently decoded as the GitHub releases URL.
+            assert.equal(createHash('sha256').update(matrix).digest('hex'),
+              '748c920126e16ef2015f34396bf081e9161e2dc316bd7aa1cffd290eb1d01889');
+            assert.throws(() => generateQrCode('x'.repeat(63)), RangeError);
+
+            const { redactRouteShareData } = await vite.ssrLoadModule('/src/utils/routeCardCanvas.ts');
+            const { formatRouteExportText } = await vite.ssrLoadModule('/src/utils/routeExport.ts');
+            const { buildLocationCardFileName } = await vite.ssrLoadModule('/src/utils/locationCardCanvas.ts');
+            const coordinate = { lng: 120.123456, lat: 30.123456 };
+            const amapUrl = 'https://uri.amap.com/marker?position=120.123456,30.123456';
+            const point = { kind: 'stop', index: 1, name: `河湾 ${amapUrl}`, coordinate, amapUrl };
+            const route = {
+              title: '沿河 120.123456, 30.123456', modeLabel: '步行', origin: null,
+              stops: [point], nodes: [point], destination: null, summary: null,
+            };
+            const masked = redactRouteShareData(route);
+            assert.equal(masked.nodes[0].coordinate, null);
+            assert.match(formatRouteExportText(masked), /沿河[\s\S]*河湾/);
+            assert.doesNotMatch(formatRouteExportText(masked), /120\.123456|uri\.amap\.com/);
+            assert.match(formatRouteExportText(route), /120\.123456/);
+            const location = { title: '合成街道 86 号' };
+            assert.doesNotMatch(buildLocationCardFileName(location, 'png'), /合成街道/);
+            assert.match(buildLocationCardFileName(location, 'jpg', false), /合成街道/);
+          } finally {
+            await vite.close();
+          }
+          JS
+      - name: Scan tracked text and the build; check licenses and dependencies
+        run: |
+          python3 - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          import re
+          import subprocess
+          import tomllib
+
+          errors = []
+          patterns = {
+              # AMap Web JS / Web Service keys and the service private key are 32 hex digits.
+              '32-digit hex value': r'(?<![a-f0-9])[a-f0-9]{32}(?![a-f0-9])',
+              'private context filename': r'PRIVATE[.]md',
+              'local workstation identifier': r'(?<![a-z0-9.])50[9]0(?![a-z0-9]|[.]\d)',
+              'drive-letter path': r'''(?<![\w:])[A-Z]:[\\/]+(?=[\w.%~"'\s]|$)''',
+          }
+          patterns = {name: re.compile(pattern, re.IGNORECASE) for name, pattern in patterns.items()}
+          # Every VITE_AMAP_* value lives in an untracked env file, so no env file may be committed.
+          # .env.example keeps the variable names with empty values and stays allowed.
+          env_file = re.compile(r'(?:^|/)\.env(?:$|\.)', re.IGNORECASE)
+          tracked = subprocess.check_output(['git', 'ls-files', '-z']).decode().split('\0')
+          for name in tracked:
+              if name and env_file.search(name) and not name.endswith(('.env.example', '.env.sample')):
+                  errors.append(f'Committed environment file: {name}')
+          dist = Path('frontend/dist')
+          if not (dist / 'index.html').is_file():
+              errors.append('Missing frontend/dist build')
+
+          for path in sorted({Path(name) for name in tracked if name} | set(dist.rglob('*'))):
+              if not path.is_file():
+                  continue
+              unsafe_name = [name for name, pattern in patterns.items() if pattern.search(path.as_posix())]
+              if unsafe_name:
+                  errors.append('Sensitive file path: ' + ', '.join(unsafe_name))
+                  continue
+              data = path.read_bytes()
+              try:
+                  if data.startswith((b'\xff\xfe', b'\xfe\xff')):
+                      content = data.decode('utf-16')
+                  elif b'\0' not in data:
+                      content = data.decode('utf-8-sig')
+                  else:
+                      continue
+              except UnicodeDecodeError:
+                  continue
+              for name, pattern in patterns.items():
+                  lines = sorted({content.count('\n', 0, match.start()) + 1 for match in pattern.finditer(content)})
+                  if lines:
+                      errors.append(f'{path.as_posix()}:{",".join(map(str, lines))}: {name}')
+
+          required = (
+              'LICENSE', 'ADDITIONAL_PERMISSION.md', 'THIRD_PARTY_NOTICES.md', 'PRIVACY.md',
+              'frontend/public/fonts/OFL-NotoSansSC.txt', 'frontend/public/fonts/OFL-Geist.txt',
+              'frontend/public/earth/CREDITS.md',
+          )
+          for name in required:
+              path = Path(name)
+              if not path.is_file() or path.stat().st_size == 0:
+                  errors.append(f'Missing or empty compliance file: {name}')
+
+          # SHA-256 of the unmodified FSF AGPL v3 text (https://www.gnu.org/licenses/agpl-3.0.txt),
+          # compared with LF line endings so a CRLF checkout on Windows does not change the result.
+          fsf_agpl = '0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0'
+          if Path('LICENSE').is_file():
+              text = Path('LICENSE').read_bytes().replace(b'\r\n', b'\n')
+              if sha256(text).hexdigest() != fsf_agpl:
+                  errors.append('LICENSE differs from the official FSF AGPL v3 text')
+          for name in ('LICENSE', 'ADDITIONAL_PERMISSION.md', 'THIRD_PARTY_NOTICES.md', 'PRIVACY.md'):
+              source, bundled = Path(name), dist / 'legal' / name
+              if not bundled.is_file() or (source.is_file() and source.read_bytes() != bundled.read_bytes()):
+                  errors.append(f'Bundled legal text differs or is missing: {name}')
+
+          with Path('pyproject.toml').open('rb') as file:
+              project = tomllib.load(file)['project']
+          if any(re.match(r'(?i)pillow[-_.]+heif\b', dep.strip()) for dep in project['dependencies']):
+              errors.append('Default dependencies must exclude pillow-heif')
+
+          if errors:
+              raise SystemExit('\n'.join(errors))
+          PY
+      - name: Compare Android versionName with package.json
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          import re
+
+          package = json.loads(Path('frontend/package.json').read_text())
+          gradle = Path('frontend/android/app/build.gradle').read_text()
+          match = re.search(r'''(?m)^\s*versionName\s+["']([^"']+)["']''', gradle)
+          if not match:
+              raise SystemExit('Cannot read a literal versionName from frontend/android/app/build.gradle')
+          if package['version'] != match[1]:
+              raise SystemExit(f'package.json version {package["version"]} != Android versionName {match[1]}')
+          PY
+
+  backend:
+    name: Backend (default, without HEIF)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: '3.12'
+      - name: Test and lint the default install
+        run: |
+          uv sync --locked --no-extra heif
+          uv run --locked pytest -q
+          uv run --locked ruff check backend
+          uv run --locked ruff format --check backend
+
+  backend-heif:
+    name: Backend (optional HEIF)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.heif }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: '3.12'
+      - name: Test with the HEIF decoder
+        run: |
+          uv sync --locked --extra heif
+          uv run --locked --extra heif pytest -q
