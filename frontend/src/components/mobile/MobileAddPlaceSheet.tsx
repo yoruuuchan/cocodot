@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Check,
@@ -10,10 +10,14 @@ import {
   PenLine,
   X,
 } from 'lucide-react';
-import { api, getFriendlyErrorMessage } from '../../api/client';
 import type { LinkParseResult } from '../../api/types';
+import { isNativeApp, resolveGatewayBaseUrl } from '../../local/amapKeys';
+import { localStore } from '../../local/localStore';
+import { sanitizeExternalUrl } from '../../local/urlSafety';
 import { glassHaptics } from '../../utils/glassHaptics';
 import { GLASS_SPRING } from '../../utils/glassOptics';
+import { readClipboardText } from '../../utils/nativeBridge';
+import '../../styles/v12-settings-share.css';
 
 export interface MobileAddDraftPrefill {
   name?: string;
@@ -33,12 +37,20 @@ interface MobileAddPlaceSheetProps {
 }
 
 const LINK_OR_SHARE_RE = /https?:\/\/|xhslink|xiaohongshu|douyin|dianping|【|】/i;
+const MANUAL_PASTE_HINT = '可长按输入框粘贴';
 
-/**
- * Mobile "添加地点" sheet:
- * Every card and row is directly actionable — pasting a social share link (via top input
- * or the one-tap clipboard row) automatically parses it and reveals the preview card.
- */
+async function extractLocalDraft(text: string): Promise<MobileAddDraftPrefill> {
+  const { link, fallbackNote } = await localStore.extractLink(text);
+  const name = link?.title || text.match(/[「【《]([^」】》]{2,40})[」】》]/)?.[1]?.trim();
+  const context = text.replace(/https?:\/\/[^\s"'<>）)】]+/gi, '').trim();
+  return {
+    name,
+    linkUrl: link?.url,
+    linkTitle: link?.title || undefined,
+    note: (fallbackNote || (context !== name ? context : '')).slice(0, 300) || undefined,
+  };
+}
+
 export function MobileAddPlaceSheet({
   open,
   onClose,
@@ -48,120 +60,123 @@ export function MobileAddPlaceSheet({
 }: MobileAddPlaceSheetProps) {
   const [inputText, setInputText] = useState('');
   const [parsing, setParsing] = useState(false);
-  const [parsed, setParsed] = useState<LinkParseResult | null>(null);
+  const [localDraft, setLocalDraft] = useState<{ text: string; draft: MobileAddDraftPrefill } | null>(null);
+  const [onlineDraft, setOnlineDraft] = useState<MobileAddDraftPrefill | null>(null);
   const [parseError, setParseError] = useState('');
   const [inlineHint, setInlineHint] = useState('');
   const [markingLocation, setMarkingLocation] = useState(false);
   const reduceMotion = useReducedMotion();
   const inputRef = useRef<HTMLInputElement>(null);
-  const lastParsedTextRef = useRef('');
-  const parseSeqRef = useRef(0);
+  const onlineRequest = useRef<AbortController | null>(null);
+  const inputRevision = useRef(0);
+  const onlineHintId = useId();
 
   const trimmed = inputText.trim();
   const looksLikeLinkOrShare = LINK_OR_SHARE_RE.test(trimmed);
+  const localPreview = localDraft?.text === trimmed ? localDraft.draft : null;
+  const parsed = onlineDraft ?? (localPreview?.linkUrl || localPreview?.name ? localPreview : null);
+  const canPaste = isNativeApp() ||
+    (typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function');
 
-  const resetState = useCallback(() => {
-    parseSeqRef.current += 1;
-    lastParsedTextRef.current = '';
-    setInputText('');
+  const cancelOnlineParse = useCallback(() => {
+    onlineRequest.current?.abort();
+    onlineRequest.current = null;
     setParsing(false);
-    setParsed(null);
-    setParseError('');
-    setInlineHint('');
   }, []);
 
-  useEffect(() => {
-    if (!open) {
-      resetState();
-    }
-  }, [open, resetState]);
+  const updateInput = useCallback((text: string) => {
+    inputRevision.current += 1;
+    cancelOnlineParse();
+    setInputText(text);
+    setOnlineDraft(null);
+    setParseError('');
+    setInlineHint('');
+  }, [cancelOnlineParse]);
 
-  const runParse = useCallback(async (rawText: string, userTriggered = false) => {
-    const text = rawText.trim();
-    if (!text) return;
-    const seq = ++parseSeqRef.current;
-    lastParsedTextRef.current = text;
+  useEffect(() => {
+    if (!open) updateInput('');
+    return () => {
+      onlineRequest.current?.abort();
+      inputRevision.current += 1;
+    };
+  }, [open, updateInput]);
+
+  useEffect(() => {
+    if (!open || !looksLikeLinkOrShare) return;
+    let cancelled = false;
+    void extractLocalDraft(trimmed).then((draft) => {
+      if (!cancelled) setLocalDraft({ text: trimmed, draft });
+    });
+    return () => { cancelled = true; };
+  }, [open, trimmed, looksLikeLinkOrShare]);
+
+  const runOnlineParse = async () => {
+    if (!trimmed || onlineRequest.current) return;
+    const controller = new AbortController();
+    onlineRequest.current = controller;
     setParsing(true);
     setParseError('');
     setInlineHint('');
     try {
-      const result = await api.parseLink(text);
-      if (parseSeqRef.current !== seq) return;
-      setParsed(result);
-      if (userTriggered) glassHaptics.confirm();
-    } catch (error) {
-      if (parseSeqRef.current !== seq) return;
-      setParsed(null);
-      if (userTriggered) glassHaptics.reject();
-      setParseError(getFriendlyErrorMessage(error, '链接识别失败，可直接点右上角 ✓ 进入表单填写'));
+      const response = await fetch(`${resolveGatewayBaseUrl()}/api/v1/links/parse`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ text: trimmed }),
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const result: LinkParseResult = await response.json();
+      if (controller.signal.aborted) return;
+      setOnlineDraft({
+        name: result.suggestedName || result.title || undefined,
+        address: result.suggestedAddress || undefined,
+        category: result.suggestedCategory || undefined,
+        note: result.suggestedNote || undefined,
+        linkUrl: result.url ? sanitizeExternalUrl(result.url) || undefined : undefined,
+        linkTitle: result.title || undefined,
+      });
+      glassHaptics.confirm();
+    } catch {
+      if (controller.signal.aborted) return;
+      glassHaptics.reject();
+      setParseError('联网识别失败。可继续填写，或检查网络后重试');
     } finally {
-      if (parseSeqRef.current === seq) {
+      if (onlineRequest.current === controller) {
+        onlineRequest.current = null;
         setParsing(false);
       }
     }
-  }, []);
-
-  // Automatically trigger link parsing shortly after a link or share snippet enters the box (silent)
-  useEffect(() => {
-    if (!open || !trimmed || !looksLikeLinkOrShare) return;
-    if (lastParsedTextRef.current === trimmed) return;
-    const timer = window.setTimeout(() => {
-      void runParse(trimmed, false);
-    }, 320);
-    return () => window.clearTimeout(timer);
-  }, [open, trimmed, looksLikeLinkOrShare, runParse]);
+  };
 
   const handleClipboardPaste = async () => {
+    const revision = ++inputRevision.current;
     setInlineHint('');
-    setParseError('');
     try {
-      if (!navigator.clipboard?.readText) {
-        throw new Error('clipboard_unavailable');
-      }
-      const clipText = (await navigator.clipboard.readText()).trim();
-      if (!clipText) {
-        setInlineHint('剪贴板目前是空的，复制分享链接后再点一次即可');
-        inputRef.current?.focus();
-        return;
-      }
-      setInputText(clipText);
-      setParsed(null);
-      if (LINK_OR_SHARE_RE.test(clipText)) {
-        void runParse(clipText, true);
-      } else {
-        setInlineHint('已粘贴内容，点右上角 ✓ 可直接带入表单');
-        inputRef.current?.focus();
-      }
+      const clipboard = await readClipboardText();
+      if (inputRevision.current !== revision) return;
+      const text = clipboard?.trim();
+      if (text) updateInput(text);
+      else setInlineHint(MANUAL_PASTE_HINT);
     } catch {
-      setInlineHint('当前浏览器限制自动读取剪贴板，请直接长按上方输入框粘贴，粘完会自动识别');
-      inputRef.current?.focus();
+      if (inputRevision.current === revision) setInlineHint(MANUAL_PASTE_HINT);
     }
   };
 
-  const handleConfirm = () => {
-    if (parsed) {
-      onProceedToForm({
-        name: parsed.suggestedName || parsed.title || undefined,
-        address: parsed.suggestedAddress || undefined,
-        category: parsed.suggestedCategory || undefined,
-        note: parsed.suggestedNote || undefined,
-        linkUrl: parsed.url || undefined,
-        linkTitle: parsed.title || undefined,
-      });
-      resetState();
-      onClose();
-      return;
-    }
-
-    onProceedToForm(
-      trimmed && !looksLikeLinkOrShare
-        ? { name: trimmed }
-        : trimmed
-          ? { note: trimmed }
-          : undefined,
-    );
-    resetState();
+  const handleClose = () => {
+    updateInput('');
     onClose();
+  };
+
+  const handleConfirm = async () => {
+    cancelOnlineParse();
+    const revision = inputRevision.current;
+    const draft = trimmed
+      ? onlineDraft ?? localPreview ?? (looksLikeLinkOrShare ? await extractLocalDraft(trimmed) : { name: trimmed })
+      : undefined;
+    if (inputRevision.current !== revision) return;
+    onProceedToForm(draft);
+    handleClose();
   };
 
   return (
@@ -173,10 +188,12 @@ export function MobileAddPlaceSheet({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: reduceMotion ? 0.01 : 0.16 }}
-          onClick={onClose}
+          onClick={handleClose}
         >
           <motion.section
-            className="am-add-sheet am-sheet-full am-motion-sheet"
+            className="am-add-sheet v12-add-sheet am-motion-sheet"
+            role="dialog"
+            aria-modal="true"
             aria-label="添加地点"
             initial={reduceMotion ? { opacity: 0 } : { y: 64, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
@@ -190,7 +207,7 @@ export function MobileAddPlaceSheet({
                 type="button"
                 className="am-circle-close"
                 data-glass-tier="dew"
-                onClick={onClose}
+                onClick={handleClose}
                 aria-label="返回"
               >
                 <ChevronLeft size={19} strokeWidth={2.2} />
@@ -198,8 +215,8 @@ export function MobileAddPlaceSheet({
               <h3>添加地点</h3>
               <button
                 type="button"
-                className="am-circle-confirm"
-                onClick={handleConfirm}
+                className={`am-circle-confirm${trimmed ? '' : ' v12-add-confirm-empty'}`}
+                onClick={() => void handleConfirm()}
                 aria-label="继续填写地点"
                 title="进入完整地点表单"
               >
@@ -216,49 +233,29 @@ export function MobileAddPlaceSheet({
                   type="text"
                   className="am-add-search-input"
                   placeholder="粘贴链接或分享文案"
+                  aria-label="链接或分享文案"
                   value={inputText}
-                  onChange={(e) => {
-                    const nextVal = e.target.value;
-                    parseSeqRef.current += 1;
-                    setParsing(false);
-                    setInputText(nextVal);
-                    if (parsed) setParsed(null);
-                    if (parseError) setParseError('');
-                    if (inlineHint) setInlineHint('');
-                    if (!nextVal.trim()) {
-                      lastParsedTextRef.current = '';
-                    }
-                  }}
-                  onPaste={(e) => {
-                    const pasted = e.clipboardData.getData('text').trim();
-                    if (pasted && LINK_OR_SHARE_RE.test(pasted)) {
-                      // Parse immediately on paste without waiting for debounce (silent automatic extraction)
-                      window.setTimeout(() => void runParse(pasted, false), 0);
-                    }
-                  }}
+                  onChange={(e) => updateInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                       e.preventDefault();
-                      if (looksLikeLinkOrShare && !parsed && !parsing) {
-                        void runParse(trimmed, true);
-                      } else {
-                        handleConfirm();
-                      }
+                      void handleConfirm();
                     }
                   }}
                 />
-                {parsing ? (
-                  <span className="ya-breathe" aria-label="正在识别链接" />
-                ) : inputText ? (
+                {inputText ? (
                   <button
                     type="button"
                     className="am-input-clear"
-                    onClick={resetState}
+                    onClick={() => {
+                      updateInput('');
+                      inputRef.current?.focus();
+                    }}
                     aria-label="清空输入"
                   >
                     <X size={13} strokeWidth={2.2} />
                   </button>
-                ) : (
+                ) : canPaste ? (
                   <button
                     type="button"
                     className="am-inline-paste-btn"
@@ -266,48 +263,58 @@ export function MobileAddPlaceSheet({
                   >
                     粘贴
                   </button>
-                )}
+                ) : null}
               </div>
 
-              {inlineHint && <p className="am-add-inline-hint">{inlineHint}</p>}
+              {(inlineHint || (!canPaste && !inputText)) && (
+                <p className="am-add-inline-hint" role="status">{inlineHint || MANUAL_PASTE_HINT}</p>
+              )}
             </div>
 
             <div className="am-add-scroll">
+              {trimmed && (
+                <div className="v12-add-online">
+                  <button
+                    type="button"
+                    className="ya-btn ya-btn-secondary ya-btn-sm"
+                    aria-describedby={parsing ? undefined : onlineHintId}
+                    onClick={parsing ? cancelOnlineParse : () => void runOnlineParse()}
+                  >
+                    {parsing ? '取消识别' : '联网识别'}
+                  </button>
+                  <span id={onlineHintId} role="status">
+                    {parsing ? '正在联网识别…' : '点击后将把文本发往服务器解析'}
+                  </span>
+                </div>
+              )}
               {parseError && (
                 <p className="form-error-banner" role="alert">
                   {parseError}
                 </p>
               )}
 
-              {parsing && (
-                <div className="am-card am-parsing-card">
-                  <span className="ya-breathe" />
-                  <span>正在拆解链接里的地点信息…</span>
-                </div>
-              )}
-
-              {parsed && !parsing && (
+              {parsed && (
                 <div className="am-card am-parsed-card">
                   <div className="am-parsed-head">
                     <span className="am-parsed-badge">
                       <Link2 size={13} strokeWidth={2} />
-                      <span>{parsed.aiEnhanced ? '已自动拆分字段' : '已提取链接信息'}</span>
+                      <span>{onlineDraft ? '联网识别结果' : '本地提取结果'}</span>
                     </span>
-                    {parsed.suggestedCategory && (
-                      <span className="ya-badge primary">{parsed.suggestedCategory}</span>
+                    {parsed.category && (
+                      <span className="ya-badge primary">{parsed.category}</span>
                     )}
                   </div>
                   <div className="am-parsed-title">
-                    {parsed.suggestedName || parsed.title || '未识别到地名'}
+                    {parsed.name || '未识别到地名'}
                   </div>
-                  {parsed.suggestedAddress && (
-                    <div className="am-parsed-sub">地址：{parsed.suggestedAddress}</div>
+                  {parsed.address && (
+                    <div className="am-parsed-sub">地址：{parsed.address}</div>
                   )}
-                  {parsed.url && <div className="am-parsed-url">{parsed.url}</div>}
+                  {parsed.linkUrl && <div className="am-parsed-url">{parsed.linkUrl}</div>}
                   <button
                     type="button"
                     className="ya-btn ya-btn-primary am-full-btn"
-                    onClick={handleConfirm}
+                    onClick={() => void handleConfirm()}
                   >
                     继续填写
                   </button>
@@ -321,7 +328,7 @@ export function MobileAddPlaceSheet({
                     type="button"
                     className="am-list-row"
                     onClick={() => {
-                      onClose();
+                      handleClose();
                       onPickOnMap();
                     }}
                   >
@@ -365,7 +372,7 @@ export function MobileAddPlaceSheet({
                   <button
                     type="button"
                     className="am-list-row"
-                    onClick={handleConfirm}
+                    onClick={() => void handleConfirm()}
                   >
                     <span className="am-action-icon-circle">
                       <PenLine size={18} strokeWidth={1.9} />

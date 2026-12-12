@@ -1,0 +1,153 @@
+.am-add-sheet.v12-add-sheet {
+  height: auto;
+  max-height: min(92dvh, var(--vv-height, 100dvh));
+}
+
+.v12-add-sheet .am-add-input-box {
+  flex-shrink: 0;
+}
+
+.v12-add-sheet .v12-add-confirm-empty,
+.v12-add-sheet .v12-add-confirm-empty:hover {
+  background: var(--am-input-bg);
+  color: var(--ink-2);
+  box-shadow: none;
+}
+
+.v12-add-online {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  color: var(--ink-2);
+  font-size: var(--am-type-caption, 12px);
+  line-height: 1.45;
+}
+
+.v12-share-privacy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 12px;
+  border-radius: 16px;
+  background: var(--am-input-bg);
+  color: var(--ink-1);
+  font-size: var(--am-type-body, 14px);
+  font-weight: var(--weight-medium);
+  line-height: 1.4;
+}
+
+.v12-share-privacy p {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+  font-size: var(--am-type-caption, 12px);
+  font-weight: var(--weight-regular);
+}
+
+.v12-share-privacy .lg-sw {
+  flex: none;
+}
+
+.v12-route-privacy {
+  margin-inline: 16px;
+}
+
+.v12-share-open-map {
+  align-self: flex-start;
+}
+
+.settings-pref-row.v12-settings-nav-app {
+  flex-wrap: wrap;
+}
+
+.v12-settings-nav-note {
+  flex-basis: 100%;
+  margin: 8px 0 0;
+}
+
+.v12-about-version {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 12px;
+}
+
+.v12-about-version strong {
+  font-size: var(--am-type-page, 24px);
+  color: var(--ink-1);
+}
+
+.v12-about-version span {
+  color: var(--ink-2);
+  font-size: var(--am-type-caption, 12px);
+}
+
+.settings-block h3.settings-block-title {
+  margin-top: 0;
+}
+
+.v12-legal-document + .v12-legal-document {
+  border-top: 1px solid var(--line-1);
+}
+
+.v12-legal-document summary {
+  justify-content: space-between;
+  list-style: none;
+}
+
+.v12-legal-document summary::-webkit-details-marker {
+  display: none;
+}
+
+.v12-legal-document[open] summary svg {
+  transform: rotate(90deg);
+}
+
+.v12-legal-text,
+.v12-settings-message {
+  margin: 0;
+  padding: 8px 12px 14px;
+  color: var(--ink-2);
+  font-size: var(--am-type-caption, 12px);
+  line-height: 1.55;
+}
+
+.v12-legal-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.v12-release-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.v12-release-qr {
+  display: block;
+  flex: none;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+.v12-release-card-content {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  gap: 8px;
+}
+
+.v12-release-card-content p {
+  margin: 0;
+}
+
+.v12-release-url {
+  font-size: var(--am-type-caption, 12px);
+  overflow-wrap: anywhere;
+  user-select: text;
+}

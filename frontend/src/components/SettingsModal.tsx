@@ -5,14 +5,18 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Database,
   Download,
+  ExternalLink,
   FolderOpen,
   KeyRound,
   LogOut,
   Map as MapIcon,
   MessageSquareWarning,
+  RefreshCw,
   RotateCcw,
+  ScrollText,
   Upload,
   X,
 } from 'lucide-react';
@@ -23,7 +27,16 @@ import {
   getStorageRuntimeMode,
   isLocalFirstMode,
 } from '../api/client';
-import type { BackupSummary, MapConfig, RouteMode } from '../api/types';
+import {
+  APP_NAME,
+  APP_VERSION,
+  GITHUB_RELEASES_API,
+  GITHUB_REPO_URL,
+  type BackupSummary,
+  type MapConfig,
+  type RouteMode,
+} from '../api/types';
+import { isNativeApp } from '../local/amapKeys';
 import {
   APP_ICON_OPTIONS,
   getActiveAppIcon,
@@ -39,10 +52,15 @@ import {
 } from '../utils/appPreferences';
 import { formatTimestamp } from '../utils/format';
 import { glassHaptics, useGlassHapticsEnabled } from '../utils/glassHaptics';
-import { shareOrDownloadBlob } from '../utils/sharing';
+import { openExternalUrl } from '../utils/nativeBridge';
+import { generateQrCode } from '../utils/qrCode';
+import { NAV_APP_LABELS } from '../utils/routes';
+import { copyTextToClipboard, shareOrDownloadBlob } from '../utils/sharing';
+import { GlassConfirmDialog } from './glass/GlassConfirmDialog';
 import { LiquidGlassSegmented } from './glass/LiquidGlassSegmented';
 import { LiquidGlassSwitch, type LiquidGlassSwitchHandle } from './glass/LiquidGlassSwitch';
 import type { LibrarySection } from './LibraryPanel';
+import '../styles/v12-settings-share.css';
 
 interface SettingsModalProps {
   mapConfig: MapConfig | null;
@@ -57,7 +75,269 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-type SettingsPage = 'root' | 'data' | 'map';
+type SettingsPage = 'root' | 'data' | 'map' | 'about';
+
+const PAGE_TITLES: Record<SettingsPage, string> = {
+  root: '设置',
+  data: '数据与备份',
+  map: '地图与服务',
+  about: '关于与开源许可',
+};
+
+const NAV_APP_CHOICES = [
+  { value: 'amap', label: '高德' },
+  { value: 'baidu', label: '百度' },
+  { value: 'google', label: 'Google' },
+  { value: 'tencent', label: '腾讯' },
+  { value: 'apple', label: '苹果' },
+] as const;
+
+function isSupportedNavApp(value: string): value is NavAppPreference {
+  return Object.prototype.hasOwnProperty.call(NAV_APP_LABELS, value);
+}
+
+const NATIVE_NAV_APPS = NAV_APP_CHOICES.filter(({ value }) => value !== 'apple')
+  .map((option) => ({ ...option, disabled: !isSupportedNavApp(option.value) }));
+const WEB_NAV_APPS = NAV_APP_CHOICES.filter(({ value }) =>
+  value !== 'google' && value !== 'tencent' && isSupportedNavApp(value),
+).map((option) => ({ ...option, disabled: false }));
+
+const LEGAL_DOCUMENTS = [
+  { file: 'LICENSE', title: 'GNU AGPL-3.0 许可证' },
+  { file: 'ADDITIONAL_PERMISSION.md', title: 'GMS 额外许可（§7）' },
+  { file: 'THIRD_PARTY_NOTICES.md', title: '第三方许可、字体与 NASA 致谢' },
+  { file: 'PRIVACY.md', title: '隐私政策' },
+];
+const RELEASES_URL = `${GITHUB_REPO_URL}/releases`;
+
+const NUMERIC_IDENTIFIER = /^\d+$/;
+
+function parseVersion(version: string) {
+  const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([\da-z-]+(?:\.[\da-z-]+)*))?(?:\+[\da-z-]+(?:\.[\da-z-]+)*)?$/i.exec(version);
+  const prerelease = match?.[4]?.split('.') ?? [];
+  if (!match || prerelease.some((id) => /^0\d+$/.test(id))) throw new Error('Invalid release version');
+  return { core: match.slice(1, 4).map(BigInt), prerelease };
+}
+
+function compareVersions(left: string, right: string): number {
+  const a = parseVersion(left);
+  const b = parseVersion(right);
+  for (let i = 0; i < a.core.length; i += 1) {
+    if (a.core[i] !== b.core[i]) return a.core[i] > b.core[i] ? 1 : -1;
+  }
+  if (a.prerelease.length === 0 || b.prerelease.length === 0) {
+    return Number(a.prerelease.length === 0) - Number(b.prerelease.length === 0);
+  }
+  for (let i = 0; i < Math.min(a.prerelease.length, b.prerelease.length); i += 1) {
+    const aId = a.prerelease[i];
+    const bId = b.prerelease[i];
+    if (aId === bId) continue;
+    const aNumeric = NUMERIC_IDENTIFIER.test(aId);
+    const bNumeric = NUMERIC_IDENTIFIER.test(bId);
+    if (aNumeric && bNumeric) return BigInt(aId) > BigInt(bId) ? 1 : -1;
+    if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
+    return aId > bId ? 1 : -1;
+  }
+  return a.prerelease.length - b.prerelease.length;
+}
+
+function LegalDocument({ file, title }: { file: string; title: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="v12-legal-document" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="settings-nav-row">
+        <span className="backup-row-title">{title}</span>
+        <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" aria-hidden="true" />
+      </summary>
+      {open && <LegalText file={file} />}
+    </details>
+  );
+}
+
+function LegalText({ file }: { file: string }) {
+  const [result, setResult] = useState<{ text: string } | 'error' | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const response = await fetch(`${import.meta.env.BASE_URL}legal/${file}`, { signal: controller.signal });
+        if (!response.ok || response.headers.get('content-type')?.includes('text/html')) {
+          throw new Error('Legal document unavailable');
+        }
+        const text = await response.text();
+        if (!controller.signal.aborted) setResult({ text });
+      } catch {
+        if (!controller.signal.aborted) setResult('error');
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [file, attempt]);
+
+  if (!result) return <p className="v12-settings-message" role="status">正在加载许可文本…</p>;
+  if (result === 'error') {
+    return (
+      <div className="v12-settings-message">
+        <p role="alert">文件读取失败</p>
+        <button
+          type="button"
+          className="ya-btn ya-btn-secondary ya-btn-sm"
+          onClick={() => {
+            setResult(null);
+            setAttempt((previous) => previous + 1);
+          }}
+        >
+          重试
+        </button>
+      </div>
+    );
+  }
+  return <pre className="v12-legal-text ya-mono">{result.text}</pre>;
+}
+
+function ReleaseQrCode() {
+  const [{ path, width }] = useState(() => {
+    const qr = generateQrCode(RELEASES_URL);
+    const path = qr.flatMap((row, y) => row.flatMap((dark, x) => dark ? [`M${x} ${y}h1v1h-1z`] : [])).join('');
+    return { path, width: qr.length + 8 };
+  });
+  return (
+    <svg
+      className="v12-release-qr"
+      role="img"
+      aria-label="CocoDot GitHub 发布页二维码"
+      viewBox={`-4 -4 ${width} ${width}`}
+      width={width * 4}
+      height={width * 4}
+      shapeRendering="crispEdges"
+    >
+      <rect x={-4} y={-4} width={width} height={width} fill="white" />
+      <path d={path} fill="black" />
+    </svg>
+  );
+}
+
+function SettingsAbout({ onNotify }: { onNotify: SettingsModalProps['onNotify'] }) {
+  const updateRequest = useRef<AbortController | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [releaseTag, setReleaseTag] = useState<string | null>(null);
+  const [copyMessage, setCopyMessage] = useState('');
+  useEffect(() => () => updateRequest.current?.abort(), []);
+
+  const checkForUpdate = async () => {
+    if (updateRequest.current) return;
+    const controller = new AbortController();
+    updateRequest.current = controller;
+    setCheckingUpdate(true);
+    try {
+      const response = await fetch(GITHUB_RELEASES_API, {
+        headers: { Accept: 'application/vnd.github+json' },
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (response.status === 404) {
+        onNotify?.(`GitHub 暂无可用的发布版本，当前为 v${APP_VERSION}`, 'info');
+        return;
+      }
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const { tag_name: tag } = await response.json();
+      if (controller.signal.aborted) return;
+      if (typeof tag !== 'string') throw new Error('Missing release tag');
+      if (compareVersions(tag, APP_VERSION) > 0) setReleaseTag(tag);
+      else onNotify?.(`当前已是最新版本 v${APP_VERSION}`, 'ok');
+    } catch {
+      if (!controller.signal.aborted) onNotify?.(`检查更新失败，当前为 v${APP_VERSION}`, 'error');
+    } finally {
+      if (!controller.signal.aborted) {
+        updateRequest.current = null;
+        setCheckingUpdate(false);
+      }
+    }
+  };
+
+  const openLink = async (url: string) => {
+    try {
+      await openExternalUrl(url);
+      return true;
+    } catch {
+      onNotify?.('无法打开链接，请重试', 'error');
+      return false;
+    }
+  };
+
+  return (
+    <>
+      <section className="settings-block">
+        <div className="v12-about-version">
+          <strong>{APP_NAME}</strong>
+          <span className="ya-mono">v{APP_VERSION}</span>
+        </div>
+        <div className="backup-well ya-sunken settings-nav-list">
+          <button type="button" className="settings-nav-row" onClick={() => void openLink(GITHUB_REPO_URL)}>
+            <span className="backup-row-title route-grow">源码仓库</span>
+            <ExternalLink size={15} strokeWidth={1.75} className="route-row-chev" />
+          </button>
+          <div className="settings-nav-divider" />
+          <button
+            type="button"
+            className="settings-nav-row"
+            disabled={checkingUpdate}
+            onClick={() => void checkForUpdate()}
+          >
+            <span className="backup-row-title route-grow">{checkingUpdate ? '检查更新中…' : '检查更新'}</span>
+            <RefreshCw size={15} strokeWidth={1.75} className="route-row-chev" />
+          </button>
+        </div>
+      </section>
+
+      <section className="settings-block">
+        <h3 className="settings-block-title">许可与隐私</h3>
+        <div className="backup-well ya-sunken settings-nav-list">
+          {LEGAL_DOCUMENTS.map((document) => <LegalDocument key={document.file} {...document} />)}
+        </div>
+      </section>
+
+      <section className="settings-block">
+        <h3 className="settings-block-title">推荐 CocoDot</h3>
+        <div className="backup-well ya-sunken v12-release-card">
+          <ReleaseQrCode />
+          <div className="v12-release-card-content">
+            <p className="backup-row-sub">扫码打开 GitHub 发布页</p>
+            <button
+              type="button"
+              className="ya-btn ya-btn-secondary ya-btn-sm"
+              onClick={async () => {
+                const copied = await copyTextToClipboard(RELEASES_URL);
+                setCopyMessage(copied ? '已复制发布页链接' : '可长按下方链接手动复制');
+              }}
+            >
+              <Copy size={14} strokeWidth={1.85} />
+              <span>复制 Release 链接</span>
+            </button>
+            {copyMessage && <p className="backup-row-sub" role="status">{copyMessage}</p>}
+            {copyMessage === '可长按下方链接手动复制' && <p className="v12-release-url ya-mono">{RELEASES_URL}</p>}
+          </div>
+        </div>
+      </section>
+
+      <GlassConfirmDialog
+        open={releaseTag !== null}
+        title={releaseTag ? `发现新版本 ${releaseTag}` : '发现新版本'}
+        description={`当前版本 v${APP_VERSION}。前往 GitHub 发布页查看版本说明和下载。`}
+        tone="primary"
+        confirmLabel="前往发布页"
+        cancelLabel="稍后"
+        onCancel={() => setReleaseTag(null)}
+        onConfirm={async () => {
+          if (releaseTag && await openLink(`${RELEASES_URL}/tag/${encodeURIComponent(releaseTag)}`)) {
+            setReleaseTag(null);
+          }
+        }}
+      />
+    </>
+  );
+}
 
 export function SettingsModal({
   mapConfig,
@@ -73,8 +353,10 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const runtimeMode = getStorageRuntimeMode();
   const localFirst = isLocalFirstMode();
+  const nativeApp = isNativeApp();
   const { prefs, updatePreferences } = useAppPreferences();
   const [page, setPage] = useState<SettingsPage>('root');
+  const titleId = useId();
   const [appIcon, setAppIcon] = useState<AppIconId>(() => loadStoredAppIcon());
   const [switchingIcon, setSwitchingIcon] = useState(false);
   const hapticsEnabled = useGlassHapticsEnabled();
@@ -94,6 +376,18 @@ export function SettingsModal({
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [restoreSuccess, setRestoreSuccess] = useState<string | null>(null);
+  const navAppOptions = nativeApp ? NATIVE_NAV_APPS : WEB_NAV_APPS;
+  const unavailableNavApps = navAppOptions
+    .filter(({ disabled }) => disabled)
+    .map(({ label }) => label)
+    .join('、');
+  const selectedNavApp = navAppOptions.some(({ value, disabled }) => value === prefs.navApp && !disabled)
+    ? prefs.navApp
+    : 'amap';
+
+  useEffect(() => {
+    if (nativeApp && prefs.navApp !== selectedNavApp) updatePreferences({ navApp: selectedNavApp });
+  }, [nativeApp, prefs.navApp, selectedNavApp, updatePreferences]);
 
   useEffect(() => {
     let alive = true;
@@ -260,12 +554,15 @@ export function SettingsModal({
 
   const mapEngineShort = mapConfig?.sdk ? '高德地图' : '默认地图';
 
-  const headerTitle =
-    page === 'data' ? '数据与备份' : page === 'map' ? '地图与服务' : '设置';
-
   return (
     <div className="modal-scrim center" onClick={onClose}>
-      <div className="settings-modal ya-surface" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+      <div
+        className="settings-modal ya-surface"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+      >
         <div className="settings-head">
           <div className="settings-head-left">
             {page !== 'root' && (
@@ -278,7 +575,7 @@ export function SettingsModal({
                 <ChevronLeft size={18} strokeWidth={2.1} />
               </button>
             )}
-            <h2 className="settings-title">{headerTitle}</h2>
+            <h2 id={titleId} className="settings-title">{PAGE_TITLES[page]}</h2>
           </div>
           <button type="button" className="ya-icon-btn" onClick={onClose} aria-label="关闭设置">
             <X size={18} strokeWidth={1.75} />
@@ -307,31 +604,32 @@ export function SettingsModal({
 
                   <div className="backup-divider" />
 
-                  <div
-                    className="settings-pref-row"
-                    onPointerDown={(e) => {
-                      if (e.button === 0) hapticsSwitchRef.current?.previewPress();
-                    }}
-                    onPointerCancel={() => hapticsSwitchRef.current?.previewRelease()}
-                    onPointerLeave={() => hapticsSwitchRef.current?.previewRelease()}
-                    onClick={() => hapticsSwitchRef.current?.triggerToggle()}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <div id={hapticsTitleId} className="backup-row-title">
-                      触感反馈
-                    </div>
-                    <LiquidGlassSwitch
-                      ref={hapticsSwitchRef}
-                      checked={hapticsEnabled}
-                      disableHaptics
-                      size="mobile"
-                      svgRefraction={false}
-                      ariaLabelledBy={hapticsTitleId}
-                      onChange={(next) => glassHaptics.setEnabled(next)}
-                    />
-                  </div>
-
-                  <div className="backup-divider" />
+                  {nativeApp && (
+                    <>
+                      <div
+                        className="settings-pref-row"
+                        onPointerDown={(e) => {
+                          if (e.button === 0) hapticsSwitchRef.current?.previewPress();
+                        }}
+                        onPointerCancel={() => hapticsSwitchRef.current?.previewRelease()}
+                        onPointerLeave={() => hapticsSwitchRef.current?.previewRelease()}
+                        onClick={() => hapticsSwitchRef.current?.triggerToggle()}
+                        style={{ cursor: 'pointer' }}
+                      >
+                        <div id={hapticsTitleId} className="backup-row-title">触感反馈</div>
+                        <LiquidGlassSwitch
+                          ref={hapticsSwitchRef}
+                          checked={hapticsEnabled}
+                          disableHaptics
+                          size="mobile"
+                          svgRefraction={false}
+                          ariaLabelledBy={hapticsTitleId}
+                          onChange={(next) => glassHaptics.setEnabled(next)}
+                        />
+                      </div>
+                      <div className="backup-divider" />
+                    </>
+                  )}
 
                   <div className="settings-pref-row">
                     <div className="backup-row-title">外观</div>
@@ -434,20 +732,23 @@ export function SettingsModal({
 
                   <div className="backup-divider" />
 
-                  <div className="settings-pref-row">
+                  <div className="settings-pref-row v12-settings-nav-app">
                     <div className="backup-row-title">导航应用</div>
-                    <LiquidGlassSegmented<NavAppPreference>
+                    <LiquidGlassSegmented
                       className="compact"
                       ariaLabel="默认外部导航"
                       svgRefraction={false}
-                      value={prefs.navApp}
-                      onChange={(next) => updatePreferences({ navApp: next })}
-                      options={[
-                        { value: 'amap', label: '高德' },
-                        { value: 'baidu', label: '百度' },
-                        { value: 'apple', label: '苹果' },
-                      ]}
+                      value={selectedNavApp}
+                      onChange={(next) => {
+                        if (isSupportedNavApp(next)) updatePreferences({ navApp: next });
+                      }}
+                      options={navAppOptions}
                     />
+                    {unavailableNavApps && (
+                      <p className="backup-row-sub v12-settings-nav-note">
+                        {unavailableNavApps}地图跳转暂不可用
+                      </p>
+                    )}
                   </div>
 
                   <div className="backup-divider" />
@@ -521,6 +822,17 @@ export function SettingsModal({
                     </div>
                     <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" />
                   </button>
+
+                  <div className="settings-nav-divider" />
+
+                  <button type="button" className="settings-nav-row" onClick={() => setPage('about')}>
+                    <span className="settings-nav-ico">
+                      <ScrollText size={16} strokeWidth={1.85} />
+                    </span>
+                    <span className="backup-row-title route-grow">关于与开源许可</span>
+                    <span className="settings-nav-val ya-mono">v{APP_VERSION}</span>
+                    <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" />
+                  </button>
                 </div>
               </section>
 
@@ -567,6 +879,8 @@ export function SettingsModal({
               )}
             </>
           )}
+
+          {page === 'about' && <SettingsAbout onNotify={onNotify} />}
 
           {page === 'data' && (
             <>

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Download, FileText, Image as ImageIcon, Share2 } from 'lucide-react';
 import {
   getActiveCardTheme,
+  redactRouteShareData,
   renderRouteCardBlob,
   type RouteCardFormat,
   type RouteCardTheme,
@@ -15,13 +16,15 @@ import {
   canNativeShareFiles,
   canNativeShareText,
   copyTextToClipboard,
-  downloadBlob,
+  saveImageFile,
   shareImageFile,
   shareTextNative,
 } from '../../utils/sharing';
 import { glassHaptics } from '../../utils/glassHaptics';
 import { LiquidGlassSegmented } from '../glass/LiquidGlassSegmented';
+import { LiquidGlassSwitch } from '../glass/LiquidGlassSwitch';
 import { ShareCardImageOptions, ShareCardSheet } from '../ShareCardSheet';
+import '../../styles/v12-settings-share.css';
 
 interface RouteExportSheetProps {
   isMobile: boolean;
@@ -33,12 +36,16 @@ interface RouteExportSheetProps {
 
 type ExportTab = 'image' | 'text';
 
-interface RenderedImage {
+interface RenderRequest {
   data: RouteExportData;
-  blob: Blob;
-  url: string;
   format: RouteCardFormat;
   theme: RouteCardTheme;
+  hideExactCoordinates: boolean;
+}
+
+interface ImagePreview {
+  request: RenderRequest;
+  image: { blob: Blob; url: string } | null;
 }
 
 export function RouteExportSheet({ isMobile, data, loading, onNotify, onClose }: RouteExportSheetProps) {
@@ -75,47 +82,52 @@ function RouteExportContent({
   const [tab, setTab] = useState<ExportTab>('image');
   const [format, setFormat] = useState<RouteCardFormat>('png');
   const [cardTheme, setCardTheme] = useState<RouteCardTheme>(getActiveCardTheme);
-  const [rendered, setRendered] = useState<RenderedImage | null>(null);
-  const [renderError, setRenderError] = useState(false);
+  const [revealedRoute, setRevealedRoute] = useState<RouteExportData | null>(null);
+  const [preview, setPreview] = useState<ImagePreview | null>(null);
   const [copied, setCopied] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const copiedTimer = useRef<number | null>(null);
-  const activeUrl = useRef<string | null>(null);
+  const privacyId = useId();
 
-  const formattedText = useMemo(() => formatRouteExportText(data), [data]);
+  const hideExactCoordinates = revealedRoute !== data;
+  const shareData = useMemo(
+    () => hideExactCoordinates ? redactRouteShareData(data) : data,
+    [data, hideExactCoordinates],
+  );
+  const formattedText = useMemo(() => formatRouteExportText(shareData), [shareData]);
   const mimeType = format === 'jpg' ? 'image/jpeg' : 'image/png';
   const fileShareSupported = useMemo(() => canNativeShareFiles(mimeType), [mimeType]);
   const textShareSupported = useMemo(canNativeShareText, []);
-  const currentImage =
-    rendered?.data === data && rendered.format === format && rendered.theme === cardTheme
-      ? rendered
-      : null;
+  const request = useMemo(
+    () => ({ data, format, theme: cardTheme, hideExactCoordinates }),
+    [data, format, cardTheme, hideExactCoordinates],
+  );
+  const currentPreview = preview?.request === request ? preview : null;
+  const currentImage = currentPreview?.image;
 
   useEffect(() => {
     return () => {
       if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
-      if (activeUrl.current) URL.revokeObjectURL(activeUrl.current);
     };
   }, []);
 
   useEffect(() => {
     let cancelled = false;
-    setRenderError(false);
-    renderRouteCardBlob(data, { format, theme: cardTheme })
+    let url: string | undefined;
+    renderRouteCardBlob(request.data, request)
       .then(({ blob }) => {
         if (cancelled) return;
-        const url = URL.createObjectURL(blob);
-        if (activeUrl.current) URL.revokeObjectURL(activeUrl.current);
-        activeUrl.current = url;
-        setRendered({ data, blob, url, format, theme: cardTheme });
+        url = URL.createObjectURL(blob);
+        setPreview({ request, image: { blob, url } });
       })
       .catch(() => {
-        if (!cancelled) setRenderError(true);
+        if (!cancelled) setPreview({ request, image: null });
       });
     return () => {
       cancelled = true;
+      if (url) URL.revokeObjectURL(url);
     };
-  }, [data, format, cardTheme]);
+  }, [request]);
 
   const handleCopyText = async () => {
     setBusyAction(true);
@@ -140,9 +152,9 @@ function RouteExportContent({
     setBusyAction(true);
     try {
       const message = await shareTextNative(
-        data.title,
+        shareData.title,
         formattedText,
-        buildRouteExportFileName(data, 'txt'),
+        buildRouteExportFileName(shareData, 'txt'),
       );
       if (message) {
         glassHaptics.confirm();
@@ -153,24 +165,27 @@ function RouteExportContent({
     }
   };
 
-  const handleSaveImage = () => {
-    if (!currentImage) return;
+  const handleSaveImage = async () => {
+    if (!currentImage || busyAction) return;
+    setBusyAction(true);
     try {
-      downloadBlob(currentImage.blob, buildRouteExportFileName(data, format));
-      glassHaptics.confirm();
-      onNotify?.('已保存行程卡片', 'ok');
+      const { message, tone } = await saveImageFile(currentImage.blob, buildRouteExportFileName(shareData, format));
+      if (tone === 'ok') glassHaptics.confirm();
+      onNotify?.(message, tone);
     } catch {
       glassHaptics.reject();
-      onNotify?.('图片保存失败，请重试', 'error');
+      onNotify?.('保存图片失败，请重试', 'error');
+    } finally {
+      setBusyAction(false);
     }
   };
 
   const handleShareImage = async () => {
-    if (!currentImage) return;
+    if (!currentImage || busyAction) return;
     setBusyAction(true);
     try {
-      const fileName = buildRouteExportFileName(data, format);
-      const message = await shareImageFile(currentImage.blob, fileName, data.title);
+      const fileName = buildRouteExportFileName(shareData, format);
+      const message = await shareImageFile(currentImage.blob, fileName, shareData.title);
       if (message) {
         glassHaptics.confirm();
         onNotify?.(message, 'ok');
@@ -203,6 +218,25 @@ function RouteExportContent({
         />
       </div>
 
+      <div className="v12-share-privacy v12-route-privacy">
+        <div>
+          <span id={privacyId}>隐藏精确坐标（发公域）</span>
+          <p id={`${privacyId}-description`}>保留路线名与站点名</p>
+        </div>
+        <LiquidGlassSwitch
+          checked={hideExactCoordinates}
+          onChange={(hidden) => {
+            setRevealedRoute(hidden ? null : data);
+            setCopied(false);
+          }}
+          size="mobile"
+          svgRefraction={false}
+          disabled={busyAction}
+          ariaLabelledBy={privacyId}
+          ariaDescribedBy={`${privacyId}-description`}
+        />
+      </div>
+
       <div className="am-share-card-body" key={tab}>
         {tab === 'image' ? (
           <>
@@ -213,13 +247,13 @@ function RouteExportContent({
               onFormatChange={setFormat}
             />
             <div className="am-share-card-preview">
-              {renderError ? (
+              {currentPreview && !currentImage ? (
                 <p className="form-error-banner" role="alert">行程卡片生成失败，请重试</p>
-              ) : rendered ? (
+              ) : currentImage ? (
                 <img
                   className="am-share-card-image"
-                  src={rendered.url}
-                  alt={`${data.title} 行程卡片预览`}
+                  src={currentImage.url}
+                  alt={`${shareData.title} 行程卡片预览`}
                 />
               ) : (
                 <div className="am-share-card-placeholder" role="status">
@@ -241,7 +275,7 @@ function RouteExportContent({
               type="button"
               className={`am-share-card-button ${fileShareSupported ? 'secondary' : 'primary'}`}
               disabled={!currentImage || busyAction}
-              onClick={handleSaveImage}
+              onClick={() => void handleSaveImage()}
             >
               <Download size={16} strokeWidth={2.1} />
               <span>{fileShareSupported ? '保存图片' : `保存行程卡片 (${format.toUpperCase()})`}</span>

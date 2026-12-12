@@ -4,6 +4,35 @@ import { formatRouteExportLeg, type RouteExportData, type RouteExportPoint } fro
 export type RouteCardTheme = 'akari' | 'yoru';
 export type RouteCardFormat = 'png' | 'jpg';
 
+export function redactCoordinateText(text: string): string {
+  return text
+    .replace(/\b(?:https?|iosamap|androidamap|amapuri):\/\/[^\s<>"'）】]+/gi, ' ')
+    .replace(/(^|[^\d.])[-+]?\d{1,3}\.\d+°?(?:\s*[,，、/]\s*|\s+)[-+]?\d{1,3}\.\d+°?(?![\d.])/g, '$1 ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function redactRouteShareData(data: RouteExportData): RouteExportData {
+  const redactPoint = (point: RouteExportPoint): RouteExportPoint => ({
+    ...point,
+    name: redactCoordinateText(point.name) || '地点',
+    coordinate: null,
+    amapUrl: null,
+    incomingLeg: point.incomingLeg && {
+      ...point.incomingLeg,
+      transitLines: point.incomingLeg.transitLines.map(redactCoordinateText).filter(Boolean),
+    },
+  });
+  return {
+    ...data,
+    title: redactCoordinateText(data.title) || '路线行程',
+    origin: data.origin ? redactPoint(data.origin) : null,
+    destination: data.destination ? redactPoint(data.destination) : null,
+    stops: data.stops.map(redactPoint),
+    nodes: data.nodes.map(redactPoint),
+  };
+}
+
 interface CardPalette {
   bgBase: string;
   bgSurface: string;
@@ -418,6 +447,7 @@ interface MeasuredNode {
   roleLabel: string | null;
   finishBadge: string | null;
   nameLines: string[];
+  coordinateText: string | null;
   legLines: string[];
   legHeight: number;
   rowHeight: number;
@@ -556,8 +586,12 @@ function measureCardLayout(
 
     setFont(ctx, node.kind === 'stop' ? 500 : 700, 15, 'ui');
     const nameLines = wrapText(ctx, node.name, NODE_TEXT_MAX_W);
-    const captionH = roleLabel || finishBadge ? 18 : 0;
-    const contentH = captionH + nameLines.length * nameLineH;
+    const coordinate = node.coordinate;
+    const coordinateText = coordinate
+      ? `GCJ-02 ${coordinate.lat.toFixed(6)}, ${coordinate.lng.toFixed(6)}`
+      : null;
+    const captionH = roleLabel ? 18 : finishBadge ? 20 : 0;
+    const contentH = captionH + nameLines.length * nameLineH + (coordinateText ? 17 : 0);
     const rowTopPad = idx === 0 ? 2 : 11;
     const rowBottomPad = idx === data.nodes.length - 1 ? 2 : 11;
 
@@ -575,6 +609,7 @@ function measureCardLayout(
       roleLabel,
       finishBadge,
       nameLines,
+      coordinateText,
       legLines,
       legHeight,
       rowHeight,
@@ -612,9 +647,11 @@ function measureCardLayout(
 }
 
 export async function renderRouteCardCanvas(
-  data: RouteExportData,
+  route: RouteExportData,
   theme: RouteCardTheme = getActiveCardTheme(),
+  hideExactCoordinates = true,
 ): Promise<HTMLCanvasElement> {
+  const data = hideExactCoordinates ? redactRouteShareData(route) : route;
   await ensureCardFontsLoaded(data);
 
   const palette = PALETTES[theme];
@@ -796,7 +833,7 @@ export async function renderRouteCardCanvas(
 
   // Draw each node + optional incoming leg connector
   layout.measuredNodes.forEach((item, idx) => {
-    const { node, roleLabel, finishBadge, nameLines, legLines, legHeight, topY, circleY } = item;
+    const { node, roleLabel, finishBadge, nameLines, coordinateText, legLines, legHeight, topY, circleY } = item;
 
     // Hairline separator above non-first rows
     if (idx > 0) {
@@ -905,6 +942,11 @@ export async function renderRouteCardCanvas(
     nameLines.forEach((line, lineIdx) => {
       ctx.fillText(line, textX, textCursorY + lineIdx * 22);
     });
+    if (coordinateText) {
+      setFont(ctx, 500, 11.5, 'mono');
+      ctx.fillStyle = palette.ink2;
+      ctx.fillText(coordinateText, textX, textCursorY + nameLines.length * 22);
+    }
   });
 
   // 8. Quiet Console Footer (brand watermark only; mode/duration already at top)
@@ -919,9 +961,9 @@ export async function renderRouteCardCanvas(
 
 export async function renderRouteCardBlob(
   data: RouteExportData,
-  options: { format: RouteCardFormat; theme?: RouteCardTheme },
+  options: { format: RouteCardFormat; theme?: RouteCardTheme; hideExactCoordinates?: boolean },
 ): Promise<{ blob: Blob; width: number; height: number }> {
-  const canvas = await renderRouteCardCanvas(data, options.theme);
+  const canvas = await renderRouteCardCanvas(data, options.theme, options.hideExactCoordinates);
   const mimeType = options.format === 'jpg' ? 'image/jpeg' : 'image/png';
   const quality = options.format === 'jpg' ? 0.92 : undefined;
 
