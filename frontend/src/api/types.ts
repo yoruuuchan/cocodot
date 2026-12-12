@@ -6,8 +6,19 @@ export type AmapSdk = components['schemas']['AmapSdk'];
 export type BackupSummary = components['schemas']['BackupSummary'];
 export type Basket = components['schemas']['Basket'];
 export type CoordinateInput = components['schemas']['CoordinateInput'];
-export type DjiAirspaceZone = components['schemas']['DjiAirspaceZone'];
-export type DjiAirspaceZones = components['schemas']['DjiAirspaceZones'];
+/** @deprecated Temporary bridge shim until W2-B removes legacy DJI airspace overlays. */
+export interface DjiAirspaceZone {
+  id: string;
+  name: string;
+  type: number | null;
+  level: number | null;
+  color: string;
+  polygons: Array<Array<[number, number]>>;
+}
+/** @deprecated Temporary bridge shim until W2-B removes legacy DJI airspace overlays. */
+export interface DjiAirspaceZones {
+  zones: DjiAirspaceZone[];
+}
 export type ErrorCode = components['schemas']['ErrorCode'];
 export type ErrorDetail = components['schemas']['ErrorDetail'];
 export type ErrorField = components['schemas']['ErrorField'];
