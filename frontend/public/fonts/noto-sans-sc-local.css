@@ -1,11 +1,8 @@
-/* Noto Sans SC, self-hosted google-style unicode-range slices.
-   Source: fonts.googleapis.com/css2 family=Noto+Sans+SC (weights 400, 700),
-   fetched 2026-10-08. License: SIL Open Font License 1.1, see OFL-NotoSansSC.txt
-   in this directory. The browser downloads only the slices whose unicode-range
-   intersects the glyphs on the page; the rest never leave the server.
-   Weight 500 (Fontsource slices, appended at the end) came to the Reed app in
-   commit d51489c. Copied into this design system 2026-10-29 from the Reed
-   app, byte for byte. */
+/*
+ * Noto Sans SC, self-hosted WOFF2 subsets from Google Fonts (400, 700) and Fontsource (500).
+ * (c) 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+ * SIL Open Font License 1.1. See OFL-NotoSansSC.txt in this directory.
+ */
 @font-face {
   font-family: 'Noto Sans SC';
   font-style: normal;

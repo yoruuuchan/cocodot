@@ -8,16 +8,11 @@
 
 ### 仓库与工作树约定
 
-| 角色 | 本地路径（4060 主机） | 分支 / 真源 |
-|---|---|---|
-| 前端开发工作树 | `E:\AgentWorkspace\Projects\urbex-route-frontend` | `antigravity/frontend`（所有改动在此完成并验证） |
-| 主发布工作树 | `E:\AgentWorkspace\Projects\urbex-route` | `main`（验完 `git merge --ff-only antigravity/frontend` 再 `git push origin main`） |
-| 设计系统真源 | `D:\DESIGN\GLASS Design System` | `yoru-design-systems` `main`（开工前先 `git pull --ff-only`，当前基线 `4cf6399`） |
-| 交互工作台真源 | `5090:D:\AgentWorkspace\Experiments\glass-lab\web` | 通过 `ssh 5090` / `scp 5090:...` 读取；预览可 `ssh -N -L 5178:127.0.0.1:5178 5090` 后打开 `http://127.0.0.1:5178/` |
+本页记录早期 GLASS 改造。CocoDot 源码路径相对于本仓库根目录。设计系统文件路径相对于 `GLASS Design System/`。 [yoru-design-systems](https://github.com/yoruuuchan/yoru-design-systems)
 
 ### 必须严守的 6 条边界（开工不可破坏）
 
-1. **零新增重型依赖**：禁止安装 `@ui-sdk/core`、`@ui-sdk/react`、`tailwindcss`、`vaul`、`gsap`。100% 复用 `D:\DESIGN\GLASS Design System\web\` 解耦 React 19 模块 + 项目已有依赖（`react 19.1`、`motion 15.0`、`@number-flow/react`、`lucide-react`、`bilalgursen` WebGL2 `liquid-glass`）。
+1. **零新增重型依赖**：禁止安装 `@ui-sdk/core`、`@ui-sdk/react`、`tailwindcss`、`vaul`、`gsap`。100% 复用 `web/` 解耦 React 19 模块 + 项目已有依赖（`react 19.1`、`motion 15.0`、`@number-flow/react`、`lucide-react`、`bilalgursen` WebGL2 `liquid-glass`）。
 2. **GLASS 材质权威**：`dew` 与 `prism` 严格保持 `0px` 模糊折射；`veil` 仅用于密文弹层（`4px` + 保护底色）；绝不双层重玻璃嵌套。
 3. **尊重用户设置与无障碍**：
    - `prefs.glassEnabled === false`（设置里关闭「液态玻璃」）时，必须彻底关闭 WebGL2、SVG 滤镜、控件透镜和光学 `pulse`，回退至哑光实底（沿用既有 G2 验收标准）。
@@ -26,7 +21,7 @@
 5. **保留现有视觉骨架与业务功能**：
    - 保留 `MobileHomeSheet` / `PlaceDetailPanel` / `RoutePanel` 三套可拖 Bottom Sheet（不替换为 `vaul` `GlassSheet`），保留刚验收的居中苹果风地点详情页、「路线 / 待规划」命名与「地点合集 → 规划」链路。
    - **禁止**在包含高德地图 WebGL Canvas 的整页上调用 `gatherPage` / `sweepPage` 全屏 DOM 截图波纹（会触发跨域地图瓦片 taint 与 WebView 卡顿）。
-6. **严禁手写近似动效**：所有弹簧曲线、果冻形变公式、WAAPI 采样器、能力探测器均必须直接从 `D:\DESIGN\GLASS Design System\web\` 引入并保留溯源注释。
+6. **严禁手写近似动效**：所有弹簧曲线、果冻形变公式、WAAPI 采样器、能力探测器均必须直接从 `web/` 引入并保留溯源注释。
 
 ---
 
@@ -48,12 +43,10 @@
 #### U1 · 统一光学引擎底座 + WebView 能力探测 + 上游补丁同步（P0）
 
 - **真实素材来源**：
-  - `D:\DESIGN\GLASS Design System\web\glass-capabilities.ts`
-  - `D:\DESIGN\GLASS Design System\web\glass-engine.tsx`
-  - `D:\DESIGN\GLASS Design System\web\glass-physics.ts`
-  - `D:\DESIGN\GLASS Design System\web\glass-surfaces.ts`
-  - `5090:D:\AgentWorkspace\Experiments\glass-lab\web\src\components\BilalEngineBridge.tsx`
-  - `5090:D:\AgentWorkspace\Experiments\glass-lab\web\src\components\liquid-glass\{engine.ts,dom-snapshot.ts,glass-layer.tsx}`
+  - `web/glass-capabilities.ts`
+  - `web/glass-engine.tsx`
+  - `web/glass-physics.ts`
+  - `web/glass-surfaces.ts`
 - **目标文件**：
   - 新增 `frontend/src/components/glass/glassCapabilities.ts`（直接移植自 `glass-capabilities.ts`）
   - 新增 `frontend/src/components/glass/glassPhysics.ts`（直接移植自 `glass-physics.ts`）
@@ -78,9 +71,9 @@
 #### U2 · 地图悬浮胶囊 & 底部玻璃坞站 `PULL` 果冻形变 + `swell` 弹性（P0）
 
 - **真实素材来源**：
-  - `D:\DESIGN\GLASS Design System\web\glass-physics.ts`（`computeGelDeformation`, `stepClosedSpring`, `GLASS_PHYSICS_PRESETS.liquidSnap`）
-  - `D:\DESIGN\GLASS Design System\web\GlassMagneticPull.tsx`（`useLiquidPull`）
-  - `D:\DESIGN\GLASS Design System\motion\cohesion-and-droplet.md` & `motion\press-feedback.md`
+  - `web/glass-physics.ts`（`computeGelDeformation`, `stepClosedSpring`, `GLASS_PHYSICS_PRESETS.liquidSnap`）
+  - `web/GlassMagneticPull.tsx`（`useLiquidPull`）
+  - `motion/cohesion-and-droplet.md` & `motion\press-feedback.md`
   - Demo：`glass-lab` → 材质 → `bilalgursen` → 形变融合与水滴（1. 拖拽果冻形变） & 创意交互（探索 A）
 - **目标文件与精确开关表**：
   - `frontend/src/components/MapCanvas/MapStage.tsx`
@@ -100,10 +93,10 @@
 #### U3 · 全站菜单与锚点弹出层升级三态物理生长 (`grow` / `morph` / `stretch`)（P0）
 
 - **真实素材来源**：
-  - `D:\DESIGN\GLASS Design System\web\GlassMorphPopup.tsx`（L88–149 WAAPI 三态曲线与退场反转）
-  - `D:\DESIGN\GLASS Design System\web\glass-physics.ts`（`createLinearSpringCurve`）
-  - `D:\DESIGN\GLASS Design System\web\GlassMenu.tsx`（L66–101、L144–155 方向键循环、Escape 关闭并还焦点到触发按钮）
-  - `D:\DESIGN\GLASS Design System\components\popup-and-popover.md` & `components\menu.md`
+  - `web/GlassMorphPopup.tsx`（L88–149 WAAPI 三态曲线与退场反转）
+  - `web/glass-physics.ts`（`createLinearSpringCurve`）
+  - `web/GlassMenu.tsx`（L66–101、L144–155 方向键循环、Escape 关闭并还焦点到触发按钮）
+  - `components/popup-and-popover.md` & `components\menu.md`
   - Demo：`glass-lab` → 材质 → `bilalgursen` → 浮层三态生长 & 组件 → 第二批预览 → 菜单
 - **目标文件与形态分配**：
   - 新增通用 WAAPI 动效辅助 `frontend/src/components/glass/useGlassPopupMotion.ts`（直接封装 `GlassMorphPopup.tsx` 的 `stretch | morph | grow` + `createLinearSpringCurve` + 退出动画反转 + `reducedMotion` 判断）
@@ -125,10 +118,10 @@
 #### U6 · `LiquidGlassSwitch` & `LiquidGlassSegmented` 速度甩动换档 + 清理死代码（P1）
 
 - **真实素材来源**：
-  - `D:\DESIGN\GLASS Design System\web\GlassSwitch.tsx`（L119–128 速度覆写 `Math.abs(velocity) > 0.35`、L137 `44pt` 隐形热区、L212 `:focus-visible`）
-  - `D:\DESIGN\GLASS Design System\web\GlassSegmented.tsx`（L118–128 速度覆写 `Math.abs(velocity) > 0.5` 多滑一格）
-  - `D:\DESIGN\GLASS Design System\web\GlassCohesionBar.tsx`（L75–76 速度拉伸 `1 + Math.min(0.18, vel / 2400)`）
-  - `D:\DESIGN\GLASS Design System\motion\drag.md` & `motion\snap.md`
+  - `web/GlassSwitch.tsx`（L119–128 速度覆写 `Math.abs(velocity) > 0.35`、L137 `44pt` 隐形热区、L212 `:focus-visible`）
+  - `web/GlassSegmented.tsx`（L118–128 速度覆写 `Math.abs(velocity) > 0.5` 多滑一格）
+  - `web/GlassCohesionBar.tsx`（L75–76 速度拉伸 `1 + Math.min(0.18, vel / 2400)`）
+  - `motion/drag.md` & `motion\snap.md`
   - Demo：`glass-lab` → 组件 → 产品件预览（开关 / 分段控件）
 - **目标文件**：
   - 修改 `frontend/src/components/glass/LiquidGlassSwitch.tsx`：
@@ -149,8 +142,8 @@
 #### U4 · 抽屉子页面切换接入 `GlassTransitionShell` 光学清扫转场（P1）
 
 - **真实素材来源**：
-  - `D:\DESIGN\GLASS Design System\web\GlassTransitionShell.tsx`
-  - `D:\DESIGN\GLASS Design System\motion\page-gather-and-sweep.md`
+  - `web/GlassTransitionShell.tsx`
+  - `motion/page-gather-and-sweep.md`
   - Demo：`glass-lab` → 材质 → `bilalgursen` → 汇聚与波纹转场（2. 波纹转场与降级壳）
 - **目标文件**：
   - 新增 `frontend/src/components/glass/GlassTransitionShell.tsx`（直接移植，尊重 `prefs.glassEnabled`：关闭液态玻璃时去掉色散光带只保留克制位移/淡入）
@@ -166,12 +159,12 @@
 #### U5 · 筛选器距离范围接入 `GlassSlider` 连续玻璃滑杆（P1）
 
 - **真实素材来源**：
-  - `D:\DESIGN\GLASS Design System\web\GlassSlider.tsx`
-  - `D:\DESIGN\GLASS Design System\web\GlassNumber.tsx`
-  - `D:\DESIGN\GLASS Design System\components\slider.md` & `motion\snap.md`
+  - `web/GlassSlider.tsx`
+  - `web/GlassNumber.tsx`
+  - `components/slider.md` & `motion\snap.md`
   - Demo：`glass-lab` → 组件 → 产品件预览 → 相机参数卡 · 滑杆
 - **目标文件**：
-  - 新增 `frontend/src/components/glass/GlassSlider.tsx`（直接移植自 `D:\DESIGN\GLASS Design System\web\GlassSlider.tsx`，适配浅/深主题 `akari`/`yoru`、`prefs.glassEnabled`、`glassHaptics.selection({ frequent: true })`）
+  - 新增 `frontend/src/components/glass/GlassSlider.tsx`（直接移植自 `web/GlassSlider.tsx`，适配浅/深主题 `akari`/`yoru`、`prefs.glassEnabled`、`glassHaptics.selection({ frequent: true })`）
   - 修改 `frontend/src/components/FilterPopover.tsx`（L348–384 手机端与桌面端距离模块）：
     - 保留快捷预设 Chip（`不限 / 1 km / 3 km / 5 km / 10 km / 30 km`），在下方提供 `1–30 km` 连续 `<GlassSlider>`（步长 `1 km`，右上角实时 `NumberFlow` 公里读数）；
     - 拖动时 1:1 实时更新滑块，松手 `onValueChangeEnd` 提交并同步筛选结果（严禁错误吸附，严格停在手指释放的公里数）。
@@ -181,9 +174,9 @@
 #### U7 · 玻璃工具栏 `< 6px` / `≥ 8px` 间距校准 & 关键动作 `pulse` 反馈（P1）
 
 - **真实素材来源**：
-  - `D:\DESIGN\GLASS Design System\web\GlassCohesionBar.tsx`
-  - `D:\DESIGN\GLASS Design System\guidance\glass-vs-system.md`（L114–116 融合与隔离边界）
-  - `D:\DESIGN\GLASS Design System\components\cohesion-dock-and-pull.md`
+  - `web/GlassCohesionBar.tsx`
+  - `guidance/glass-vs-system.md`（L114–116 融合与隔离边界）
+  - `components/cohesion-dock-and-pull.md`
   - Demo：`glass-lab` → 材质 → `bilalgursen` → 折射与双材质（双材质热熔） & 创意交互（探索 B）
 - **目标文件**：
   - `frontend/src/components/FloatingControls.tsx`：桌面顶部待规划胶囊接入 `LiquidGlassLayer` `pulse={basketPulseCount}`（增删待规划项时玻璃外壳轻脉动一次）；搜索栏、待规划、设置按钮之间确保 `≥ 8px` 隔离避免误融。
@@ -195,9 +188,8 @@
 #### U8 · 状态反馈（滑动 Toast / 校验抖动 / 滚动数字）& 全站搜索规范统一（P1）
 
 - **真实素材来源**：
-  - `D:\DESIGN\GLASS Design System\web\GlassNumber.tsx`
-  - `D:\DESIGN\GLASS Design System\web\GlassSearchField.tsx`
-  - `5090:D:\AgentWorkspace\Experiments\glass-lab\web\src\components\liquid-glass\{glass-toast.tsx,glass-input.tsx}`
+  - `web/GlassNumber.tsx`
+  - `web/GlassSearchField.tsx`
   - Demo：`glass-lab` → 材质 → `bilalgursen` → 形变融合（5. 校验抖动） & 汇聚转场（1. 通知堆栈） & 组件 → 第二批预览 → 搜索
 - **目标文件**：
   - `frontend/src/components/ToastStack.tsx`：
@@ -219,9 +211,9 @@
 #### U9 · 地点详情「情报时间」接入 `GlassInertiaWheel` 3D 圆柱惯性滚轮（P2）
 
 - **真实素材来源**：
-  - `D:\DESIGN\GLASS Design System\web\GlassInertiaWheel.tsx`
-  - `D:\DESIGN\GLASS Design System\web\glass-physics.ts`（`stepExponentialCoast`, `stepClosedSpring`）
-  - `D:\DESIGN\GLASS Design System\components\inertia-reel.md`
+  - `web/GlassInertiaWheel.tsx`
+  - `web/glass-physics.ts`（`stepExponentialCoast`, `stepClosedSpring`）
+  - `components/inertia-reel.md`
   - Demo：`glass-lab` → 材质 → `bilalgursen` → 游走透镜与惯性（4. 3D 圆柱惯性滚轮）
 - **目标文件**：
   - 新增 `frontend/src/components/glass/GlassInertiaWheel.tsx`（移植自设计系统，接入项目浅/深主题、哑光开关与跨格 `glassHaptics.selection({ frequent: true })`）
@@ -237,18 +229,12 @@
 
 1. **静态与构建**：
    ```powershell
-   Set-Location 'E:\AgentWorkspace\Projects\urbex-route-frontend\frontend'
+   Set-Location frontend
    npm run typecheck; if ($LASTEXITCODE -eq 0) { npm run build }
    ```
-2. **既有 26 项审计回归测试**（脚本位置：`C:\Users\15877\.gemini\antigravity\brain\6f87210d-de81-4fbc-a758-b55710dad48b\scratch\verify_audit_fixes.py`，必要时复制到仓库 `scratch` 或直接运行）：
-   - 必须 **26/26 全绿**，零 `pageerror`。
+2. **回归检查**
+   - 对涉及的交互逐项复测，浏览器控制台应无未捕获异常。
 3. **新增专项浏览器交互与视觉验收**（Chrome 移动端 `390×844 DPR 2` + 桌面 `1440×900` + 深/浅主题 + 液态玻璃关 + `prefers-reduced-motion` + 模拟 Android WebView UA `V2405A wv`）：
    - 逐项操作验证：地图 FAB 果冻拖拽、底部坞站 `pull/swell`、三态弹出层打断反转与键盘焦点、子页光学清扫转场（无横向溢出 `scrollWidth === innerWidth`）、筛选 `GlassSlider` 任意点拖动、开关/分段快速甩动、Toast 上滑消散、4 处搜索框 `Escape`、（如做 U9）3D 年月滚轮惯性拨动。
-4. **同步发布**：
-   - 本地预览让用户亲自点完确认无异议后，再在 `urbex-route-frontend` commit → `urbex-route` `git merge --ff-only antigravity/frontend` → `git push origin main`。
-
----
-
-## 4. 下次额度恢复后的开场提示词（可直接复制发给新窗口）
-
-> 读 `E:\AgentWorkspace\Projects\urbex-route-frontend\docs\glass-ui-motion-upgrade-playbook.md`，先按手册第 0 节核对仓库状态并拉取最新 `D:\DESIGN`。按手册里的分阶段计划，开始执行 **Phase 1（U1）→ Phase 2（U2、U3、U6）→ Phase 3（U4、U5、U7、U8）**【如果也要做滚轮就加上：**以及 Phase 4（U9）**】。每个 Phase 做完跑一次构建和回归检查，全部做完后开本地预览并用浏览器逐项视觉与交互验收，先不要自动 push，等我看完预览再推送。
+4. **交付**
+   - 记录静态、浏览器与真机验证结果，再按发布流程交付。

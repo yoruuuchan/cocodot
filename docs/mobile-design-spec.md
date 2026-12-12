@@ -6,7 +6,7 @@
 
 ## 一、字体大小与字重阶梯（严格 5 级）
 
-统一字体栈：`"Geist", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif`；数字与坐标一律启用 `font-variant-numeric: tabular-nums` 且与中文垂直中线对齐（`inline-flex; align-items: center; line-height: 1`）。
+统一字体栈：`"Geist", "MiSans", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`。MiSans 仅调用设备已安装的系统字体。等宽字体按 `"Geist Mono", "Noto Sans SC", ui-monospace, "SF Mono", Menlo, Consolas, monospace` 回退。数字与坐标一律启用 `font-variant-numeric: tabular-nums` 且与中文垂直中线对齐（`inline-flex; align-items: center; line-height: 1`）。
 
 | 层级 Token | 字号 | 字重 | 行高 | 适用场景 | 禁止事项 |
 | :--- | :---: | :---: | :---: | :--- | :--- |

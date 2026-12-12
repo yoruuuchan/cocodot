@@ -1,3 +1,9 @@
+// Ported from the GLASS design system (MIT), adapted from ibelick/motion-primitives (MIT).
+// https://github.com/ibelick/motion-primitives/blob/main/LICENCE.md
+// Copyright (c) 2024 ibelick
+// Copyright (c) 2026 Yoru
+// MIT terms and upstream notices: THIRD_PARTY_NOTICES.md and licenses/MIT.txt.
+
 import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { motion, useMotionValue, useSpring, type SpringOptions } from 'motion/react';
@@ -21,7 +27,6 @@ export interface MagneticProps {
 
 /**
  * GLASS pointer-magnetic pull (desktop fine-pointer only) + tactile press squash (desktop & mobile).
- * Ported from D:\DESIGN\GLASS Design System\web\Magnetic.tsx (MIT).
  */
 export function Magnetic({
   children,

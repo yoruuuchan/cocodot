@@ -1,9 +1,15 @@
 'use client'
 
-// GlassLayer â turns any positioned element (a button, a link, a pill) into liquid glass.
+// Modified from bilalgursen/liquid-glass (MIT).
+// https://github.com/bilalgursen/liquid-glass/tree/785f3d1c4f44
+// Copyright (c) 2026 Bilal Abdullah Gürşen (MIT) — Modified by CocoDot
+// Chromatic split from 0kzh/glisse. Copyright (c) 2026 Kelvin Zhang (MIT).
+// MIT terms and upstream notices: THIRD_PARTY_NOTICES.md and licenses/MIT.txt.
+
+// GlassLayer — turns any positioned element (a button, a link, a pill) into liquid glass.
 // Put it as the FIRST child of the host and mark the host with `data-glass-host`:
 //
-//   <a data-glass-host href="/start" className="â¦ rounded-full px-6 h-12">
+//   <a data-glass-host href="/start" className="… rounded-full px-6 h-12">
 //     <GlassLayer material="clear" />
 //     Get started <ArrowRight />
 //   </a>
@@ -21,8 +27,8 @@
 // once as it does under the pointer. With more than one such child (GlassSearch's layers) they
 // bud off the body's end as a chain instead, each to the place its own element has (BUD in
 // engine.ts). Each of those elements then carries `--glass-drop-x` (how far its droplet is from
-// that place, px), `--glass-drop-size` (the droplet's size, Ã its own) and `--glass-drop-out`
-// (how far out it is, 0â1): put them on its `translate`, `scale` and what fades in, and its
+// that place, px), `--glass-drop-size` (the droplet's size, × its own) and `--glass-drop-out`
+// (how far out it is, 0–1): put them on its `translate`, `scale` and what fades in, and its
 // content rides with the glass.
 // Resize the host yourself, frame by frame (a spring on its height), and dispatch a
 // `glass-measure` event on it each time: the glass measures again on its very next frame
@@ -35,8 +41,7 @@
 // pull, then swings back like gel when let go (PULL in engine.ts): that is for buttons, which all
 // stand on this layer. `pull={false}` keeps one in its place. The host is stretched with CSS, label
 // included; the glass undoes that on its canvas and draws the stretch itself, so it stays a pill
-// and bends what really lies behind it. COPY VERBATIM.
-// MIT â https://github.com/bilalgursen/liquid-glass
+// and bends what really lies behind it.
 
 import { isValidElement, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import type { MotionValue } from 'motion/react'

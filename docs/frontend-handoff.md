@@ -1,6 +1,6 @@
 # Antigravity 前端交接
 
-前端工作目录为 `D:\AgentWorkspace\Projects\urbex-route-frontend`，分支 `antigravity/frontend`。在 `frontend/` 内创建和维护前端工程。Codex 在 `D:\AgentWorkspace\Projects\urbex-route` 的 `codex/backend` 维护后端、数据库迁移与共享接口。原始 PRD、地图选型说明和两张视觉参考图位于原项目目录，可从前端 worktree 读取。
+前端工程在仓库的 `frontend/` 目录，后端与接口契约分别在 `backend/` 和 `contracts/`。本页记录前后端拆分阶段的接口与联调方式。
 
 ## 本地启动
 

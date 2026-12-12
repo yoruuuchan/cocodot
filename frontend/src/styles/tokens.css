@@ -1,13 +1,12 @@
 /* ============================================================
    yoru-and-akari Console Design System — Tokens
-   Ported verbatim from D:\DESIGN\yoru-and-akari Console Design System\colors_and_type.css
+   Derived from colors_and_type.css in the yoru-and-akari Console design system
    Default theme: akari (light)
    ============================================================ */
 
 :root {
-  --font-ui: "MiSans", "Geist", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  --font-mono: "MiSans", "Geist Mono", "Noto Sans SC", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --font-jp: "Zen Kaku Gothic New", "Noto Sans SC", system-ui, sans-serif;
+  --font-ui: "Geist", "MiSans", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --font-mono: "Geist Mono", "Noto Sans SC", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
   /* Compact console-grade type scale (nothing smaller than 11px on screen) */
   --text-xs: 11px;
@@ -71,7 +70,7 @@
   --dur-morph: 360ms;
   --dur-slow: 420ms;
 
-  /* GLASS optical tier tokens (D:\DESIGN\GLASS Design System\tokens\glass.css & optics.json) */
+  /* GLASS optical tier tokens (GLASS tokens/glass.css & optics.json) */
   --glass-dew-blur: 0px;
   --glass-dew-tint-alpha: 0.05;
   --glass-dew-refraction: 0.85;
@@ -121,7 +120,7 @@
   --bg-sunken: #dee3ec;
   --bg-tint: #f1f4fb;
 
-  /* GLASS daylight optical tokens (verbatim from D:\DESIGN\GLASS Design System\tokens\colors.css) */
+  /* GLASS daylight optical tokens (verbatim from GLASS tokens/colors.css) */
   --glass-tint-rgb: 255, 255, 255;
   --rim-bright: rgba(255, 255, 255, 0.94);
   --rim-soft: rgba(255, 255, 255, 0.56);
@@ -248,7 +247,7 @@
   --bg-sunken: #080d1b;
   --bg-tint: #182146;
 
-  /* GLASS nocturne optical tokens (verbatim from D:\DESIGN\GLASS Design System\tokens\colors.css) */
+  /* GLASS nocturne optical tokens (verbatim from GLASS tokens/colors.css) */
   --glass-tint-rgb: 10, 15, 30;
   --rim-bright: rgba(255, 255, 255, 0.78);
   --rim-soft: rgba(255, 255, 255, 0.24);

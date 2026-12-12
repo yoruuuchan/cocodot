@@ -7,7 +7,7 @@
 - [x] 高德 Key 配置指引文档与 App 内弹窗
 - [ ] 前端纯本地存储引擎（IndexedDB + Blob 参考图 + 离线 ZIP 备份恢复 / GeoJSON）
 - [ ] 免 Key 开源真实地图底图（CARTO Voyager / Dark Matter + Esri 卫星影像，WGS84 零偏移）+ App 内自定义高德 Key
-- [ ] 免登录公开 Demo 站部署（`sg2gb`：`urbex.yoru-and-akari.dev`）
+- [ ] 免登录公开 Demo 站部署（`urbex.yoru-and-akari.dev`）
 - [ ] Capacitor Android APK 编译（4060 环境）与真机验收
 
 ## 后续阶段
