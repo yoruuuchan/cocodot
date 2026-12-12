@@ -73,7 +73,7 @@ export function GlassConfirmDialog({
             transition={{ ...GLASS_SPRING, opacity: { duration: 0.16 } }}
             onClick={(event) => event.stopPropagation()}
           >
-            <LiquidGlassLayer tier="veil" live />
+            <LiquidGlassLayer tier="veil" />
             <div className="am-glass-dialog-body">
               <h3 id="am-glass-dialog-title" className="am-glass-dialog-title">
                 {title}

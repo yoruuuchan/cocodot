@@ -1004,7 +1004,7 @@ export function PlaceDetailPanel({
             onPointerCancel={(e) => finishSheetDrag(e, true)}
             onLostPointerCapture={(e) => finishSheetDrag(e, true)}
           >
-            {isPillGlass && <LiquidGlassLayer tier="prism" live />}
+            {isPillGlass && <LiquidGlassLayer tier="prism" sharedScene />}
             <div className="am-grabber-bar" aria-hidden="true" />
             <div className="am-detail-nav-bar">
               <button

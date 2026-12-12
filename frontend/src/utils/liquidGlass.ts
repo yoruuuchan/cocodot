@@ -43,6 +43,9 @@ const REFRACT_SELECTOR = [
   '.am-popover-menu',
 ].join(',');
 
+// Keep SVG backdrop filters out of Settings while isolating Android WebView tile loss.
+const REFRACT_EXCLUSION_SELECTOR = '[data-glass-host], .settings-modal, .settings-modal *';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAX_CACHED_FILTERS = 96;
 
@@ -385,8 +388,21 @@ function buildBackdropValue(tier: GlassTier, filterId: string): string {
   return `url(#${filterId}) saturate(118%) contrast(1.06)`;
 }
 
+/**
+ * Cheaply: does the browser lay this element out at all? A page kept in the DOM but hidden
+ * (`display: none` on an ancestor) has no glass to paint, and reading its box and computed style
+ * would still cost a layout read for every element of it on each scan.
+ */
+function isRendered(el: HTMLElement): boolean {
+  if (!el.isConnected) return false
+  const check = (
+    el as HTMLElement & { checkVisibility?: (options?: { checkVisibilityCSS?: boolean }) => boolean }
+  ).checkVisibility
+  return typeof check === 'function' ? check.call(el, { checkVisibilityCSS: true }) : true
+}
+
 function applyRefractionToElement(el: HTMLElement): void {
-  if (!isGlassEnabled() || el.hasAttribute('data-glass-host')) {
+  if (!isGlassEnabled() || el.matches(REFRACT_EXCLUSION_SELECTOR)) {
     if (el.dataset.lgFilter) {
       delete el.dataset.lgFilter;
       el.style.removeProperty('backdrop-filter');
@@ -402,6 +418,7 @@ function applyRefractionToElement(el: HTMLElement): void {
     }
     return;
   }
+  if (!isRendered(el)) return;
   const rect = el.getBoundingClientRect();
   if (rect.width < 22 || rect.height < 18) return;
   const style = window.getComputedStyle(el);
@@ -455,7 +472,7 @@ export function initLiquidGlassPointer(): void {
     const resizeObs = new ResizeObserver((entries) => {
       for (const entry of entries) {
         if (entry.target instanceof HTMLElement) {
-          if (!entry.target.matches(REFRACT_SELECTOR) || entry.target.hasAttribute('data-glass-host')) {
+          if (!entry.target.matches(REFRACT_SELECTOR) || entry.target.matches(REFRACT_EXCLUSION_SELECTOR)) {
             resizeObs.unobserve(entry.target);
             tracked.delete(entry.target);
             clearRefractionFromElement(entry.target);
@@ -478,7 +495,7 @@ export function initLiquidGlassPointer(): void {
       }
       const activeNodes = new Set(
         Array.from(document.querySelectorAll<HTMLElement>(REFRACT_SELECTOR)).filter(
-          (el) => !el.hasAttribute('data-glass-host'),
+          (el) => !el.matches(REFRACT_EXCLUSION_SELECTOR) && isRendered(el),
         ),
       );
       document.querySelectorAll<HTMLElement>('[data-lg-filter]').forEach((node) => {

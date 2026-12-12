@@ -603,6 +603,12 @@ export type DomSnapshotOptions = {
   /** Any string that changes when icon colours may have changed, such as the theme name. */
   cacheKey?: string
   /**
+   * Paint the root's contents outside its own `clip-path`. A band of a scrolling list is taller than
+   * the list's viewport on purpose (that is what lets the glass read above and below it), and the
+   * root's `clip-path: inset(...)` would cut exactly that away.
+   */
+  ignoreRootClip?: boolean
+  /**
    * Filled in by the walk, for a caller that wants to know whether its picture survives a scroll:
    * `pinned` gets every fixed or sticky element met, `touched` says one of them reaches the region,
    * and `loose` that something painted may move by itself (an animation, an inline transform, a fixed background).
@@ -738,8 +744,9 @@ export function drawDom(ctx: CanvasRenderingContext2D, root: Element, options: D
       }
     }
     const box: Box = { x: rect.left - originX, y: rect.top - originY, w: rect.width, h: rect.height }
-    // A `clip-path` (inset or path) cuts the box and everything inside it, as on screen.
-    const shape = clipShape(style.clipPath, box)
+    // A `clip-path` (inset or path) cuts the box and everything inside it, as on screen. The root's
+    // own clip is skipped where the caller asked for a picture taller than the root's viewport.
+    const shape = element === root && options.ignoreRootClip ? null : clipShape(style.clipPath, box)
     if (shape) {
       ctx.save()
       ctx.clip(shape)
@@ -754,8 +761,8 @@ export function drawDom(ctx: CanvasRenderingContext2D, root: Element, options: D
     const radius = Math.min(parseFloat(style.borderTopLeftRadius) || 0, rect.width / 2, rect.height / 2)
     // Frosted veil (backdrop-filter: blur): blur what is already painted beneath it first,
     // otherwise text behind a translucent veil shows up sharp in the glass.
-    const backdropBlur = /blur\(([\d.]+)px\)/.exec(style.backdropFilter)
-    if (backdropBlur) blurBackdrop(ctx, box, radius, Number(backdropBlur[1]))
+    const backdropBlur = Number(/blur\(([\d.]+)px\)/.exec(style.backdropFilter)?.[1])
+    if (Number.isFinite(backdropBlur) && backdropBlur > 0.05) blurBackdrop(ctx, box, radius, backdropBlur)
     ctx.globalAlpha = opacity
     // `background-clip: text` paints the background inside the letters only: no box.
     const hasBox = style.backgroundClip !== 'text'

@@ -209,6 +209,10 @@
   transition: transform 240ms var(--ease-crisp);
 }
 
+.am-map-fab-stack[data-home-translate] {
+  transition: none;
+}
+
 .am-map-fab-btn:first-of-type {
   border-radius: 23px 23px 0 0;
 }
@@ -492,57 +496,132 @@
   --am-home-header-progress: clamp(0, var(--am-home-half) / 0.4, 1);
   --am-pill-reveal: calc(var(--am-home-header-progress) * var(--am-home-header-progress) * (3 - 2 * var(--am-home-header-progress)));
   --am-sheet-alpha: calc(0.13 + 0.87 * var(--am-home-coverage) * var(--am-home-coverage) * var(--am-home-coverage));
-  --am-sheet-blur: calc(36px * var(--am-home-coverage) * (1 - var(--am-home-coverage)));
-  --am-home-side: calc(1px * var(--am-home-open-inset) + (22px - 1px * var(--am-home-open-inset)) * (1 - var(--am-home-dock)));
+  --am-home-side: calc(14px * (1 - var(--am-home-dock)));
+  --am-home-crop: calc((var(--am-home-max-height) - var(--am-home-height)) * 1px + env(safe-area-inset-bottom, 0px) * (1 - var(--am-home-dock)));
+  --am-home-radius: calc(29px + 9px * var(--am-home-dock));
+  --am-header-trim: calc(1 - var(--am-pill-reveal));
+  --am-search-inset-x: calc(var(--am-home-side) - 9px * var(--am-header-trim));
+  --am-search-inset-y: calc(3px * var(--am-header-trim));
+  --am-home-fill: rgba(var(--am-sheet-rgb), var(--am-sheet-alpha));
+  --am-home-border: color-mix(in srgb, var(--am-card-border) calc(var(--am-pill-reveal) * 100%), var(--am-search-glass-border));
+  --am-home-shadow: inset 0 1px 0 var(--am-sheet-rim), var(--am-sheet-shadow);
   position: fixed;
-  left: var(--am-home-side);
-  right: var(--am-home-side);
-  bottom: calc(var(--am-home-inset) * 1px + env(safe-area-inset-bottom, 0px) * (1 - var(--am-home-dock)));
-  height: calc(var(--am-home-height) * 1px + env(safe-area-inset-bottom, 0px) * var(--am-home-dock));
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: calc(var(--am-home-max-height) * 1px + env(safe-area-inset-bottom, 0px));
+  transform: translate3d(0, calc((var(--am-home-max-height) - var(--am-home-lift)) * 1px), 0);
   z-index: 32;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-radius: calc(29px + 9px * var(--am-home-dock));
-  background: rgba(var(--am-sheet-rgb), var(--am-sheet-alpha, 0.92));
-  -webkit-backdrop-filter: blur(var(--am-sheet-blur)) saturate(calc(1.65 - 0.65 * var(--am-home-coverage)));
-  backdrop-filter: blur(var(--am-sheet-blur)) saturate(calc(1.65 - 0.65 * var(--am-home-coverage)));
-  box-shadow:
-    inset 0 1px 0 var(--am-sheet-rim),
-    var(--am-sheet-shadow);
-  border: 1px solid var(--am-card-border);
-  border-color: color-mix(in srgb, var(--am-card-border) calc(var(--am-pill-reveal) * 100%), var(--am-search-glass-border));
+  pointer-events: none;
 }
 
-.am-home-sheet.is-collapsed {
-  overflow: visible;
-  isolation: isolate;
+.am-sheet-surface {
+  position: absolute;
+  inset: 0 var(--am-home-side) var(--am-home-crop);
+  contain: layout;
+  border-radius: var(--am-home-radius);
+  background: var(--am-home-fill);
+  box-shadow: var(--am-home-shadow);
+  border: 1px solid var(--am-home-border);
+  pointer-events: none;
 }
 
-/* Remove backdrop-filter on fully expanded solid sheet so child Liquid Glass search pill
-   composites cleanly without a nested Backdrop Root in Chromium */
-.am-home-sheet.is-opaque {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+.am-sheet-fill {
+  display: none;
+}
+
+.am-sheet-frost {
+  display: none;
+}
+
+@supports (border-shape: inset(0 round 1px)) {
+  /* Leave room for the spring's overshoot. The fill uses a clip the backdrop
+     snapshot understands, and the outline casts its shadow outside that clip. */
+  .am-sheet-surface {
+    --am-home-outline: inset(0 var(--am-home-side) calc(var(--am-home-crop) + 40px) round var(--am-home-radius));
+    inset: 0 0 -40px;
+    /* A `contain` here makes the surface a Backdrop Root in Chromium: the frost inside it would
+       then blur only the surface's own (empty) backdrop instead of the map behind the sheet. */
+    contain: none;
+    background: none;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .am-sheet-surface::after,
+  .am-sheet-fill {
+    position: absolute;
+    inset: 0;
+  }
+
+  .am-sheet-surface::after {
+    content: '';
+    border: 1px solid var(--am-home-border);
+    border-shape: var(--am-home-outline) border-box;
+    box-shadow: var(--am-home-shadow);
+  }
+
+  .am-sheet-fill {
+    display: block;
+    background: var(--am-home-fill);
+    clip-path: var(--am-home-outline);
+  }
+
+  /* The original blur, at a radius that never changes: only its opacity follows the drag, so the
+     compositor keeps one blurred backdrop instead of rebuilding a kernel every frame. It reaches
+     full strength after the first quarter of the pull: a partially transparent frost would let the
+     sharp map show through its own blur, which is exactly the ghosting this replaces. The fill is
+     opaque by the time it opens fully, and `is-opaque` / `is-collapsed` unload it entirely. */
+  .am-sheet-frost {
+    display: block;
+    position: absolute;
+    /* The same box as the fill: any shortfall at the bottom is a sharp strip of map showing
+       through the sheet (exactly what a satellite layer makes obvious). */
+    inset: 0;
+    clip-path: var(--am-home-outline);
+    background: none;
+    backdrop-filter: blur(8px) saturate(1.3);
+    -webkit-backdrop-filter: blur(8px) saturate(1.3);
+    opacity: clamp(0, var(--am-home-coverage) / 0.25, 1);
+    pointer-events: none;
+  }
+
+  .am-home-sheet.is-collapsed .am-sheet-frost,
+  .am-home-sheet.is-opaque .am-sheet-frost {
+    display: none;
+  }
 }
 
 .am-sheet-header-drag {
-  position: relative;
+  position: absolute;
+  inset: 1px 1px auto;
   z-index: 10;
-  flex-shrink: 0;
-  padding: calc(4px + 3px * var(--am-pill-reveal, 1)) calc(10px + 6px * var(--am-pill-reveal, 1)) calc(6px + 6px * var(--am-pill-reveal, 1));
+  padding: 7px 16px 12px;
+  pointer-events: auto;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
 }
 
-/* Float the header OVER the scroll container when expanded/half.
-   Fade top grabber strip cleanly proportionally to --am-pill-reveal so drag transitions stay buttery smooth */
-.am-home-sheet:not(.is-collapsed) .am-sheet-header-drag {
+.am-home-sheet.is-collapsed .am-sheet-header-drag {
+  pointer-events: none;
+}
+
+/* Keep the collapsed handle interactive within the rounded shell. The fixed header
+   and the shadow behind it leave the surrounding map available for touch. */
+.am-home-sheet.is-collapsed .am-sheet-header-drag::after {
+  content: '';
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
+  inset: 0 0 auto;
+  height: calc((var(--am-home-collapsed-height) - 2) * 1px);
+  clip-path: inset(0 calc(var(--am-home-side) - 1px) 0 round calc(var(--am-home-radius) - 1px));
+  pointer-events: auto;
+  z-index: -1;
+}
+
+/* The header stays over the scroll container so its contents can pass behind the pill. */
+.am-home-sheet:not(.is-collapsed) .am-sheet-header-drag {
+  border-radius: calc(var(--am-home-radius) - 1px) calc(var(--am-home-radius) - 1px) 0 0;
   background: linear-gradient(
     to bottom,
     rgba(var(--am-sheet-rgb), calc(0.9 * var(--am-pill-reveal, 1) * var(--am-sheet-alpha, 1))) 0%,
@@ -606,11 +685,24 @@
   flex-shrink: 0;
 }
 
+.am-home-sheet .am-grabber-bar {
+  width: 50px;
+  height: 5px;
+  margin-bottom: 10px;
+  transform: translate3d(0, calc(-3px * var(--am-header-trim)), 0);
+  transform-origin: center top;
+  scale: calc(1 - 0.12 * var(--am-header-trim)) calc(1 - 0.1 * var(--am-header-trim));
+}
+
 /* True Liquid Glass floating search pill + custom uploadable avatar (1:1 Apple Maps iOS 26) */
 .am-search-row {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.am-home-sheet .am-search-row {
+  transform: translate3d(0, calc(-12.5px * var(--am-header-trim)), 0);
 }
 
 .am-search-pill,
@@ -633,20 +725,60 @@
   transition: background 240ms ease, box-shadow 240ms ease, border-color 240ms ease;
 }
 
-/* The search capsule stays inside the same rounded shell at every height. */
-.am-home-sheet .am-search-pill {
-  height: calc(38px + 6px * var(--am-pill-reveal));
-  padding-inline: calc(8px + 6px * var(--am-pill-reveal)) calc(4px + 4px * var(--am-pill-reveal));
+.am-home-sheet .am-search-pill[data-glass-host] {
+  transform: translate3d(calc(3px * var(--am-header-trim)), 0, 0);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.am-home-sheet .am-search-pill::after {
+  content: '';
+  position: absolute;
+  inset: calc(var(--am-search-inset-y) - 1px) calc(var(--am-search-inset-x) - 1px);
+  z-index: -1;
+  border-radius: 999px;
+  background: var(--am-search-glass-bg);
+  -webkit-backdrop-filter: var(--am-search-glass-filter);
+  backdrop-filter: var(--am-search-glass-filter);
+  border: 1px solid var(--am-search-glass-border);
+  box-shadow: var(--am-search-glass-shadow);
+  pointer-events: none;
 }
 
 .am-home-sheet .am-search-pill[data-glass-ready]::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background: rgba(var(--am-sheet-rgb), calc(0.16 * (1 - var(--am-pill-reveal))));
-  pointer-events: none;
+  background: rgba(var(--am-sheet-rgb), calc(0.16 * var(--am-header-trim)));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+@supports (border-shape: inset(0 round 1px)) {
+  .am-home-sheet .am-search-pill::after {
+    inset: -10px;
+    border-shape: inset(calc(9px + var(--am-search-inset-y)) calc(9px + var(--am-search-inset-x)) round 999px) border-box;
+  }
+}
+
+.am-home-sheet .am-search-pill:not([data-glass-ready]):focus-within::after {
+  border-color: var(--am-ios-blue);
+  box-shadow: var(--am-search-glass-shadow), 0 0 0 2px var(--am-blue-soft);
+}
+
+.am-home-sheet .am-search-pill > :is(.am-search-ico, .am-search-input) {
+  transform: translate3d(calc(var(--am-search-inset-x) - 6px * var(--am-header-trim)), 0, 0);
+}
+
+.am-home-sheet .am-search-pill > :is(button, .ya-breathe) {
+  transform: translate3d(calc(4px * var(--am-header-trim) - var(--am-search-inset-x)), 0, 0);
+}
+
+.am-home-sheet .am-search-pill > :is(button, input),
+.am-home-sheet .am-settings-gear-btn {
+  pointer-events: auto;
 }
 
 .am-search-pill:focus-within {
@@ -818,13 +950,24 @@
 
 /* Home scrollable body — starts at top=0 with top padding so scrolled items pass right behind the glass search bar */
 .am-sheet-scroll {
-  flex: 1;
-  min-height: 0;
+  position: absolute;
+  inset: 1px;
+  clip-path: inset(0 var(--am-home-side) max(0px, var(--am-home-crop)) round var(--am-home-radius));
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
-  padding: 80px 16px calc(28px + env(safe-area-inset-bottom) + var(--kb-inset, 0px));
+  padding: 80px 16px calc(28px + env(safe-area-inset-bottom) + var(--kb-inset, 0px) + var(--am-home-scroll-tail) * 1px);
+  pointer-events: auto;
+}
+
+.am-home-sheet.is-collapsed .am-sheet-scroll {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.am-home-sheet > :is(.am-floating-pill-dock, .am-edit-done-fab) {
+  translate: 0 calc(-1 * var(--am-home-crop));
 }
 
 .am-sheet-scroll::-webkit-scrollbar {
@@ -3371,7 +3514,6 @@
 /* Preserves ultra-clear prism glass on vector/traffic maps; raises translucent frosted veil ONLY over noisy satellite imagery. */
 .app-shell:has(> .map-stage[data-map-layer='satellite']) .am-home-sheet {
   --am-sheet-alpha: calc(0.28 + 0.72 * var(--am-home-coverage) * var(--am-home-coverage) * var(--am-home-coverage));
-  --am-sheet-blur: calc(12px * (1 - var(--am-home-coverage)) + 28px * var(--am-home-coverage) * (1 - var(--am-home-coverage)));
 }
 
 .app-shell:has(> .map-stage[data-map-layer='satellite']) .am-detail-sheet {
@@ -3388,7 +3530,7 @@
   background: rgba(248, 250, 254, calc(0.56 * (1 - var(--am-pill-reveal))));
 }
 
-.app-shell:has(> .map-stage[data-map-layer='satellite']) .am-home-sheet.is-collapsed .am-search-pill:not([data-glass-ready]) {
+.app-shell:has(> .map-stage[data-map-layer='satellite']) .am-home-sheet.is-collapsed .am-search-pill:not([data-glass-ready])::after {
   background: rgba(248, 250, 254, 0.76);
   -webkit-backdrop-filter: blur(8px) saturate(115%);
   backdrop-filter: blur(8px) saturate(115%);
@@ -3458,7 +3600,7 @@
   background: rgba(22, 24, 30, calc(0.54 * (1 - var(--am-pill-reveal))));
 }
 
-[data-theme='yoru'] .app-shell:has(> .map-stage[data-map-layer='satellite']) .am-home-sheet.is-collapsed .am-search-pill:not([data-glass-ready]) {
+[data-theme='yoru'] .app-shell:has(> .map-stage[data-map-layer='satellite']) .am-home-sheet.is-collapsed .am-search-pill:not([data-glass-ready])::after {
   background: rgba(22, 24, 30, 0.7);
 }
 
@@ -7210,7 +7352,16 @@
 }
 
 /* ==================== Matte Mode (Liquid Glass Turned Off in Settings) ==================== */
-[data-glass-enabled='false'] .am-home-sheet,
+[data-glass-enabled='false'] .am-home-sheet {
+  --am-home-fill: var(--am-sheet-solid);
+  --am-home-border: var(--am-card-border);
+  --am-home-shadow: 0 10px 30px -8px rgba(15, 23, 42, 0.2);
+}
+
+[data-glass-enabled='false'] .am-home-sheet.is-collapsed {
+  --am-home-fill: var(--am-card-bg);
+}
+
 [data-glass-enabled='false'] .am-detail-sheet,
 [data-glass-enabled='false'] .am-route-sheet {
   background: var(--am-sheet-solid) !important;
@@ -7220,7 +7371,6 @@
   box-shadow: 0 10px 30px -8px rgba(15, 23, 42, 0.2);
 }
 
-[data-glass-enabled='false'] .am-home-sheet.is-collapsed,
 [data-glass-enabled='false'] .am-detail-sheet.is-collapsed,
 [data-glass-enabled='false'] .am-route-sheet.is-collapsed {
   background: var(--am-card-bg) !important;
@@ -7233,8 +7383,7 @@
   box-shadow: inset 0 0 0 1px var(--am-card-border);
 }
 
-[data-glass-enabled='false'] .am-search-pill,
-[data-glass-enabled='false'] .am-search-pill[data-glass-host],
+[data-glass-enabled='false'] .am-search-pill::after,
 [data-glass-enabled='false'] .am-map-fab-stack,
 [data-glass-enabled='false'] .am-glass-action-pill,
 [data-glass-enabled='false'] .am-traffic-notice,
@@ -7275,13 +7424,7 @@
   backdrop-filter: none !important;
 }
 
-[data-glass-enabled='false'] .am-home-sheet .am-search-pill,
-[data-glass-enabled='false'] .am-home-sheet .am-search-pill[data-glass-host] {
-  background: var(--am-card-bg) !important;
-}
-
-[data-glass-enabled='false'] .am-home-sheet.is-collapsed .am-search-pill,
-[data-glass-enabled='false'] .am-home-sheet.is-collapsed .am-search-pill[data-glass-host] {
+[data-glass-enabled='false'] .am-home-sheet.is-collapsed .am-search-pill::after {
   background: var(--am-input-bg) !important;
   border-color: transparent !important;
   box-shadow: none !important;
@@ -7295,8 +7438,8 @@
 
 /* Frameless minimalist SVG Settings Gear button on Mobile Home Sheet */
 .am-settings-gear-btn {
-  width: calc(34px + 6px * var(--am-pill-reveal, 1));
-  height: calc(34px + 6px * var(--am-pill-reveal, 1));
+  width: 40px;
+  height: 40px;
   padding: 0;
   border: none;
   border-radius: 50%;
@@ -7310,9 +7453,15 @@
   transition: opacity var(--dur-fast) ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.am-home-sheet .am-settings-gear-btn {
+  translate: calc(-1 * var(--am-search-inset-x)) 0;
+  clip-path: inset(var(--am-search-inset-y) round 50%);
+}
+
 .am-settings-gear-btn svg {
-  width: calc(21px + 2px * var(--am-pill-reveal, 1));
-  height: calc(21px + 2px * var(--am-pill-reveal, 1));
+  width: 23px;
+  height: 23px;
+  scale: calc(1 - (2 / 23) * var(--am-header-trim));
   transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 

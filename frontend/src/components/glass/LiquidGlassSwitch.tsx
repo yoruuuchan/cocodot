@@ -37,6 +37,7 @@ export interface LiquidGlassSwitchProps {
   size?: 'desktop' | 'mobile';
   disabled?: boolean;
   disableHaptics?: boolean;
+  svgRefraction?: boolean;
   ariaLabelledBy?: string;
   ariaDescribedBy?: string;
 }
@@ -101,6 +102,7 @@ export const LiquidGlassSwitch = forwardRef<LiquidGlassSwitchHandle, LiquidGlass
       size = 'desktop',
       disabled = false,
       disableHaptics = false,
+      svgRefraction = true,
       ariaLabelledBy,
       ariaDescribedBy,
     },
@@ -120,7 +122,7 @@ export const LiquidGlassSwitch = forwardRef<LiquidGlassSwitchHandle, LiquidGlass
       [geom],
     );
     const useSvgRefraction = useMemo(() => supportsChromiumBackdropSvg(), []);
-    const activeSvgRefraction = useSvgRefraction && glassEnabled;
+    const activeSvgRefraction = svgRefraction && useSvgRefraction && glassEnabled;
 
     const fillRef = useRef<HTMLSpanElement | null>(null);
     const causticRef = useRef<HTMLSpanElement | null>(null);
@@ -307,9 +309,19 @@ export const LiquidGlassSwitch = forwardRef<LiquidGlassSwitchHandle, LiquidGlass
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [checked]);
 
-    // Initial paint & geometry / glass mode sync
+    // Initial paint, and a repaint when the geometry or the glass mode changes. The springs and any
+    // drag in flight are left alone: a toggle that flips `glassEnabled` half way must still land.
     useEffect(() => {
-      paint(0.016);
+      paint(0);
+      const st = stateRef.current;
+      if (st.drag || !st.pos.settled || !st.on.settled || !st.lift.settled || st.stretch > 0.001) {
+        wake();
+      }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [geom, glassEnabled]);
+
+    // Only unmounting stops the animation (the cleanup above must never cancel a running spring).
+    useEffect(() => {
       const st = stateRef.current;
       return () => {
         if (st.rafId) {
@@ -323,7 +335,7 @@ export const LiquidGlassSwitch = forwardRef<LiquidGlassSwitchHandle, LiquidGlass
         st.cleanupDrag?.();
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [geom, glassEnabled]);
+    }, []);
 
     const handlePointerEnter = (e: PointerEvent<HTMLButtonElement>) => {
       if (disabled || e.pointerType !== 'mouse') return;
@@ -348,6 +360,7 @@ export const LiquidGlassSwitch = forwardRef<LiquidGlassSwitchHandle, LiquidGlass
       if (disabled || e.button !== 0) return;
       e.stopPropagation();
       const st = stateRef.current;
+      const target = e.currentTarget;
       st.suppressClick = false;
       if (st.releaseTimer) {
         window.clearTimeout(st.releaseTimer);
@@ -408,18 +421,24 @@ export const LiquidGlassSwitch = forwardRef<LiquidGlassSwitchHandle, LiquidGlass
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
+        target.removeEventListener('lostpointercapture', onLost);
+        try {
+          if (target.hasPointerCapture?.(e.pointerId)) target.releasePointerCapture(e.pointerId);
+        } catch {
+          // The pointer is already gone.
+        }
         st.cleanupDrag = null;
       };
 
-      const onUp = (ev: globalThis.PointerEvent) => {
+      const finish = (pointerId: number, type: 'pointerup' | 'pointercancel') => {
         const drag = st.drag;
-        if (!drag || ev.pointerId !== drag.pointerId) return;
+        if (!drag || pointerId !== drag.pointerId) return;
         const moved = drag.moved;
         const committedSide = drag.side;
         st.drag = null;
         detach();
 
-        if (moved && ev.type !== 'pointercancel') {
+        if (moved && type !== 'pointercancel') {
           st.suppressClick = true;
           window.setTimeout(() => {
             st.suppressClick = false;
@@ -435,7 +454,7 @@ export const LiquidGlassSwitch = forwardRef<LiquidGlassSwitchHandle, LiquidGlass
             }
             onChangeRef.current(next);
           }
-        } else if (ev.type === 'pointercancel') {
+        } else if (type === 'pointercancel') {
           if (moved) {
             st.suppressClick = true;
             window.setTimeout(() => {
@@ -452,6 +471,18 @@ export const LiquidGlassSwitch = forwardRef<LiquidGlassSwitchHandle, LiquidGlass
         }
       };
 
+      const onUp = (ev: globalThis.PointerEvent) =>
+        finish(ev.pointerId, ev.type === 'pointercancel' ? 'pointercancel' : 'pointerup');
+      // Capture lost without an up (the sheet under it took the pointer): settle where it is.
+      const onLost = () => finish(e.pointerId, 'pointercancel');
+
+      // Keep the drag on this pointer even where the scroll container beneath would take it.
+      try {
+        target.setPointerCapture(e.pointerId);
+      } catch {
+        // A pointer that cannot be captured still works through the window listeners.
+      }
+      target.addEventListener('lostpointercapture', onLost);
       st.cleanupDrag?.();
       st.cleanupDrag = detach;
       window.addEventListener('pointermove', onMove);

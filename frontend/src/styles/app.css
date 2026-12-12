@@ -4611,6 +4611,14 @@
   animation: ya-pop-in var(--dur-base) var(--ease-out);
 }
 
+/* Isolate backdrop sampling inside Settings for the WebView rendering check. */
+.settings-modal *,
+.settings-modal *::before,
+.settings-modal *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
 .settings-head {
   display: flex;
   align-items: center;

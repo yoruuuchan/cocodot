@@ -1,10 +1,14 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { api } from '../../api/client';
 import type { MapLayerMode, PlaceSummary } from '../../api/types';
 import { gcj02ToWgs84, wgs84ToGcj02 } from '../../local/coords';
 import { glassHaptics } from '../../utils/glassHaptics';
+import {
+  createGlassBackdropRefresh,
+  MAP_BACKDROP_SETTLE_DELAYS,
+} from '../liquid-glass/backdrop-refresh';
 import { AIRSPACE_MAX_NATIVE_ZOOM, AIRSPACE_MIN_ZOOM, AIRSPACE_TILE_BASE_URL } from './airspaceTiles';
 import { djiRequestBounds } from './djiZones';
 import type { MapCameraHandle, MapCanvasCommonProps } from './FallbackCanvasMap';
@@ -116,6 +120,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
   const djiRendererRef = useRef<L.SVG | null>(null);
   const hasFittedRef = useRef(false);
   const [zoomLevel, setZoomLevel] = useState(12);
+  const backdropRefresh = useMemo(() => createGlassBackdropRefresh(MAP_BACKDROP_SETTLE_DELAYS), []);
 
   const pickModeRef = useRef(pickMode);
   pickModeRef.current = pickMode;
@@ -182,8 +187,17 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       callbacksRef.current.onScaleChange?.(computeScale(map));
       emitCamera();
     };
-    map.on('move zoom', emitCamera);
-    map.on('zoomend moveend', updateScale);
+    const updateMotion = () => {
+      emitCamera();
+      backdropRefresh.move();
+    };
+    const finishMotion = () => {
+      updateScale();
+      backdropRefresh.settle();
+    };
+    map.on('move zoom', updateMotion);
+    map.on('zoomend moveend', finishMotion);
+    map.on('movestart zoomstart dragstart', backdropRefresh.cancel);
     updateScale();
 
     // Unified long-press / contextmenu / pick submission with gesture deduplication
@@ -274,6 +288,11 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
 
     return () => {
       clearLp();
+      map.off('move zoom', updateMotion);
+      map.off('zoomend moveend', finishMotion);
+      map.off('movestart zoomstart dragstart', backdropRefresh.cancel);
+      for (const layer of tileLayersRef.current) layer.off('load', backdropRefresh.settle);
+      backdropRefresh.cancel();
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', clearLp);
@@ -291,56 +310,61 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       djiRendererRef.current = null;
       tileLayersRef.current = [];
     };
-  }, []);
+  }, [backdropRefresh]);
 
   // Swap zero-key Esri ArcGIS tile layers cleanly for vector / traffic / satellite & akari / yoru theme
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    tileLayersRef.current.forEach((layer) => map.removeLayer(layer));
+    for (const layer of tileLayersRef.current) {
+      layer.off('load', backdropRefresh.settle);
+      map.removeLayer(layer);
+    }
     tileLayersRef.current = [];
+    const addTileLayer = (url: string, options: L.TileLayerOptions) =>
+      L.tileLayer(url, options).on('load', backdropRefresh.settle).addTo(map);
 
     if (mapLayerMode === 'satellite') {
-      const sat = L.tileLayer(
+      const sat = addTileLayer(
         'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
         { maxZoom: 19, maxNativeZoom: 17, crossOrigin: true },
-      ).addTo(map);
-      const roads = L.tileLayer(
+      );
+      const roads = addTileLayer(
         'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
         { maxZoom: 19, maxNativeZoom: 15, opacity: 0.72, crossOrigin: true },
-      ).addTo(map);
-      const placesRef = L.tileLayer(
+      );
+      const placesRef = addTileLayer(
         'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
         { maxZoom: 19, maxNativeZoom: 15, opacity: 0.92, crossOrigin: true },
-      ).addTo(map);
+      );
       tileLayersRef.current = [sat, roads, placesRef];
       return;
     }
 
     if (theme === 'yoru') {
-      const darkBase = L.tileLayer(
+      const darkBase = addTileLayer(
         'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
         { maxZoom: 19, maxNativeZoom: 16, crossOrigin: true },
-      ).addTo(map);
-      const darkRef = L.tileLayer(
+      );
+      const darkRef = addTileLayer(
         'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
         { maxZoom: 19, maxNativeZoom: 16, opacity: 0.92, crossOrigin: true },
-      ).addTo(map);
+      );
       tileLayersRef.current = [darkBase, darkRef];
       return;
     }
 
-    const lightBase = L.tileLayer(
+    const lightBase = addTileLayer(
       'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
       { maxZoom: 19, maxNativeZoom: 16, crossOrigin: true },
-    ).addTo(map);
-    const lightRef = L.tileLayer(
+    );
+    const lightRef = addTileLayer(
       'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
       { maxZoom: 19, maxNativeZoom: 16, opacity: 0.94, crossOrigin: true },
-    ).addTo(map);
+    );
     tileLayersRef.current = [lightBase, lightRef];
-  }, [mapLayerMode, theme]);
+  }, [mapLayerMode, theme, backdropRefresh]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -351,12 +375,12 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       minZoom: AIRSPACE_MIN_ZOOM,
       maxZoom: map.getMaxZoom(),
       maxNativeZoom: AIRSPACE_MAX_NATIVE_ZOOM,
-    }).addTo(map);
+    }).on('load', backdropRefresh.settle).addTo(map);
 
     return () => {
-      layer.remove();
+      layer.off('load', backdropRefresh.settle).remove();
     };
-  }, [airspaceOverlayEnabled]);
+  }, [airspaceOverlayEnabled, backdropRefresh]);
 
   // DJI FlySafe restricted zones, fetched in WGS84 for the current Leaflet bounds.
   useEffect(() => {
@@ -410,6 +434,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
               );
             }
           }
+          backdropRefresh.settle();
         })
         .catch(() => {
           if (!request.signal.aborted) clear();
@@ -430,7 +455,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       controller?.abort();
       clear();
     };
-  }, [airspaceOverlayEnabled]);
+  }, [airspaceOverlayEnabled, backdropRefresh]);
 
   // Camera imperative handle (incoming lng/lat from App are GCJ-02 display coords -> convert to WGS84)
   useImperativeHandle(ref, () => ({
@@ -699,6 +724,13 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       });
     }
   }, [draftPin, userLocation, distanceOverlay, routeOverlay]);
+
+  useEffect(() => {
+    if (mapRef.current) backdropRefresh.settle();
+  }, [
+    backdropRefresh, theme, mapLayerMode, airspaceOverlayEnabled, zoomLevel,
+    places, selectedPlaceId, basketIds, draftPin, userLocation, distanceOverlay, routeOverlay,
+  ]);
 
   return (
     <div className={`open-map-host ${pickMode ? 'picking' : ''}`}>

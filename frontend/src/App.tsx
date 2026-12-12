@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { App as CapApp } from '@capacitor/app';
 import { StatusBar, Style as StatusBarStyle } from '@capacitor/status-bar';
 import { AnimatePresence, useMotionValue, useTransform } from 'motion/react';
@@ -31,6 +31,7 @@ import { FilterPopover, countActiveFilters, type ActiveFilters } from './compone
 import { FloatingControls } from './components/FloatingControls';
 import { ImageLightbox } from './components/ImageLightbox';
 import { LibraryPanel, type LibrarySection } from './components/LibraryPanel';
+import { setGlassEnginePaused } from './components/liquid-glass/engine';
 import { LocationShareSheet } from './components/LocationShareSheet';
 import type {
   MapCameraHandle,
@@ -197,20 +198,25 @@ export function App() {
   const [mobileHomeSnap, setMobileHomeSnap] = useState<MobileHomeSnap>('collapsed');
   const [mobileHomeHeightPx, setMobileHomeHeightPx] = useState(initialMobileHomeVisualState.heightPx);
   const [mobileHomeControlsHidden, setMobileHomeControlsHidden] = useState(false);
+  const mobileHomeControlsHiddenRef = useRef(false);
   const mobileHomeVisual = useMotionValue(initialMobileHomeVisualState);
-  const mobileHomeControlsBottom = useTransform(
+  const mobileHomeControlsTransform = useTransform(
     mobileHomeVisual,
-    ({ liftPx }) => `calc(${liftPx + 14}px + env(safe-area-inset-bottom))`,
+    ({ liftPx }) => `translate3d(0, ${-liftPx}px, 0)`,
   );
   const mobileHomeControlsOpacity = useTransform(mobileHomeVisual, ({ mapControlsOpacity }) => mapControlsOpacity);
   const updateMobileHomeVisual = useCallback((visual: MobileHomeVisualState) => {
     mobileHomeVisual.set(visual);
-    setMobileHomeHeightPx(visual.heightPx);
-    setMobileHomeControlsHidden(visual.mapControlsOpacity === 0);
+    const hidden = visual.mapControlsOpacity === 0;
+    if (mobileHomeControlsHiddenRef.current !== hidden) {
+      mobileHomeControlsHiddenRef.current = hidden;
+      setMobileHomeControlsHidden(hidden);
+    }
   }, [mobileHomeVisual]);
   const [mobileAddOpen, setMobileAddOpen] = useState(false);
   const [createPrefill, setCreatePrefill] = useState<MobileAddDraftPrefill | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const mobileSettingsOpen = isMobile && settingsOpen;
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackContext, setFeedbackContext] = useState<string | undefined>(undefined);
   const [keyGuideOpen, setKeyGuideOpen] = useState(false);
@@ -249,20 +255,40 @@ export function App() {
   const listAbortRef = useRef<AbortController | null>(null);
   const detailAbortRef = useRef<AbortController | null>(null);
 
-  // Sync resolved theme, liquid-glass toggle & Android native StatusBar icon tone
+  // Full-screen sheets that cover the map and carry no glass of their own: the engine sleeps
+  // while any of them is open, and wakes on close. A sheet that does render glass (a confirm
+  // dialog, a menu) is deliberately not in this set.
+  const glassSleeping =
+    mobileSettingsOpen ||
+    mobileAddOpen ||
+    feedbackOpen ||
+    keyGuideOpen ||
+    locationShareCard !== null ||
+    routeExport !== null;
+  useLayoutEffect(() => {
+    if (!glassSleeping) return;
+    setGlassEnginePaused(true);
+    return () => setGlassEnginePaused(false);
+  }, [glassSleeping]);
+
+  // The theme and the liquid-glass flag, on the document only: flipping the switch must not pay
+  // for two native calls through the bridge (it is already animating a spring on the main thread).
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     document.documentElement.setAttribute(
       'data-glass-enabled',
       prefs.glassEnabled ? 'true' : 'false',
     );
-    if (isNativeApp()) {
-      void StatusBar.setStyle({
-        style: theme === 'yoru' ? StatusBarStyle.Dark : StatusBarStyle.Light,
-      }).catch(() => {});
-      void StatusBar.setOverlaysWebView({ overlay: true }).catch(() => {});
-    }
   }, [theme, prefs.glassEnabled]);
+
+  // Android native StatusBar icon tone: the native calls only follow the theme.
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    void StatusBar.setStyle({
+      style: theme === 'yoru' ? StatusBarStyle.Dark : StatusBarStyle.Light,
+    }).catch(() => {});
+    void StatusBar.setOverlaysWebView({ overlay: true }).catch(() => {});
+  }, [theme]);
 
   // Optional silent geolocation on startup when enabled in Settings
   useEffect(() => {
@@ -1312,7 +1338,7 @@ export function App() {
         bottomInsetPx={mobileBottomInset}
         mobileHomeControls={
           isHomeSurface
-            ? { bottom: mobileHomeControlsBottom, opacity: mobileHomeControlsOpacity }
+            ? { transform: mobileHomeControlsTransform, opacity: mobileHomeControlsOpacity }
             : surface.kind === 'detail'
               ? { bottom: mobileDetailControlsBottom, opacity: mobileDetailControlsOpacity }
               : surface.kind === 'routes'
@@ -1402,6 +1428,7 @@ export function App() {
       {/* Apple Maps iOS 26 Mobile Home Sheet (图1 / 图3 / 图4 / 图6 / 图7 / 图8 / 图9) */}
       {isMobile && !pickingOnMap && !droneHudActive && surface.kind === 'none' && (
         <MobileHomeSheet
+          hidden={mobileSettingsOpen}
           snap={mobileHomeSnap}
           onSnapChange={setMobileHomeSnap}
           searchText={searchText}
@@ -1469,6 +1496,7 @@ export function App() {
             }
           }}
           onVisualStateChange={updateMobileHomeVisual}
+          onSettledHeightChange={setMobileHomeHeightPx}
         />
       )}
 

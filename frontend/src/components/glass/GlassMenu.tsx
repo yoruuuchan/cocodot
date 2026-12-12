@@ -60,7 +60,7 @@ function GlassMenuSurface({ className, children }: Omit<GlassMenuProps, 'open'>)
       exit={{ ...closed, transition: { ...GLASS_SPRING, opacity: { duration: 0.14 } } }}
       transition={{ ...GLASS_SPRING, opacity: { duration: 0.16 } }}
     >
-      <LiquidGlassLayer tier="dew" live />
+      <LiquidGlassLayer tier="dew" />
       {children}
     </motion.div>
   );

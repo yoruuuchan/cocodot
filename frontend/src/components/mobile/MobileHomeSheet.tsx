@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   animate,
-  motion,
   useMotionValue,
   useMotionValueEvent,
   useReducedMotion,
   type AnimationPlaybackControls,
-  type MotionStyle,
 } from 'motion/react';
 import {
   Check,
@@ -49,6 +47,10 @@ import { CategoryBadge } from '../CategoryBadge';
 import { GlassConfirmDialog } from '../glass/GlassConfirmDialog';
 import { GlassMenu } from '../glass/GlassMenu';
 import { LiquidGlassLayer } from '../glass/LiquidGlassLayer';
+import { createGlassBackdropRefresh } from '../liquid-glass/backdrop-refresh';
+import { notifyGlassBackdropChanged, wakeGlassRedraw, wakeGlassSharedRedraw } from '../liquid-glass/engine';
+import type { GlassLensInsets, GlassSharedSceneFrame } from '../liquid-glass/glass-layer';
+import { createScrollBand, type ScrollBand } from '../liquid-glass/scroll-band';
 import { EditablePlacesList } from './EditablePlacesList';
 import { PinPlacesSheet } from './PinPlacesSheet';
 import { RouteCardContextMenu, type RouteCardMenuTarget } from './RouteCardContextMenu';
@@ -65,6 +67,7 @@ export interface MobileHomeVisualState {
 type HomeSubview = 'home' | 'places' | 'places-pinned' | 'places-saved' | 'recents' | 'routes';
 
 interface MobileHomeSheetProps {
+  hidden?: boolean;
   snap: MobileHomeSnap;
   onSnapChange: (snap: MobileHomeSnap) => void;
   searchText: string;
@@ -97,6 +100,7 @@ interface MobileHomeSheetProps {
   onToast: (message: string, tone?: 'ok' | 'info' | 'error') => void;
   onActivateDroneHud?: () => void;
   onVisualStateChange?: (state: MobileHomeVisualState) => void;
+  onSettledHeightChange?: (height: number) => void;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -129,7 +133,15 @@ function getPanelHeight(lift: number, collapsedLift: number): number {
   return lift - (OPEN_SHEET_INSET + (1 - dock) * (COLLAPSED_BOTTOM_MARGIN - OPEN_SHEET_INSET));
 }
 
+function getSearchInsets(lift: number, height: number, collapsedLift: number, halfHeight: number): GlassLensInsets {
+  const dock = clamp((lift - collapsedLift) / DOCK_TRAVEL, 0, 1);
+  const header = clamp((height - COLLAPSED_HEIGHT) / ((halfHeight - COLLAPSED_HEIGHT) * 0.4), 0, 1);
+  const unrevealed = 1 - header * header * (3 - 2 * header);
+  return { x: 14 * (1 - dock) - 9 * unrevealed, y: 3 * unrevealed };
+}
+
 export function MobileHomeSheet({
+  hidden = false,
   snap,
   onSnapChange,
   searchText,
@@ -162,6 +174,7 @@ export function MobileHomeSheet({
   onToast,
   onActivateDroneHud,
   onVisualStateChange,
+  onSettledHeightChange,
 }: MobileHomeSheetProps) {
   const [subview, setSubview] = useState<HomeSubview>('home');
   const {
@@ -178,6 +191,9 @@ export function MobileHomeSheet({
   );
   const [dragging, setDragging] = useState(false);
   const [settling, setSettling] = useState(false);
+  const [settledSnap, setSettledSnap] = useState(snap);
+  const sheetRef = useRef<HTMLElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [routeMenu, setRouteMenu] = useState<RouteCardMenuTarget | null>(null);
   const [editingSubview, setEditingSubview] = useState<'places-pinned' | 'places-saved' | null>(null);
@@ -270,9 +286,121 @@ export function MobileHomeSheet({
   const collapsedLift = heights.collapsed + COLLAPSED_BOTTOM_MARGIN;
   const targetLift = snap === 'collapsed' ? collapsedLift : heights[snap] + OPEN_SHEET_INSET;
   const visualLift = useMotionValue(targetLift);
+  const searchInsets = useMotionValue(getSearchInsets(targetLift, heights[snap], collapsedLift, heights.half));
+  const backdropRefresh = useMemo(() => createGlassBackdropRefresh(), []);
   const isMoving = dragging || settling;
   const isCollapsed = snap === 'collapsed' && !isMoving;
-  const isOpaque = snap === 'expanded' && !isMoving;
+  // The map's own canvas is the shared backdrop (see glass-layer's `sharedScene`): the search pill
+  // reads it directly while its list sits at the top of the home sheet, under the flat veil the
+  // sheet paints there. Once the list scrolls under the pill, the glass pictures the page again.
+  const lastBackdropLift = useRef(targetLift);
+  const scrollTopRef = useRef(0);
+  const subviewRef = useRef(subview);
+  subviewRef.current = subview;
+  const veilRef = useRef({ rgb: '22, 22, 24', satellite: false, dark: true });
+  // The list as one band of pixels the glass can read while it scrolls (see scroll-band.ts).
+  const bandRef = useRef<ScrollBand | null>(null);
+  const getBand = useCallback(() => {
+    if (!bandRef.current) {
+      bandRef.current = createScrollBand({
+        scroll: () => scrollRef.current,
+        paint: () => {
+          const look = sheetLookRef.current();
+          return { rgb: look.rgb, alpha: look.alpha };
+        },
+        map: () => document.querySelector<HTMLCanvasElement>('canvas.amap-layer'),
+      });
+    }
+    return bandRef.current;
+  }, []);
+  useEffect(() => () => bandRef.current?.release(), []);
+  // Folded away: the band is not read any more, and its texture is given back.
+  useEffect(() => {
+    if (!isCollapsed) return;
+    bandRef.current?.release();
+  }, [isCollapsed]);
+  useEffect(() => {
+    const read = () => {
+      const theme = document.documentElement.getAttribute('data-theme');
+      const satellite = document.querySelector('.map-stage')?.getAttribute('data-map-layer') === 'satellite';
+      const sheet = sheetRef.current;
+      const rgb =
+        (sheet ? getComputedStyle(sheet).getPropertyValue('--am-sheet-rgb') : '').trim() ||
+        (theme === 'yoru' ? '22, 22, 24' : '242, 242, 247');
+      veilRef.current = { rgb, satellite, dark: theme === 'yoru' };
+      bandRef.current?.invalidate();
+    };
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      subtree: true,
+      attributeFilter: ['data-theme', 'data-map-layer'],
+    });
+    return () => observer.disconnect();
+  }, []);
+  /**
+   * The sheet's fill as CSS computes it: the original cubic alpha, and the fixed-radius frost's
+   * opacity (`4c(1−c)`, zero at both ends, at its strongest half way). One source for the sheet, the
+   * search pill's veil and the scroll band's floor.
+   */
+  const sheetLook = useCallback(() => {
+    const lift = visualLift.get();
+    const dock = clamp((lift - collapsedLift) / DOCK_TRAVEL, 0, 1);
+    const height = lift - (OPEN_SHEET_INSET + (1 - dock) * (COLLAPSED_BOTTOM_MARGIN - OPEN_SHEET_INSET));
+    const coverage = clamp((height - heights.collapsed) / Math.max(1e-3, opaqueHeight - heights.collapsed), 0, 1);
+    const cube = coverage * coverage * coverage;
+    const { rgb, satellite, dark } = veilRef.current;
+    const alpha = satellite ? (dark ? 0.32 + 0.68 * cube : 0.28 + 0.72 * cube) : 0.13 + 0.87 * cube;
+    return { coverage, rgb, alpha, frost: 4 * coverage * (1 - coverage) };
+  }, [visualLift, collapsedLift, heights.collapsed, opaqueHeight]);
+  const sheetLookRef = useRef(sheetLook);
+  sheetLookRef.current = sheetLook;
+  /**
+   * Whether the pill may read a shared picture this frame, and which one: the map's own canvas with
+   * the sheet's fill as a veil while the list is at its top, or the band of the list once it scrolls
+   * (the band already carries the list, its fill and the blurred map under it, so it takes no veil).
+   */
+  const sharedLook = useCallback((frame: GlassSharedSceneFrame) => {
+    if (subviewRef.current !== 'home') return { enabled: false };
+    const scrollTop = scrollTopRef.current;
+    if (scrollTop > 2) {
+      const plan = getBand().look(frame, scrollTop);
+      return plan
+        ? { enabled: true, scene: 'band' as const, sourceRect: plan.sourceRect }
+        : { enabled: false };
+    }
+    const look = sheetLookRef.current();
+    const [r, g, b] = look.rgb.split(',').map((value) => Number.parseFloat(value) / 255);
+    return {
+      enabled: true,
+      veil: [r, g, b, look.alpha] as [number, number, number, number],
+      // Over the frosted sheet the map behind the pill is soft too, like the sheet around it: one
+      // extra mip level, no extra pass.
+      blurBias: look.frost * 2.4,
+    };
+  }, [getBand]);
+  const handleScroll = useCallback(() => {
+    const next = scrollRef.current?.scrollTop ?? 0;
+    const crossed = next <= 2 !== scrollTopRef.current <= 2;
+    scrollTopRef.current = next;
+    // The glass leaves the map's canvas for the list's band (or comes back) once, on the crossing:
+    // neither may be drawn with the other's backdrop.
+    if (crossed) notifyGlassBackdropChanged({ sceneChanged: false });
+    // From here on the glass reads the band where it scrolls to: draw again from what it has.
+    wakeGlassRedraw();
+  }, []);
+
+  useEffect(() => () => backdropRefresh.cancel(), [backdropRefresh]);
+
+  const finishSettling = useCallback(() => {
+    settleAnimation.current = null;
+    setSettling(false);
+    setSettledSnap(snap);
+    onSettledHeightChange?.(heights[snap]);
+    if (snap === 'collapsed' && scrollRef.current) scrollRef.current.scrollTop = 0;
+    backdropRefresh.settle();
+  }, [backdropRefresh, heights, onSettledHeightChange, snap]);
 
   useLayoutEffect(() => {
     if (dragging) return;
@@ -281,7 +409,7 @@ export function MobileHomeSheet({
     releaseVelocity.current = null;
     if (reduceMotion || (Math.abs(distance) < 0.25 && Math.abs(momentum) < 6)) {
       visualLift.jump(targetLift);
-      setSettling(false);
+      finishSettling();
       return;
     }
 
@@ -292,27 +420,35 @@ export function MobileHomeSheet({
       velocity: clamp(momentum, -maxVelocity, maxVelocity),
       restDelta: 0.25,
       restSpeed: 6,
-      onComplete: () => {
-        settleAnimation.current = null;
-        setSettling(false);
-      },
+      onComplete: finishSettling,
     });
     settleAnimation.current = animation;
     return () => animation.stop();
-  }, [dragging, reduceMotion, targetLift, visualLift]);
+  }, [dragging, finishSettling, reduceMotion, targetLift, visualLift]);
 
   const reportLift = useCallback((lift: number) => {
     const heightPx = getPanelHeight(lift, collapsedLift);
+    const insets = getSearchInsets(lift, heightPx, collapsedLift, heights.half);
+    const previous = searchInsets.get();
+    sheetRef.current?.style.setProperty('--am-home-lift', String(lift));
+    if (insets.x !== previous.x || insets.y !== previous.y) searchInsets.set(insets);
     const fade = clamp((heightPx - heights.half) / mapControlsFadeDistance, 0, 1);
     onVisualStateChange?.({
       heightPx,
       liftPx: lift,
       mapControlsOpacity: 1 - fade * fade * (3 - 2 * fade),
     });
-  }, [collapsedLift, heights.half, mapControlsFadeDistance, onVisualStateChange]);
+    if (lastBackdropLift.current !== lift) {
+      lastBackdropLift.current = lift;
+      backdropRefresh.move();
+      // Glass reading the map's texture has nothing to paint and nothing to upload: it follows the
+      // sheet on every frame instead of the 30 Hz a picture of the page is taken at.
+      wakeGlassSharedRedraw();
+    }
+  }, [backdropRefresh, collapsedLift, heights.half, mapControlsFadeDistance, onVisualStateChange, searchInsets]);
   useMotionValueEvent(visualLift, 'change', reportLift);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     reportLift(visualLift.get());
   }, [reportLift, visualLift]);
 
@@ -697,6 +833,7 @@ export function MobileHomeSheet({
   const handleGrabPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!e.isPrimary || e.button !== 0) return;
     if (e.target instanceof Element && e.target.closest('button, input, a')) return;
+    backdropRefresh.cancel();
     setRouteMenu(null);
     settleAnimation.current?.stop();
     const startLift = visualLift.get();
@@ -999,22 +1136,30 @@ export function MobileHomeSheet({
   };
 
   return (
-    <motion.section
-      className={`am-home-sheet ${isCollapsed ? 'is-collapsed' : ''} ${isMoving ? 'is-moving' : ''} ${isOpaque ? 'is-opaque' : ''}`}
+    <section
+      ref={sheetRef}
+      className={`am-home-sheet ${isCollapsed ? 'is-collapsed' : ''} ${isMoving ? 'is-moving' : ''} ${!isMoving && snap === 'expanded' ? 'is-opaque' : ''}`}
       style={
         {
-          '--am-home-lift': visualLift,
+          display: hidden ? 'none' : undefined,
+          '--am-home-lift': visualLift.get(),
           '--am-home-collapsed-lift': collapsedLift,
           '--am-home-collapsed-height': heights.collapsed,
           '--am-home-half-height': heights.half,
           '--am-home-opaque-height': opaqueHeight,
+          '--am-home-max-height': heights.expanded,
+          '--am-home-scroll-tail': settledSnap === 'half' ? heights.expanded - heights.half : 0,
           '--am-home-dock-travel': DOCK_TRAVEL,
           '--am-home-floating-inset': COLLAPSED_BOTTOM_MARGIN,
           '--am-home-open-inset': OPEN_SHEET_INSET,
-        } as MotionStyle
+        } as CSSProperties
       }
       aria-label="地图主控抽屉"
     >
+      <div className="am-sheet-surface" aria-hidden="true">
+        <div className="am-sheet-frost" />
+        <div className="am-sheet-fill" />
+      </div>
       {/* Grabber + Top Bar (1:1 draggable across collapsed / half / expanded) */}
       <div
         className={`am-sheet-header-drag${subview !== 'home' ? ' is-subview' : ''}`}
@@ -1029,7 +1174,7 @@ export function MobileHomeSheet({
         {subview === 'home' ? (
           <div className="am-search-row">
             <div className="am-search-pill" data-glass-host="">
-              <LiquidGlassLayer tier="prism" live satelliteVeil={isCollapsed || isMoving} />
+              <LiquidGlassLayer tier="prism" live={false} satelliteVeil={isCollapsed || isMoving} lensInsets={searchInsets} sharedScene={sharedLook} />
               <Search size={18} strokeWidth={2.25} className="am-search-ico" />
               <input
                 type="text"
@@ -1107,7 +1252,7 @@ export function MobileHomeSheet({
                 }
               }}
             >
-              <LiquidGlassLayer tier="dew" live />
+              <LiquidGlassLayer tier="dew" />
               <span>{multiSelectMode ? (allEditableSelected ? '取消全选' : '全选') : '多选'}</span>
             </button>
 
@@ -1131,7 +1276,7 @@ export function MobileHomeSheet({
                   setSelectedEditIds(new Set());
                 }}
               >
-                <LiquidGlassLayer tier="dew" live />
+                <LiquidGlassLayer tier="dew" />
                 <span>取消</span>
               </button>
             ) : (
@@ -1184,8 +1329,7 @@ export function MobileHomeSheet({
       </div>
 
       {/* Sheet Scrollable Content (visible once expanded past collapsed) */}
-      {!isCollapsed && (
-        <div className="am-sheet-scroll">
+      <div className="am-sheet-scroll" ref={scrollRef} inert={isCollapsed} onScroll={handleScroll}>
           {subview === 'places' ? (
             /* ==================== 图8：地点完整子页（目录卡片 + 最近添加） ==================== */
             <div className="am-subview-body">
@@ -1807,14 +1951,13 @@ export function MobileHomeSheet({
               </section>
             </div>
           )}
-        </div>
-      )}
+      </div>
 
       {/* 图1 / 图3：已置顶 & 已存地点 底部悬浮玻璃双钮 / 编辑完成钮 / 多选批量删除栏 */}
       {!isCollapsed && isManagedPlacesSubview && !isEditingPlaces && (
         <div className="am-floating-pill-dock">
           <div className="am-glass-action-pill dual" data-glass-host="">
-            <LiquidGlassLayer tier="prism" live satelliteVeil={false} />
+            <LiquidGlassLayer tier="prism" satelliteVeil={false} />
             <button
               type="button"
               className="am-dock-icon-btn"
@@ -1869,7 +2012,7 @@ export function MobileHomeSheet({
       {!isCollapsed && isEditingPlaces && multiSelectMode && (
         <div className="am-floating-pill-dock">
           <div className="am-glass-action-pill am-multiselect-dock-pill" data-glass-host="">
-            <LiquidGlassLayer tier="prism" live satelliteVeil={false} />
+            <LiquidGlassLayer tier="prism" satelliteVeil={false} />
             {subview === 'places-saved' ? (
               <>
                 <button
@@ -1941,7 +2084,7 @@ export function MobileHomeSheet({
       {!isCollapsed && subview === 'routes' && (
         <div className="am-floating-pill-dock">
           <div className="am-glass-action-pill single" data-glass-host="">
-            <LiquidGlassLayer tier="prism" live satelliteVeil={false} />
+            <LiquidGlassLayer tier="prism" satelliteVeil={false} />
             <button
               type="button"
               className="am-dock-icon-btn"
@@ -1994,6 +2137,6 @@ export function MobileHomeSheet({
           if (!deletingPending) setPendingDelete(null);
         }}
       />
-    </motion.section>
+    </section>
   );
 }

@@ -1,9 +1,14 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { api } from '../../api/client';
 import type { AmapSdk, CoordinateInput, MapLayerMode, PlaceSummary } from '../../api/types';
 import { loadAmapSdk } from '../../local/amapSdk';
 import { gcj02ToWgs84, wgs84ToGcj02 } from '../../local/coords';
 import { glassHaptics } from '../../utils/glassHaptics';
+import {
+  createGlassBackdropRefresh,
+  MAP_BACKDROP_SETTLE_DELAYS,
+} from '../liquid-glass/backdrop-refresh';
+import { setGlassSharedSceneCanvas } from '../liquid-glass/engine';
 import {
   AIRSPACE_MIN_ZOOM,
   AIRSPACE_TILE_BASE_URL,
@@ -145,6 +150,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
   const stopAirspaceOverlayRef = useRef<(() => void) | null>(null);
   const stopDjiOverlayRef = useRef<(() => void) | null>(null);
   const hasFittedRef = useRef(false);
+  const backdropRefresh = useMemo(() => createGlassBackdropRefresh(MAP_BACKDROP_SETTLE_DELAYS, true), []);
 
   const pickModeRef = useRef(pickMode);
   pickModeRef.current = pickMode;
@@ -253,6 +259,24 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     let pressTimer: number | null = null;
     let pressMoved = false;
     let domTouchCleanup: (() => void) | null = null;
+    let unbindBackdropEvents: (() => void) | undefined;
+    // The map's own canvas is the scene the glass reads (see setGlassSharedSceneCanvas). It is
+    // found once the map has made it, and again if the map ever makes a new one.
+    let sharedCanvas: HTMLCanvasElement | null = null;
+    const registerSharedCanvas = () => {
+      if (sharedCanvas && sharedCanvas.isConnected) return;
+      const found = containerRef.current?.querySelector('canvas.amap-layer');
+      if (!(found instanceof HTMLCanvasElement)) return;
+      sharedCanvas = found;
+      setGlassSharedSceneCanvas(found);
+    };
+    // The first map is read once more a second in, when its roads and labels have landed: the
+    // pictures taken before that can be short of them (one slow cold start showed it).
+    let coldSettleTimer: number | null = null;
+    const cancelColdSettle = () => {
+      if (coldSettleTimer !== null) window.clearTimeout(coldSettleTimer);
+      coldSettleTimer = null;
+    };
 
     loadAmapSdk({ key: sdkKey, version: sdkVersion, securityProxyPath })
       .then((AMap) => {
@@ -296,13 +320,45 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
           emitCamera();
         };
         updateScale();
-        map.on('complete', emitCamera);
-        map.on('mapmove', emitCamera);
-        map.on('zoomchange', emitCamera);
-        map.on('rotatechange', emitCamera);
-        map.on('pitchchange', emitCamera);
-        map.on('zoomend', updateScale);
-        map.on('moveend', updateScale);
+        registerSharedCanvas();
+        const updateMotion = () => {
+          emitCamera();
+          registerSharedCanvas();
+          backdropRefresh.move();
+        };
+        const finishMotion = () => {
+          updateScale();
+          registerSharedCanvas();
+          backdropRefresh.settle();
+        };
+        const complete = () => {
+          registerSharedCanvas();
+          emitCamera();
+          backdropRefresh.settle();
+          if (coldSettleTimer === null) {
+            coldSettleTimer = window.setTimeout(() => {
+              coldSettleTimer = null;
+              registerSharedCanvas();
+              backdropRefresh.settle();
+            }, 1000);
+          }
+        };
+        const backdropEvents: [string, () => void][] = [
+          ['complete', complete],
+          ['mapmove', updateMotion],
+          ['zoomchange', updateMotion],
+          ['rotatechange', updateMotion],
+          ['pitchchange', updateMotion],
+          ['zoomend', finishMotion],
+          ['moveend', finishMotion],
+          ['movestart', () => { cancelColdSettle(); backdropRefresh.cancel(); }],
+          ['dragstart', () => { cancelColdSettle(); backdropRefresh.cancel(); }],
+          ['zoomstart', () => { cancelColdSettle(); backdropRefresh.cancel(); }],
+        ];
+        for (const [event, handler] of backdropEvents) map.on(event, handler);
+        unbindBackdropEvents = () => {
+          for (const [event, handler] of backdropEvents) map.off(event, handler);
+        };
 
         map.on('click', (ev: any) => {
           if (!ev?.lnglat) return;
@@ -398,8 +454,13 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
 
     return () => {
       cancelled = true;
+      unbindBackdropEvents?.();
+      cancelColdSettle();
+      backdropRefresh.cancel();
       domTouchCleanup?.();
       domTouchCleanup = null;
+      sharedCanvas = null;
+      setGlassSharedSceneCanvas(null);
       if (pressTimer !== null) window.clearTimeout(pressTimer);
       clusterRef.current?.setMap(null);
       clusterRef.current = null;
@@ -419,7 +480,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
         setMap(null);
       }
     };
-  }, [sdkKey, sdkVersion, securityProxyPath, onSdkError]);
+  }, [sdkKey, sdkVersion, securityProxyPath, onSdkError, backdropRefresh]);
 
   // Sync map style with akari / yoru theme (crisp charcoal dark style during FPV 3D buildings view for clear 3D wall contrast)
   useEffect(() => {
@@ -795,6 +856,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
       rafId = window.requestAnimationFrame(() => {
         rafId = null;
         renderTiles();
+        backdropRefresh.settle();
       });
     };
 
@@ -830,7 +892,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     };
     stopAirspaceOverlayRef.current = stop;
     return stop;
-  }, [map, airspaceOverlayEnabled]);
+  }, [map, airspaceOverlayEnabled, backdropRefresh]);
 
   // DJI FlySafe restricted zones: backend polygons are WGS84, Amap draws GCJ-02.
   useEffect(() => {
@@ -890,6 +952,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
             }),
           );
           if (overlays.length) map.add(overlays);
+          backdropRefresh.settle();
         })
         .catch(() => {
           if (!request.signal.aborted) clear();
@@ -915,7 +978,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     };
     stopDjiOverlayRef.current = stop;
     return stop;
-  }, [map, airspaceOverlayEnabled]);
+  }, [map, airspaceOverlayEnabled, backdropRefresh]);
 
   // Sync markers and AMap.MarkerCluster
   useEffect(() => {
@@ -1072,6 +1135,14 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
       map.add(draftMarkerRef.current);
     }
   }, [map, draftPin]);
+
+  // Read the scene once the map's style, layers and overlays have been updated.
+  useEffect(() => {
+    if (map) backdropRefresh.settle();
+  }, [
+    map, backdropRefresh, theme, fpv3dBuildings, mapLayerMode, airspaceOverlayEnabled,
+    places, selectedPlaceId, basketIds, draftPin, userLocation, distanceOverlay, routeOverlay,
+  ]);
 
   return (
     <div

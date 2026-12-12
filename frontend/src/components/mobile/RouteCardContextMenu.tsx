@@ -132,7 +132,7 @@ export function RouteCardContextMenu({
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >
-            <LiquidGlassLayer tier="dew" live />
+            <LiquidGlassLayer tier="dew" />
             <button
               type="button"
               role="menuitem"

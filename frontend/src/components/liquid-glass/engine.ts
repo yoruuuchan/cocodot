@@ -201,6 +201,30 @@ export type GlassLens = {
    * ancestors' (1 when omitted). Glass that melts into its neighbours (COHESION) is measured with it.
    */
   scale?: number
+  /**
+   * Read the backdrop from the page's shared scene texture instead of painting it: the map's own
+   * canvas (see `setGlassSharedSceneCanvas`), uploaded once a frame for every glass that asks for
+   * it. `canvasLeft`/`canvasTop` are where this glass's canvas starts in the viewport (CSS px);
+   * `veil` is a flat translucent layer the page paints over the scene there (the sheet's fill),
+   * mixed over what the glass reads. Left out, the glass paints its own backdrop as it always has.
+   */
+  sharedScene?: {
+    canvasLeft: number
+    canvasTop: number
+    veil?: Rgba
+    /**
+     * Which shared picture this glass reads: the map's own canvas (default, `setGlassSharedSceneCanvas`)
+     * or the band of the sheet's scrolling list (`setGlassScrollBand`).
+     */
+    scene?: 'map' | 'band'
+    /** Where that picture sits on screen, when the engine cannot measure it itself (the band). CSS px. */
+    sourceRect?: { left: number; top: number; width: number; height: number }
+    /**
+     * Extra mip level the map is read at (0 = sharp). Glass over the sheet's fixed frost asks for a
+     * soft one, so the map it reads is blurred like the sheet around it; it costs no extra pass.
+     */
+    blurBias?: number
+  }
 }
 
 export type GlassView = {
@@ -212,6 +236,12 @@ export type GlassView = {
    * itself has not, as on scroll: the layers are painted again, sizes and colours are not re-read.
    */
   repaint?: boolean
+  /** Geometry changed while the current background texture is still usable. */
+  redraw?: boolean
+  /** Reuse the capture on geometry and light updates until a repaint is requested. */
+  retainBackdropOnRedraw?: boolean
+  /** Invalidate the captured backdrop before drawing again after a pause. */
+  invalidateBackdrop?: () => void
   visible: boolean
   /** Advance springs; return true while anything still moves. */
   step: (dt: number, reducedMotion: boolean) => boolean
@@ -260,11 +290,59 @@ export type GlassView = {
    * (GlassLayer does). The list is replaced only when the glass it names changes.
    */
   near?: Element[]
+  /** Set by the engine: the last frame was drawn from the shared scene texture (see `sharedScene`). */
+  sharedActive?: boolean
 }
+
+type BackdropChangeOptions = { includeAround?: boolean; sceneChanged?: boolean }
+
+export const glassDebugCounts = {
+  frames: 0,
+  draws: 0,
+  drawDom: 0,
+  drawAround: 0,
+  backdropChanges: 0,
+  sharedUploads: 0,
+  sharedUploadMs: 0,
+  scrollBandUploads: 0,
+  scrollBandUploadMs: 0,
+}
+
+/**
+ * The canvas the page paints its scene into, registered by the map whether or not the engine
+ * exists yet (it is made on the first glass). Null: no glass reads a shared scene.
+ */
+let sharedSceneCanvas: HTMLCanvasElement | null = null
+
+/**
+ * The band of the sheet's scrolling list the page last painted (see setGlassScrollBand), and the
+ * version of it: the engine uploads it when a glass that reads it is drawn at a newer version.
+ */
+let scrollBandCanvas: HTMLCanvasElement | null = null
+let scrollBandVersion = 0
 
 export type GlassEngine = {
   add: (view: GlassView) => void
   remove: (view: GlassView) => void
+  readonly paused: boolean
+  readonly rafPending: boolean
+  setPaused: (paused: boolean) => void
+  notifyBackdropChanged: (options?: BackdropChangeOptions) => void
+  /**
+   * The canvas the page paints its scene into (the map's `canvas.amap-layer`), or null when there
+   * is none. Glass that asks for `sharedScene` then reads it instead of painting its own backdrop;
+   * the texture is uploaded once a frame at most, and only when the scene changed.
+   */
+  setSharedSceneCanvas: (canvas: HTMLCanvasElement | null) => void
+  /**
+   * The band of the sheet's scrolling list: a canvas the page paints (and a version it bumps on
+   * every new paint). Glass asking for `sharedScene.scene === 'band'` reads it instead of painting.
+   */
+  setScrollBand: (canvas: HTMLCanvasElement | null, version: number) => void
+  /** Draw the glass reading the shared scene again, without repainting any backdrop (a move). */
+  wakeSharedRedraw: () => void
+  /** Draw every glass again from the textures it has (a scroll that moves what the glass reads). */
+  wakeRedraw: () => void
   /** Schedule a frame (call after changing state the springs read). */
   wake: () => void
   /**
@@ -922,6 +1000,11 @@ uniform float uBorderWidth, uBorderAlpha;
 uniform vec4 uOutline;
 uniform float uOutlineWidth;
 uniform sampler2D uBack, uFront;
+// A backdrop shared by the page (the map's own canvas, GlassLens.sharedScene): the part of it this
+// glass reads, as (left, top, width, height) of its top-down unit square, and a flat veil laid
+// over what it reads (the sheet's translucent fill). Untouched glass passes (0, 0, 1, 1) and a
+// veil of alpha 0, which leaves every optic below exactly as it was.
+uniform vec4 uBackUvRect, uBackVeil;
 uniform float uTextured, uRefract, uMag, uDisp, uBlurCenter, uBlurEdge, uBlurShift, uFrost, uFrostBlur, uFrostMix;
 uniform float uFrostEdge, uSaturation, uBendCurve, uEdgeBand;
 uniform vec2 uRadial;
@@ -943,6 +1026,8 @@ uniform vec4 uFrostPass;
 // How many halvings smaller the picture of the page was painted (BACK_SKIP in the engine): its
 // mip levels are read that many lower.
 uniform float uBackSkip;
+// A soft extra mip level for glass over a frosted sheet: the map behind it must look blurred too.
+uniform float uBackBias;
 uniform float uCssPx;
 uniform sampler2D uAround;
 uniform vec4 uAroundBox;
@@ -971,18 +1056,24 @@ out vec4 outColor;
 // design units -> texture uv (textures are uploaded flipped: top row at v = 1)
 vec2 toUv(vec2 d) {
   vec2 q = d * uUnit;
-  return clamp(vec2(q.x / uSize.x, 1.0 - q.y / uSize.y), vec2(0.0005), vec2(0.9995));
+  vec2 uv = uBackUvRect.xy + vec2(q.x / uSize.x, q.y / uSize.y) * uBackUvRect.zw;
+  return clamp(vec2(uv.x, 1.0 - uv.y), vec2(0.0005), vec2(0.9995));
+}
+// A flat, translucent layer between the backdrop and the glass (the sheet's fill under the
+// search pill): mixed over what was read, where it covers anything at all.
+vec3 veiled(vec3 rgb) {
+  return uBackVeil.a > 0.0 ? mix(rgb, uBackVeil.rgb, uBackVeil.a) : rgb;
 }
 vec3 backdrop(vec2 st, float lod) {
-  vec4 c = textureLod(uBack, st, max(lod - uBackSkip, 0.0));
-  return c.rgb + (1.0 - c.a) * uSurface;
+  vec4 c = textureLod(uBack, st, max(lod - uBackSkip + uBackBias, 0.0));
+  return veiled(c.rgb + (1.0 - c.a) * uSurface);
 }
 // What surrounds the glass (GlassLens.reflection), at a point of the canvas in design units and
 // blurred over spread. Where the picture is empty, or there is none, it is the surface colour.
 vec3 around(vec2 d, float spread) {
   vec2 st = clamp((d - uAroundBox.xy) / uAroundBox.zw, vec2(0.002), vec2(0.998));
   vec4 c = textureLod(uAround, vec2(st.x, 1.0 - st.y), log2(max(spread * uAroundScale, 1.0)));
-  return c.rgb + (1.0 - c.a) * uSurface;
+  return veiled(c.rgb + (1.0 - c.a) * uSurface);
 }
 // Frosted glass: the backdrop under a gaussian blur of deviation sigma (design units),
 // gathered from 32 taps on a golden-angle spiral out to 2.5 deviations. Each tap reads a
@@ -1601,7 +1692,7 @@ void main() {
 }
 `
 
-function createEngine(): GlassEngine | null {
+function createEngine(initiallyPaused: boolean): GlassEngine | null {
   const glCanvas = document.createElement('canvas')
   const gl = glCanvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false })
   if (!gl) return null
@@ -1759,6 +1850,28 @@ function createEngine(): GlassEngine | null {
   /** `held`: what of the page's picture its texture holds (refraction.part), null = all of it. */
   type Painted = { back: Picture; front: Picture; w: number; h: number; skip: number; at: number; held: Part | null }
   const painted = new Map<GlassView, Painted>()
+  // The scene the page shares with the glass (see setGlassSharedSceneCanvas): one picture for every
+  // glass that reads it, uploaded on the first frame that needs it after the scene changed, and at
+  // most once a frame. `sharedUploadedThisFrame` keeps the second glass of a frame from uploading it
+  // again; `sharedVersion` tells a glass whose own uniforms happen to be unchanged (the map moved
+  // under a glass that did not) that what it reads has changed, so it must be drawn again.
+  const sharedScene: Picture = { tex: null, w: 0, h: 0 }
+  let sharedSource: HTMLCanvasElement | null = sharedSceneCanvas
+  let sharedDirty = true
+  let sharedVersion = 0
+  let sharedFailed = false
+  let sharedUploadedThisFrame = false
+  let sharedRect: DOMRect | null = null
+  // The second scene the page may share: one vertical band of the sheet's scrolling list, painted
+  // by the page (see setGlassScrollBand) and uploaded once each time it paints a new one. A glass
+  // over that list then reads the band and moves its uv window with the scroll: no picture of the
+  // page, no upload and no `drawDom` while the list moves.
+  const bandScene: Picture = { tex: null, w: 0, h: 0 }
+  let bandSource: HTMLCanvasElement | null = scrollBandCanvas
+  let bandVersion = scrollBandVersion
+  let bandUploadedVersion = -1
+  let bandUploadedThisFrame = false
+  let bandFailed = false
   // A third, small one for what surrounds a lens (its reflection), and each view's own texture of it:
   // where the picture was taken (the canvas's box then, CSS px) and how far past it it reaches.
   const around = layer()
@@ -1869,12 +1982,13 @@ function createEngine(): GlassEngine | null {
       else gl.uniform4f(to, a, b, c, d)
     }
   }
-  /** What a view's canvas shows now: its uniforms (empty = nothing usable) and its CSS box. */
-  const shown = new WeakMap<GlassView, { sent: number[]; box: string }>()
+  /** What a view's canvas shows now: its uniforms (empty = nothing usable), its CSS box and the shared scene it read. */
+  const shown = new WeakMap<GlassView, { sent: number[]; box: string; sceneKey: string }>()
 
   const views = new Set<GlassView>()
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
   let dead = false
+  let paused = initiallyPaused
 
   // Colour resolving: paint any CSS colour into a 1Ã1 canvas and read it back.
   const probeCanvas = document.createElement('canvas')
@@ -2408,10 +2522,75 @@ function createEngine(): GlassEngine | null {
     return (x1 - x0) * (y1 - y0) < SHOWN.most * devW * devH ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null
   }
 
+  /**
+   * The shared scene a glass reads on this frame, or null. The page's canvas is uploaded once a
+   * frame at most, with every mip level (the frost and the bend read them). A source that cannot
+   * be read (a cross-origin taint) turns the shared scene off for good: every glass then paints
+   * its own backdrop as before rather than showing nothing.
+   */
+  const prepareShared = (m: GlassLens, fronted: boolean) => {
+    const want = m.sharedScene
+    if (!want || fronted) return null
+    // The band of the sheet's list: its own picture, its own dirty flag (a new painted band). It is
+    // an off-screen canvas the page keeps, so it is never "connected" to the document.
+    if (want.scene === 'band') {
+      const from = bandSource
+      if (!from || bandFailed || from.width < 1 || from.height < 1) return null
+      if (!bandUploadedThisFrame && bandUploadedVersion !== bandVersion) {
+        for (let i = 0; i < 4 && gl.getError() !== gl.NO_ERROR; i += 1) {
+          // clear
+        }
+        const start = performance.now()
+        try {
+          gl.activeTexture(gl.TEXTURE0)
+          upload(bandScene, from, true)
+          glassDebugCounts.scrollBandUploads++
+          glassDebugCounts.scrollBandUploadMs += performance.now() - start
+          bandUploadedVersion = bandVersion
+          bandUploadedThisFrame = true
+          sharedVersion++
+          if (gl.getError() !== gl.NO_ERROR) bandFailed = true
+        } catch {
+          bandFailed = true
+        }
+      }
+      if (bandFailed || !bandScene.tex || !want.sourceRect) return null
+      const rect = want.sourceRect
+      if (!(rect.width > 0) || !(rect.height > 0)) return null
+      // The band's own texture, not the map's: what the glass reads must be what the page painted.
+      return { want, from, rect, tex: bandScene.tex, scene: 'band' as const, version: bandUploadedVersion }
+    }
+    const from = sharedSource
+    if (!from || sharedFailed || !from.isConnected || from.width < 1 || from.height < 1) return null
+    if (!sharedUploadedThisFrame && (sharedDirty || !sharedScene.tex || sharedScene.w !== from.width || sharedScene.h !== from.height)) {
+      // (An error left by something else must not be read as this upload's.)
+      for (let i = 0; i < 4 && gl.getError() !== gl.NO_ERROR; i += 1) {
+        // clear
+      }
+      const start = performance.now()
+      try {
+        gl.activeTexture(gl.TEXTURE0)
+        upload(sharedScene, from, true)
+        glassDebugCounts.sharedUploads++
+        glassDebugCounts.sharedUploadMs += performance.now() - start
+        sharedDirty = false
+        sharedUploadedThisFrame = true
+        sharedVersion++
+        if (gl.getError() !== gl.NO_ERROR) sharedFailed = true
+      } catch {
+        sharedFailed = true
+      }
+    }
+    if (sharedFailed || !sharedScene.tex) return null
+    if (!sharedRect) sharedRect = from.getBoundingClientRect()
+    if (!(sharedRect.width > 0) || !(sharedRect.height > 0)) return null
+    return { want, from, rect: sharedRect, tex: sharedScene.tex, scene: 'map' as const, version: sharedVersion }
+  }
+
   const draw = (v: GlassView, refresh: boolean, repaint: boolean, read?: GlassLens | null) => {
     const m = read !== undefined ? read : v.lens(refresh)
     let on = shown.get(v)
-    if (!on) shown.set(v, (on = { sent: [], box: '' }))
+    if (!on) shown.set(v, (on = { sent: [], box: '', sceneKey: '' }))
     if (!m || m.width < 2 || m.height < 2) {
       v.ctx.clearRect(0, 0, v.canvas.width, v.canvas.height)
       on.sent.length = 0
@@ -2448,16 +2627,19 @@ function createEngine(): GlassEngine | null {
     // A painter that takes only `back` has no front layer: none is cleared or uploaded.
     const fronted = !!r && r.paint.length > 1
     const skip = backSkipOf(m, dpr)
+    /** The page's own canvas, where this glass reads the shared scene instead of painting one. */
+    const scene = prepareShared(m, fronted)
+    v.sharedActive = !!scene
     /** What of the page's picture the glass reads (`refraction.part`): null = all of it. */
-    const part = r?.part ? partOf(v, m, dpr, devW, devH, skip) : null
-    if (r) {
+    const part = !scene && r?.part ? partOf(v, m, dpr, devW, devH, skip) : null
+    if (r && !scene) {
       p = painted.get(v)
       if (!p) painted.set(v, (p = { back: { tex: null, w: 0, h: 0 }, front: { tex: null, w: 0, h: 0 }, w: 0, h: 0, skip: 0, at: 0, held: null }))
       const now = performance.now()
       const sized = p.w === devW && p.h === devH && p.skip === skip
       // (A texture that holds only a part of the picture is painted again once the glass reads past it.)
       const held = holds(p.held, part)
-      fresh = !repaint && sized && held && now - p.at < REPAINT_EVERY
+      fresh = !repaint && sized && held && (v.retainBackdropOnRedraw || now - p.at < REPAINT_EVERY)
       if (!fresh) {
         // The page's picture, smaller where the frost never reads it at full size (BACK_SKIP),
         // and fitted to its canvas, so that it covers the glass's canvas exactly as before.
@@ -2505,7 +2687,14 @@ function createEngine(): GlassEngine | null {
     }
     /** A picture of the surroundings taken on this frame, to upload. */
     let picture: Mirrored | undefined
-    if (f) {
+    if (scene) {
+      // The scene is the page itself: what surrounds the glass (its rim's mirror) is read from the
+      // map around it, veiled exactly as the backdrop is, and nothing has to be painted for it.
+      const reach = f ? clamp(f.height * MIRROR.reach, MIRROR.reachMin, Math.max(MIRROR.reachMin, MIRROR.reachMax)) : 0
+      set('uAroundBox', (scene.rect.left - scene.want.canvasLeft) / unit, (scene.rect.top - scene.want.canvasTop) / unit, scene.rect.width / unit, scene.rect.height / unit)
+      set('uAroundScale', (scene.from.width / scene.rect.width) * unit)
+      set('uReach', reach / unit)
+    } else if (f) {
       let a = mirrored.get(v)
       if (!a) mirrored.set(v, (a = { pic: { tex: null, w: 0, h: 0 }, w: 0, h: 0, at: 0, left: 0, top: 0, reach: 0, due: true, timer: 0, busy: false }))
       const taken = a
@@ -2566,7 +2755,22 @@ function createEngine(): GlassEngine | null {
     // Blur level follows screen density (reference: 2.27 device px per design unit).
     set('uBlurShift', Math.log2(Math.max((unit * dpr) / 2.27, 1e-3)))
     set('uFrost', r?.frost ?? 0)
-    set('uBackSkip', skip)
+    if (scene) {
+      const { want, from, rect } = scene
+      const uLeft = (want.canvasLeft - rect.left) / rect.width
+      const vTop = (want.canvasTop - rect.top) / rect.height
+      set('uBackUvRect', uLeft, vTop, m.width / rect.width, m.height / rect.height)
+      const veil = want.veil
+      set('uBackVeil', veil ? veil[0] : 0, veil ? veil[1] : 0, veil ? veil[2] : 0, veil ? veil[3] : 0)
+      // The scene's texels per design unit against the device's: none of its halvings are skipped.
+      set('uBackSkip', Math.max(0, Math.log2(dpr / (from.width / rect.width))))
+      set('uBackBias', clamp(want.blurBias ?? 0, 0, 4))
+    } else {
+      set('uBackUvRect', 0, 0, 1, 1)
+      set('uBackVeil', 0, 0, 0, 0)
+      set('uBackSkip', skip)
+      set('uBackBias', 0)
+    }
     set('uFrostBlur', Math.max(0, r?.blur ?? 0) / unit)
     set('uFrostMix', clamp(r?.blurMix ?? 1))
     // Radial bend: a share of the viewport per axis, as the SVG card's map was.
@@ -2703,9 +2907,14 @@ function createEngine(): GlassEngine | null {
       }
       set(NEAR_PAIR[i], near![i * NEAR_VALUES + NEAR_VALUES - 2], near![i * NEAR_VALUES + NEAR_VALUES - 1])
     }
-    // The same layers and the same uniforms as the frame on the canvas: nothing to draw.
-    if (fresh && on.sent.length === sent.length && sent.every((value, i) => value === on.sent[i])) return
+    // The same layers and the same uniforms as the frame on the canvas: nothing to draw. A glass
+    // reading the shared scene is drawn again whenever that scene was uploaded anew, even where
+    // its own uniforms are the same (the map moved under a glass that did not), and whenever the
+    // scene changes: the map's canvas and the sheet's list band are different pictures.
+    const sceneKey = scene ? `${scene.scene}:${scene.version}` : ''
+    if (fresh && on.sceneKey === sceneKey && on.sent.length === sent.length && sent.every((value, i) => value === on.sent[i])) return
     on.sent = sent.slice()
+    on.sceneKey = sceneKey
     // The shared GL canvas only grows; each view is drawn into its bottom-left corner.
     if (glCanvas.width < devW || glCanvas.height < devH) {
       glCanvas.width = Math.max(glCanvas.width, devW)
@@ -2713,15 +2922,20 @@ function createEngine(): GlassEngine | null {
     }
     gl.viewport(0, 0, devW, devH)
     // What lies beneath, what rides on top and what surrounds the glass: the pictures taken on
-    // this frame are uploaded, the others are the ones this view already has.
+    // this frame are uploaded, the others are the ones this view already has. A glass reading the
+    // shared scene binds that one for both the backdrop and what surrounds it; any veil it lays
+    // over them is in the shader.
     gl.activeTexture(gl.TEXTURE0)
-    if (p && layers) p.held = upload(p.back, layers.back.canvas, true, part)
+    if (scene) gl.bindTexture(gl.TEXTURE_2D, scene.tex)
+    else if (p && layers) p.held = upload(p.back, layers.back.canvas, true, part)
     else gl.bindTexture(gl.TEXTURE_2D, p?.back.tex ?? blank.back)
     gl.activeTexture(gl.TEXTURE1)
-    if (p && layers?.front && fronted) upload(p.front, layers.front.canvas, false)
+    if (scene) gl.bindTexture(gl.TEXTURE_2D, blank.front)
+    else if (p && layers?.front && fronted) upload(p.front, layers.front.canvas, false)
     else gl.bindTexture(gl.TEXTURE_2D, (fronted && p?.front.tex) || blank.front)
     gl.activeTexture(gl.TEXTURE2)
-    if (picture) upload(picture.pic, around.canvas, true)
+    if (scene) gl.bindTexture(gl.TEXTURE_2D, scene.tex)
+    else if (picture) upload(picture.pic, around.canvas, true)
     else gl.bindTexture(gl.TEXTURE_2D, (f && mirrored.get(v)?.pic.tex) || blank.back)
     send()
     // The frost's own pass (FROST_PASS): on large, softly frosted glass the frost is drawn first,
@@ -2758,6 +2972,7 @@ function createEngine(): GlassEngine | null {
       gl.scissor(only.x, devH - only.y - only.h, only.w, only.h)
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3)
+    glassDebugCounts.draws++
     v.ctx.clearRect(0, 0, devW, devH)
     if (only) {
       gl.disable(gl.SCISSOR_TEST)
@@ -2797,7 +3012,13 @@ function createEngine(): GlassEngine | null {
   let last = 0
   const frame = (now: number) => {
     raf = 0
-    if (dead) return
+    if (dead || paused) return
+    glassDebugCounts.frames++
+    // The shared scene is uploaded once a frame at most, however many glasses read it, and where
+    // it is on screen is measured once for all of them.
+    sharedUploadedThisFrame = false
+    sharedRect = null
+    bandUploadedThisFrame = false
     const dt = last ? Math.min((now - last) / 1000, 1 / 30) : 1 / 60
     last = now
     const still = reduced.matches
@@ -2838,10 +3059,11 @@ function createEngine(): GlassEngine | null {
       if (melts && v.visible !== shownButtons.has(v)) regroup = true
       if (!v.visible) continue
       const again = v.repaint === true
-      if (moving || glowing || v.dirty || again || relight) {
+      if (moving || glowing || v.dirty || again || v.redraw || relight) {
         const refresh = v.dirty
         v.dirty = false
         v.repaint = false
+        v.redraw = false
         // Only the light moved: the layers are as they were, so they are not painted again.
         if (melts) due.push({ v, refresh, repaint: moving || refresh || again })
         else draw(v, refresh, moving || refresh || again)
@@ -2884,17 +3106,41 @@ function createEngine(): GlassEngine | null {
     }
   }
   const wake = () => {
-    if (!raf && !dead) raf = requestAnimationFrame(frame)
+    if (!raf && !dead && !paused) raf = requestAnimationFrame(frame)
   }
   const invalidateAll = () => {
     for (const v of views) v.dirty = true
     wake()
   }
 
+  const setPaused = (next: boolean) => {
+    if (paused === next) return
+    paused = next
+    if (paused) {
+      if (raf) cancelAnimationFrame(raf)
+      raf = last = 0
+      pointer.active = false
+      pointer.mix = 0
+      beam.id = -1
+      beam.over = null
+      for (const [v, p] of pulls) if (p.by) letGo(v, p)
+      for (const s of lights.values()) s.press = s.key = false
+      for (const f of flashes.values()) {
+        f.by = -1
+        f.key = false
+      }
+      return
+    }
+    for (const v of views) v.invalidateBackdrop?.()
+    // Waking may have let the page move on without telling: read the scene again.
+    sharedDirty = true
+    invalidateAll()
+  }
+
   window.addEventListener(
     'pointermove',
     (e) => {
-      if (e.pointerType !== 'mouse') return
+      if (paused || e.pointerType !== 'mouse') return
       pointer.x = e.clientX
       pointer.y = e.clientY
       pointer.active = true
@@ -2913,7 +3159,7 @@ function createEngine(): GlassEngine | null {
   window.addEventListener(
     'pointerdown',
     (e) => {
-      if (!PULL.on || e.button !== 0 || reduced.matches || !(e.target instanceof Node) || HANDED_ON.has(e)) return
+      if (paused || !PULL.on || e.button !== 0 || reduced.matches || !(e.target instanceof Node) || HANDED_ON.has(e)) return
       let held: GlassView | null = null
       let heldHost: HTMLElement | null = null
       for (const v of views) {
@@ -2943,6 +3189,7 @@ function createEngine(): GlassEngine | null {
   window.addEventListener(
     'pointermove',
     (e) => {
+      if (paused) return
       for (const p of pulls.values()) {
         if (p.by?.id !== e.pointerId) continue
         p.by.nowX = e.clientX
@@ -2971,7 +3218,7 @@ function createEngine(): GlassEngine | null {
     'pointermove',
     (e) => {
       // Only the held pointer counts (a lens may come under it): one that moves over the page without pressing asks for nothing.
-      if (!LIGHT.on || e.pointerId !== beam.id) return
+      if (paused || !LIGHT.on || e.pointerId !== beam.id) return
       beam.x = e.clientX
       beam.y = e.clientY
       beam.over = e.target
@@ -2982,7 +3229,7 @@ function createEngine(): GlassEngine | null {
   window.addEventListener(
     'pointerdown',
     (e) => {
-      if (!LIGHT.on || e.button !== 0 || HANDED_ON.has(e)) return
+      if (paused || !LIGHT.on || e.button !== 0 || HANDED_ON.has(e)) return
       beam.x = e.clientX
       beam.y = e.clientY
       beam.over = e.target
@@ -3004,7 +3251,7 @@ function createEngine(): GlassEngine | null {
   window.addEventListener(
     'pointerdown',
     (e) => {
-      if (e.button !== 0 || HANDED_ON.has(e) || !(e.target instanceof Node)) return
+      if (paused || e.button !== 0 || HANDED_ON.has(e) || !(e.target instanceof Node)) return
       // A choice pressed inside a surface lights that surface around it.
       const choice = e.target instanceof Element ? e.target.closest<HTMLElement>(CHOICES) : null
       const chosen = choice && !choice.matches('[data-disabled], [aria-disabled="true"]') ? choice : null
@@ -3034,7 +3281,7 @@ function createEngine(): GlassEngine | null {
   window.addEventListener('pointerup', unflash, { passive: true, capture: true })
   window.addEventListener('pointercancel', unflash, { passive: true, capture: true })
   const flashKey = (e: KeyboardEvent) => {
-    if (e.key !== ' ' && e.key !== 'Enter') return
+    if (paused || (e.key !== ' ' && e.key !== 'Enter')) return
     const down = e.type === 'keydown'
     if (down && e.repeat) return
     if (!down) {
@@ -3079,7 +3326,7 @@ function createEngine(): GlassEngine | null {
   )
   // Space or Enter on the focused control lights the middle of its glass while the key is down.
   const key = (e: KeyboardEvent) => {
-    if (e.key !== ' ' && e.key !== 'Enter') return
+    if (paused || (e.key !== ' ' && e.key !== 'Enter')) return
     const down = e.type === 'keydown'
     if (down && (!LIGHT.on || e.repeat)) return
     const focused = document.activeElement
@@ -3169,7 +3416,75 @@ function createEngine(): GlassEngine | null {
       gl.deleteTexture(p.front.tex)
     },
     wake,
+    get paused() {
+      return paused
+    },
+    get rafPending() {
+      return raf !== 0
+    },
+    setPaused,
+    setSharedSceneCanvas: (canvas) => {
+      if (sharedSource === canvas) return
+      if (sharedScene.tex) gl.deleteTexture(sharedScene.tex)
+      sharedScene.tex = null
+      sharedScene.w = 0
+      sharedScene.h = 0
+      sharedSource = canvas
+      sharedFailed = false
+      sharedDirty = true
+      sharedVersion++
+      sharedRect = null
+      sharedSceneCanvas = canvas
+      wake()
+    },
+    wakeSharedRedraw: () => {
+      let any = false
+      for (const v of views) {
+        if (!v.sharedActive) continue
+        v.redraw = true
+        any = true
+      }
+      if (any) wake()
+    },
+    wakeRedraw: () => {
+      let any = false
+      for (const v of views) {
+        v.redraw = true
+        any = true
+      }
+      if (any) wake()
+    },
+    setScrollBand: (canvas, version) => {
+      bandSource = canvas
+      bandVersion = version
+      bandFailed = false
+      if (!canvas) {
+        bandUploadedVersion = -1
+        if (bandScene.tex) gl.deleteTexture(bandScene.tex)
+        bandScene.tex = null
+        bandScene.w = 0
+        bandScene.h = 0
+      }
+      wake()
+    },
+    notifyBackdropChanged: ({ includeAround = false, sceneChanged = false } = {}) => {
+      if (paused || dead || views.size === 0) return
+      glassDebugCounts.backdropChanges++
+      // Only a page whose scene really moved asks for the shared picture again: glass that moved
+      // over a still page (a sheet drag) re-reads the one already on the GPU.
+      if (sceneChanged) sharedDirty = true
+      for (const v of views) {
+        v.invalidateBackdrop?.()
+        v.repaint = true
+        if (includeAround) {
+          const around = mirrored.get(v)
+          if (around) around.due = true
+        }
+      }
+      wake()
+    },
     light: (v, how) => {
+      if (paused) return
       // (Not asked whether it takes presses: a button that has just finished its action takes none, and is the one this is for.)
       if (v.button === true || how?.press) flash(v, undefined, undefined, undefined, how?.on, how?.press === true && v.button !== true, how?.brief)
       else flash(v, undefined, undefined, how?.on ?? hostOf(v) ?? undefined, undefined, false, how?.brief)
@@ -3186,10 +3501,64 @@ function createEngine(): GlassEngine | null {
 }
 
 let engine: GlassEngine | null | undefined
+let enginePaused = false
+
+/** Pause the shared engine even if its first view has yet to mount. */
+export function setGlassEnginePaused(paused: boolean) {
+  enginePaused = paused
+  engine?.setPaused(paused)
+}
+
+/** Refresh an existing engine when the scene changes without resizing the glass. */
+export function notifyGlassBackdropChanged(options?: BackdropChangeOptions) {
+  engine?.notifyBackdropChanged(options)
+}
+
+/**
+ * The page's own scene canvas (the map's `canvas.amap-layer`): glass that asks for `sharedScene`
+ * reads it instead of painting its own backdrop. Pass null when the map goes away. It may be
+ * registered before the first glass makes the engine.
+ */
+export function setGlassSharedSceneCanvas(canvas: HTMLCanvasElement | null) {
+  if (sharedSceneCanvas === canvas) return
+  sharedSceneCanvas = canvas
+  engine?.setSharedSceneCanvas(canvas)
+}
+
+/** Draw glass that reads the shared scene again, where it moved but the page did not (no engine made yet: nothing to do). */
+export function wakeGlassSharedRedraw() {
+  engine?.wakeSharedRedraw()
+}
+
+/** Draw every glass again from the textures it has (a scroll moved what the glass reads). */
+export function wakeGlassRedraw() {
+  engine?.wakeRedraw()
+}
+
+/**
+ * The band of the sheet's scrolling list: a canvas the page paints (and the version it bumps on
+ * each new paint). Glass asking for `sharedScene.scene === 'band'` reads it instead of painting the
+ * page, and moves its uv window with the scroll: no picture, no upload while the list moves.
+ */
+export function setGlassScrollBand(canvas: HTMLCanvasElement | null, version: number) {
+  scrollBandCanvas = canvas
+  scrollBandVersion = version
+  engine?.setScrollBand(canvas, version)
+}
+
+if (typeof window !== 'undefined') {
+  Object.defineProperty(window, '__glassDebug', {
+    configurable: true,
+    get: () => ({ ...glassDebugCounts, rafPending: engine?.rafPending ?? false, paused: enginePaused }),
+  })
+}
 
 /** The shared engine (created on first use, client only). `null` = no WebGL2: use the CSS look. */
 export function getGlassEngine(): GlassEngine | null {
   if (typeof window === 'undefined') return null
-  if (engine === undefined) engine = createEngine()
+  if (engine === undefined) {
+    engine = createEngine(enginePaused)
+    if (engine && sharedSceneCanvas) engine.setSharedSceneCanvas(sharedSceneCanvas)
+  }
   return engine
 }

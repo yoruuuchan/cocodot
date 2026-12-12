@@ -15,7 +15,9 @@ export const APP_ICON_OPTIONS: readonly AppIconOption[] = [
 
 interface AppIconNativePlugin {
   getIcon(): Promise<{ icon: string; supported?: boolean }>;
-  setIcon(options: { icon: AppIconId }): Promise<{ icon: string; changed?: boolean }>;
+  setIcon(options: {
+    icon: AppIconId;
+  }): Promise<{ icon: string; changed?: boolean; applied?: boolean }>;
 }
 
 const AppIconNative = registerPlugin<AppIconNativePlugin>('AppIcon');
@@ -88,7 +90,7 @@ export async function getActiveAppIcon(): Promise<AppIconId> {
 
 export async function setActiveAppIcon(
   next: AppIconId,
-): Promise<{ icon: AppIconId; changed: boolean; nativeApplied: boolean }> {
+): Promise<{ icon: AppIconId; changed: boolean; nativeApplied: boolean; applied: boolean }> {
   const previous = loadStoredAppIcon();
 
   if (isAndroidNative()) {
@@ -99,6 +101,7 @@ export async function setActiveAppIcon(
       icon: resolved,
       changed: res?.changed ?? resolved !== previous,
       nativeApplied: true,
+      applied: res?.applied ?? true,
     };
   }
 
@@ -108,5 +111,6 @@ export async function setActiveAppIcon(
     icon: next,
     changed: next !== previous,
     nativeApplied: false,
+    applied: true,
   };
 }

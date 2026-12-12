@@ -64,7 +64,8 @@ interface MapStageProps {
   bottomInsetPx: number;
   mobileControlsBottomPx?: number;
   mobileHomeControls?: {
-    bottom: MotionValue<string>;
+    bottom?: MotionValue<string>;
+    transform?: MotionValue<string>;
     opacity: MotionValue<number>;
   };
   hideMobileControls?: boolean;
@@ -515,12 +516,16 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
             className="am-map-fab-stack"
             data-glass-host=""
             data-follows-home-sheet={mobileHomeControls ? '' : undefined}
+            data-home-translate={mobileHomeControls?.transform ? '' : undefined}
             style={{
-              bottom: mobileHomeControls?.bottom ?? `calc(${resolvedMobileBottom}px + env(safe-area-inset-bottom))`,
+              bottom: mobileHomeControls?.transform
+                ? 'calc(14px + env(safe-area-inset-bottom))'
+                : mobileHomeControls?.bottom ?? `calc(${resolvedMobileBottom}px + env(safe-area-inset-bottom))`,
+              transform: mobileHomeControls?.transform,
               opacity: mobileHomeControls?.opacity,
             }}
           >
-            <LiquidGlassLayer tier="prism" live />
+            <LiquidGlassLayer tier="prism" live={false} sharedScene />
             <button
               type="button"
               className={`am-map-fab-btn ${isLayerControlActive ? 'active' : ''}`}

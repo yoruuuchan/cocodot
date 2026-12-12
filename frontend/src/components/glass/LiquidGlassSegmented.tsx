@@ -35,6 +35,7 @@ export interface LiquidGlassSegmentedProps<T extends string> {
   className?: string;
   disabled?: boolean;
   disableHaptics?: boolean;
+  svgRefraction?: boolean;
 }
 
 interface SegGeometry {
@@ -84,6 +85,7 @@ export function LiquidGlassSegmented<T extends string>({
   className = '',
   disabled = false,
   disableHaptics = false,
+  svgRefraction = true,
 }: LiquidGlassSegmentedProps<T>) {
   const rawId = useId();
   const filterId = `lg-seg-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
@@ -92,7 +94,7 @@ export function LiquidGlassSegmented<T extends string>({
   const glassEnabledRef = useRef(glassEnabled);
   glassEnabledRef.current = glassEnabled;
   const useSvgRefraction = useMemo(() => supportsChromiumBackdropSvg(), []);
-  const activeSvgRefraction = useSvgRefraction && glassEnabled;
+  const activeSvgRefraction = svgRefraction && useSvgRefraction && glassEnabled;
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const btnRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -337,8 +339,17 @@ export function LiquidGlassSegmented<T extends string>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeIndex]);
 
+  // Initial paint, and a repaint when the geometry or the glass mode changes. The spring and any
+  // drag in flight are left alone: a change of `glassEnabled` must not freeze the thumb half way.
   useEffect(() => {
-    paint(0.016);
+    paint(0);
+    const st = stateRef.current;
+    if (st.drag || !st.pos.settled || !st.lift.settled || st.stretch > 0.001) wake();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [geom, glassEnabled]);
+
+  // Only unmounting stops the animation.
+  useEffect(() => {
     const st = stateRef.current;
     return () => {
       if (st.rafId) {
@@ -352,7 +363,7 @@ export function LiquidGlassSegmented<T extends string>({
       st.cleanupDrag?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [geom, glassEnabled]);
+  }, []);
 
   const findNearestEnabledIndex = (rawIndex: number): number => {
     const opts = optionsRef.current;
@@ -468,12 +479,18 @@ export function LiquidGlassSegmented<T extends string>({
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      root.removeEventListener('lostpointercapture', onLost);
+      try {
+        if (root.hasPointerCapture?.(e.pointerId)) root.releasePointerCapture(e.pointerId);
+      } catch {
+        // The pointer is already gone.
+      }
       st.cleanupDrag = null;
     };
 
-    const onUp = (ev: globalThis.PointerEvent) => {
+    const finish = (pointerId: number, type: 'pointerup' | 'pointercancel') => {
       const drag = st.drag;
-      if (!drag || ev.pointerId !== drag.pointerId) return;
+      if (!drag || pointerId !== drag.pointerId) return;
       const moved = drag.moved;
       const tapped = drag.tappedIndex;
       const previewIndex = drag.previewIndex;
@@ -481,7 +498,7 @@ export function LiquidGlassSegmented<T extends string>({
       setHoverIndex(null);
       detach();
 
-      if (ev.type === 'pointercancel') {
+      if (type === 'pointercancel') {
         if (moved) {
           st.suppressClick = true;
           window.setTimeout(() => {
@@ -528,6 +545,18 @@ export function LiquidGlassSegmented<T extends string>({
       }
     };
 
+    const onUp = (ev: globalThis.PointerEvent) =>
+      finish(ev.pointerId, ev.type === 'pointercancel' ? 'pointercancel' : 'pointerup');
+    // Capture lost without an up (the sheet under it took the pointer): settle where it is.
+    const onLost = () => finish(e.pointerId, 'pointercancel');
+
+    // Keep the drag on this pointer even where the scroll container beneath would take it.
+    try {
+      root.setPointerCapture(e.pointerId);
+    } catch {
+      // A pointer that cannot be captured still works through the window listeners.
+    }
+    root.addEventListener('lostpointercapture', onLost);
     st.cleanupDrag?.();
     st.cleanupDrag = detach;
     window.addEventListener('pointermove', onMove);

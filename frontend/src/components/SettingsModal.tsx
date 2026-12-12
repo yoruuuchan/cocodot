@@ -115,7 +115,10 @@ export function SettingsModal({
       const result = await setActiveAppIcon(next);
       setAppIcon(result.icon);
       if (result.nativeApplied && result.changed) {
-        onNotify?.('图标已切换，桌面将在几秒内刷新', 'info');
+        onNotify?.(
+          result.applied ? '图标已切换' : '图标已切换，回到桌面后生效',
+          'info',
+        );
       }
     } catch {
       setAppIcon(prev);
@@ -297,6 +300,7 @@ export function SettingsModal({
                       checked={prefs.glassEnabled}
                       onChange={(next) => updatePreferences({ glassEnabled: next })}
                       size="mobile"
+                      svgRefraction={false}
                       ariaLabelledBy="settings-glass-label"
                     />
                   </div>
@@ -321,6 +325,7 @@ export function SettingsModal({
                       checked={hapticsEnabled}
                       disableHaptics
                       size="mobile"
+                      svgRefraction={false}
                       ariaLabelledBy={hapticsTitleId}
                       onChange={(next) => glassHaptics.setEnabled(next)}
                     />
@@ -333,6 +338,7 @@ export function SettingsModal({
                     <LiquidGlassSegmented<ThemePreference>
                       className="compact"
                       ariaLabel="外观主题"
+                      svgRefraction={false}
                       value={prefs.themeMode}
                       onChange={(next) => updatePreferences({ themeMode: next })}
                       options={[
@@ -398,6 +404,7 @@ export function SettingsModal({
                     <LiquidGlassSegmented<RouteMode>
                       className="compact"
                       ariaLabel="默认出行方式"
+                      svgRefraction={false}
                       value={prefs.defaultRouteMode}
                       onChange={(next) => updatePreferences({ defaultRouteMode: next })}
                       options={[
@@ -415,6 +422,7 @@ export function SettingsModal({
                     <LiquidGlassSegmented<CoordFormatPreference>
                       className="compact"
                       ariaLabel="默认坐标格式"
+                      svgRefraction={false}
                       value={prefs.coordFormat}
                       onChange={(next) => updatePreferences({ coordFormat: next })}
                       options={[
@@ -431,6 +439,7 @@ export function SettingsModal({
                     <LiquidGlassSegmented<NavAppPreference>
                       className="compact"
                       ariaLabel="默认外部导航"
+                      svgRefraction={false}
                       value={prefs.navApp}
                       onChange={(next) => updatePreferences({ navApp: next })}
                       options={[
@@ -451,6 +460,7 @@ export function SettingsModal({
                       checked={prefs.autoLocateOnStart}
                       onChange={(next) => updatePreferences({ autoLocateOnStart: next })}
                       size="mobile"
+                      svgRefraction={false}
                       ariaLabelledBy="settings-autolocate-label"
                     />
                   </div>

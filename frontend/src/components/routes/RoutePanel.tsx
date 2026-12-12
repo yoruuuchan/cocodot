@@ -1880,7 +1880,7 @@ export function RoutePanel({
             onPointerCancel={(e) => finishSheetDrag(e, true)}
             onLostPointerCapture={(e) => finishSheetDrag(e, true)}
           >
-            {isPillGlass && <LiquidGlassLayer tier="prism" live />}
+            {isPillGlass && <LiquidGlassLayer tier="prism" sharedScene />}
             <div className="am-grabber-bar" aria-hidden="true" />
             <div className="am-route-top-row">
               {hasBackStep && !isPillGlass ? (
@@ -1946,7 +1946,7 @@ export function RoutePanel({
             <div className="am-floating-pill-dock">
               {view === 'trip' && trip ? (
                 <div className="am-glass-action-pill" data-glass-host="">
-                  <LiquidGlassLayer tier="prism" live satelliteVeil={false} />
+                  <LiquidGlassLayer tier="prism" satelliteVeil={false} />
                   <button
                     type="button"
                     className="am-dock-icon-btn"
@@ -1970,7 +1970,7 @@ export function RoutePanel({
                 </div>
               ) : (
                 <div className="am-glass-action-pill single" data-glass-host="">
-                  <LiquidGlassLayer tier="prism" live satelliteVeil={false} />
+                  <LiquidGlassLayer tier="prism" satelliteVeil={false} />
                   <button
                     type="button"
                     className="am-dock-icon-btn"

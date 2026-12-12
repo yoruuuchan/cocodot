@@ -39,6 +39,7 @@
 // MIT â https://github.com/bilalgursen/liquid-glass
 
 import { isValidElement, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import type { MotionValue } from 'motion/react'
 
 import { drawAround, drawDom } from './dom-snapshot'
 import {
@@ -50,6 +51,7 @@ import {
   clamp,
   cohesionSoftness,
   getGlassEngine,
+  glassDebugCounts,
   lerp,
   mixRgb,
   rgbCss,
@@ -143,7 +145,27 @@ export type GlassOptics = {
   dark?: { tint?: number; tintColor?: string; borderColor?: string; borderAlpha?: number; outlineColor?: string; outlineAlpha?: number }
 }
 
+export type GlassLensInsets = { x: number; y: number }
+
+/** Where this glass's canvas sits on screen, in CSS px: what a shared-scene callback needs. */
+export type GlassSharedSceneFrame = { canvasLeft: number; canvasTop: number; width: number; height: number }
+
+/** What a shared-scene callback says: whether to read a shared picture, and which one. */
+export type GlassSharedScenePlan = {
+  enabled: boolean
+  /** A flat layer the page paints over the picture here (the sheet's fill). */
+  veil?: [number, number, number, number]
+  /** The map's own canvas (default) or the band of the sheet's scrolling list. */
+  scene?: 'map' | 'band'
+  /** Where that picture sits on screen, when the engine cannot measure it (the band). */
+  sourceRect?: { left: number; top: number; width: number; height: number }
+  /** Extra mip level for the map, so glass over the sheet's frost reads a soft map too. */
+  blurBias?: number
+}
+
 export type GlassLayerProps = {
+  /** Symmetric capsule insets inside a fixed host. Negative insets can use the fixed shadow margin. */
+  lensInsets?: MotionValue<GlassLensInsets>
   /**
    * `clear`: transparent glass that bends the page behind it (default).
    * `tinted`: glass painted in the host's own CSS background colour, with light and shadow.
@@ -202,6 +224,13 @@ export type GlassLayerProps = {
    * height it has at rest.
    */
   restHeight?: number
+  /**
+   * Read the backdrop from the page's shared scene (the map's own canvas, see
+   * `setGlassSharedSceneCanvas`) instead of painting it: `true` for glass that always may, or a
+   * function asked every frame whether this glass may (a sheet whose list has scrolled under it
+   * may not) and what flat veil the page paints over the scene where the glass is.
+   */
+  sharedScene?: boolean | ((frame: GlassSharedSceneFrame) => GlassSharedScenePlan | null)
   /** Fine-tuning: tint colour, a rim line, frost mix, bend, light and shadow (see GlassOptics). */
   optics?: GlassOptics
 }
@@ -502,6 +531,7 @@ export function GlassStyles() {
 }
 
 export function GlassLayer({
+  lensInsets,
   material = 'clear',
   droplet = 'none',
   tint = 0.6,
@@ -517,8 +547,11 @@ export function GlassLayer({
   pulseHold,
   pull = true,
   restHeight,
+  sharedScene,
   optics,
 }: GlassLayerProps) {
+  const sharedSceneRef = useRef(sharedScene)
+  sharedSceneRef.current = sharedScene
   const canvasRef = useRef<HTMLCanvasElement>(null)
   // The droplet mode changes without rebuilding the glass, so the change itself animates.
   const dropletRef = useRef(droplet)
@@ -680,6 +713,11 @@ export function GlassLayer({
       canvas,
       ctx,
       dirty: true,
+      retainBackdropOnRedraw: !!lensInsets,
+      invalidateBackdrop: () => {
+        page.stale = true
+        page.scrolled = false
+      },
       visible: false,
       // What this glass is, for the light of a press (see GLOW in engine.ts): one that swells is a
       // button and takes the flash of a press; one that holds still (a card) is a surface.
@@ -842,7 +880,11 @@ export function GlassLayer({
         const pull = row ? budPull * t : h * (1 + DROPLET_GAP) * t
         // The glass is shaded for this height: its own, or the one it has at rest (`restHeight`).
         const sh = Math.max(1, tuneRef.current.restHeight ?? h)
-        const hy = (h / 2) * k + grow * growY.x
+        const insets = lensInsets?.get()
+        const bodyWidth = w - 2 * (insets?.x ?? 0)
+        const bodyHeight = h - 2 * (insets?.y ?? 0)
+        const fixedHy = (h / 2) * k + grow * growY.x
+        const hy = (bodyHeight / 2) * k + grow * growY.x
         // Swollen, the droplet's end sits a little off the body's. It joins it as the two
         // become one, or the end would jump when the droplet goes (the spring's last
         // ripple brings it back for a moment).
@@ -870,12 +912,14 @@ export function GlassLayer({
         const below = ((swell ? 22 : 22 * 0.5) * Math.max(0, tuned?.shadowOffset ?? 1) * 1.6 + softly) / DESIGN_HEIGHT
         const beside = cast && (tuned?.shadowSoftness ?? 1) > 1 ? Math.ceil((sh * softly) / DESIGN_HEIGHT) + 8 : 0
         // A bezel (see GlassOptics.bendMode): its bevel's width and the pull at the very edge, in px.
-        const bevelWidth = tuned?.bendMode !== 'bezel' ? 0 : tuned.bendDepth === undefined ? Math.min(0.3 * Math.min(w, h), 36) : (clamp(tuned.bendDepth) * Math.min(w, h)) / 2
-        const bezel = bevelWidth > 0 ? { depth: bevelWidth, bend: (tuned?.refraction ?? 2) * 0.5 * bevelWidth, zoom: tuned?.zoom, split: 0.2 * Math.max(0, tuned?.dispersion ?? 0.6), shine: tuned?.rimShine } : undefined
+        const bevelDepth = (size: number) => tuned?.bendMode !== 'bezel' ? 0 : tuned.bendDepth === undefined ? Math.min(0.3 * size, 36) : (clamp(tuned.bendDepth) * size) / 2
+        const bevelWidth = bevelDepth(Math.min(bodyWidth, bodyHeight))
+        const bend = (tuned?.refraction ?? 2) * 0.5
+        const bezel = bevelWidth > 0 ? { depth: bevelWidth, bend: bend * bevelWidth, zoom: tuned?.zoom, split: 0.2 * Math.max(0, tuned?.dispersion ?? 0.6), shine: tuned?.rimShine } : undefined
         // (One that bends the other way reads the page past its own edge: room for that.)
-        const outward = bezel && bezel.bend < 0 ? Math.ceil(-bezel.bend) + 2 : 0
-        const padX = Math.max(8, Math.ceil(reach * (1 + most) - w / 2 + 2), melt, swing, beside, outward)
-        const above = Math.max(10, Math.ceil(hy * (1 + most) - h / 2 + 2), melt, Math.ceil(beside / 3), outward)
+        const outward = bevelWidth > 0 && bend < 0 ? Math.ceil(-bend * bevelDepth(Math.min(w, h))) + 2 : 0
+        const padX = Math.max(8, Math.ceil(reach * (1 + most) - w / 2 + 2), melt, swing, beside, outward) + (lensInsets ? 9 : 0)
+        const above = Math.max(10, Math.ceil(fixedHy * (1 + most) - h / 2 + 2), melt, Math.ceil(beside / 3), outward)
         // Below the glass the canvas keeps room for its drop shadow. Glass that casts none (a card:
         // its shadow is CSS) needs no more there than above it, and a canvas that much smaller is
         // that much less to paint, upload, shade and copy on every frame.
@@ -892,7 +936,7 @@ export function GlassLayer({
         }
         const rect = host.getBoundingClientRect()
         const pc = clamp(press.x)
-        const unit = sh / DESIGN_HEIGHT
+        const unit = Math.max(1, tuneRef.current.restHeight ?? bodyHeight) / DESIGN_HEIGHT
         const bevel = lerp(DESIGN_HEIGHT * 0.42, 62, pc)
         // Square corners swell with the glass.
         const radius = corner === null ? 999 : corner * (hy / (h / 2))
@@ -920,6 +964,22 @@ export function GlassLayer({
               // On its way in a droplet is let go of sooner: its bridge would swell the body's end.
               return [{ x, y: b.y, r: b.r * size, k: soft * (1 - 0.6 * closing) }]
             })
+        // The page's shared scene (the map's own canvas, or the band of the sheet's list), where
+        // this glass may read it: nothing of the page is pictured then. The glass reads the scene
+        // where it is, under the flat veil the page paints over it (the sheet's fill), which it
+        // mixes in itself.
+        const sharedLook = clear ? sharedSceneRef.current : undefined
+        const sharedFrame = {
+          canvasLeft: rect.left + (rect.width - w) / 2 - padX,
+          canvasTop: rect.top + (rect.height - h) / 2 - padTop,
+          width: w + 2 * padX + spare,
+          height: h + padTop + padBottom,
+        }
+        const sharedState = sharedLook
+          ? typeof sharedLook === 'function'
+            ? sharedLook(sharedFrame)
+            : { enabled: true }
+          : null
         return {
           // The canvas is placed against the padding box; the glass is measured on the border box.
           left: -padX - host.clientLeft,
@@ -929,7 +989,7 @@ export function GlassLayer({
           unit,
           cx: padX + w / 2,
           cy: padTop + h / 2,
-          hx: ((w / 2 - pull / 2) * k + grow * growX.x) * px,
+          hx: ((bodyWidth / 2 - pull / 2) * k + grow * growX.x) * px,
           hy: hy * py,
           radius,
           corners: each,
@@ -981,6 +1041,7 @@ export function GlassLayer({
             paint: (around, reach) => {
               const r = host.getBoundingClientRect()
               const box = { left: r.left + (r.width - w) / 2 - padX, top: r.top + (r.height - h) / 2 - padTop, width: w + 2 * padX + spare, height: h + padTop + padBottom }
+              glassDebugCounts.drawAround++
               drawAround(around, (backdrop ? host.closest(backdrop) : null) ?? document.body, box, reach, {
                 skip: (el) => el === host || el.hasAttribute('data-glass-skip') || (!!except && el.matches(except)),
                 onStale: dirty,
@@ -1091,6 +1152,7 @@ export function GlassLayer({
                     pc2.clearRect(0, 0, page.canvas.width, page.canvas.height)
                     pc2.setTransform(at.a, at.b, at.c, at.d, at.e + ex, at.f + ey)
                     const found = { pinned: [] as Element[], touched: false, loose: false }
+                    glassDebugCounts.drawDom++
                     drawDom(pc2, root, {
                       origin: { left: lx, top: ly },
                       region: reach,
@@ -1159,6 +1221,19 @@ export function GlassLayer({
             : undefined,
           screenX: rect.left + rect.width / 2,
           screenY: rect.top + rect.height / 2,
+          // (The canvas's own top-left on screen: the host's border box, less the room kept for
+          // the bend and the shadow.)
+          sharedScene:
+            sharedState && sharedState.enabled
+              ? {
+                  canvasLeft: sharedFrame.canvasLeft,
+                  canvasTop: sharedFrame.canvasTop,
+                  veil: sharedState.veil,
+                  scene: sharedState.scene ?? 'map',
+                  sourceRect: sharedState.sourceRect,
+                  blurBias: sharedState.blurBias,
+                }
+              : undefined,
           // The host's scale on screen (its own and its ancestors'), without a pull's stretch, which the canvas undoes.
           scale: rect.width / Math.max(w * px, 1e-3),
         }
@@ -1256,7 +1331,24 @@ export function GlassLayer({
     // read from where the glass now is, would show the page sliding the wrong way). A box that
     // scrolls under the glass is read as the page behind still glass is, and one that scrolls
     // elsewhere on the page is nothing to the glass: it draws nothing.
+    // The deepest z-index on the way up from an element (0 when nothing along it sets one).
+    const stackDepth = (el: Element | null): number => {
+      let node = el
+      let depth = 0
+      while (node && node !== document.body) {
+        const z = getComputedStyle(node).zIndex
+        if (z && z !== 'auto') {
+          const value = Number(z)
+          if (!Number.isFinite(value)) break
+          depth = Math.max(depth, value)
+        }
+        node = node.parentElement
+      }
+      return depth
+    }
+    let lastScrollRepaint = 0
     const onScroll = (e: Event) => {
+      if (engine.paused) return
       const box = e.target instanceof Element ? e.target : null
       if (!box) page.scrolled = true
       else if (box.contains(host)) page.stale = true
@@ -1264,14 +1356,27 @@ export function GlassLayer({
         const a = box.getBoundingClientRect()
         const b = canvas.getBoundingClientRect()
         if (!(a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom)) return
+        // A sheet above this glass (settings over the home view) scrolls its own picture: it is
+        // not what the glass reads, so it must not wake it.
+        if (stackDepth(box) > stackDepth(host)) return
+        // ~30 Hz is enough for a page sliding under a still glass, and far from the 120 ms the
+        // aged rule would otherwise give it.
+        const now = performance.now()
+        if (now - lastScrollRepaint < 33) return
+        lastScrollRepaint = now
       }
       view.repaint = true
       engine.wake()
     }
     if (clear) addEventListener('scroll', onScroll, { passive: true, capture: true })
+    const stopGeometry = lensInsets?.on('change', () => {
+      view.redraw = true
+      engine.wake()
+    })
     engine.add(view)
 
     return () => {
+      stopGeometry?.()
       engine.remove(view)
       clearTimeout(page.timer)
       ctx.clearRect(0, 0, canvas.width, canvas.height)
@@ -1295,7 +1400,7 @@ export function GlassLayer({
       nodRef.current = null
       unlit()
     }
-  }, [material, backdrop, live, roomX, roomY, fixedWidth, except, trigger, disabled, swell, pull])
+  }, [material, backdrop, live, roomX, roomY, fixedWidth, except, trigger, disabled, swell, pull, lensInsets])
 
   return (
     <>
