@@ -1,8 +1,9 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { MapLayerMode, PlaceSummary } from '../../api/types';
-import { gcj02ToWgs84, wgs84ToGcj02 } from '../../local/coords';
+import { gcj02ToWgs84, isValidWgs84, wgs84ToGcj02 } from '../../local/coords';
 import { glassHaptics } from '../../utils/glassHaptics';
 import {
   createGlassBackdropRefresh,
@@ -12,10 +13,26 @@ import { setGlassSharedSceneCanvas } from '../liquid-glass/engine';
 import { getAmapWebglOptions } from './amapPerfFlags';
 import type { MapCameraHandle, MapCanvasCommonProps } from './FallbackCanvasMap';
 import { buildMarkerSvgHtml, getMarkerVisual } from './markerStyle';
+import { fitCameraToPoints, validWgsPoints } from './safeCamera';
+
+/**
+ * MapLibre derives its worker URL from `import.meta.url` at runtime, which Vite cannot rewrite
+ * inside the packaged dependency: in the Android WebView it asked for
+ * `/assets/maplibre-gl-worker.mjs`, which the bundle never emitted, so the worker never started
+ * and not a single `.pbf` tile was decoded. Pointing it at the asset Vite does emit fixes the
+ * blank canvas; `?url` keeps the same file in dev and in the release build.
+ */
+maplibregl.setWorkerUrl(maplibreWorkerUrl);
+
 
 const OPENFREEMAP_LIGHT_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const OPENFREEMAP_DARK_STYLE = 'https://tiles.openfreemap.org/styles/dark';
 const OPENFREEMAP_ATTRIBUTION = '© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors';
+
+/** How long the base vector tiles may stay missing after the style loaded before we say so. */
+const BASE_TILE_TIMEOUT_MS = 15000;
+/** MapLibre errors that leave the canvas unusable, as opposed to a single 404 tile. */
+const FATAL_MAP_ERROR_PATTERN = /worker|webgl|context\s*(?:is\s*)?lost|failed to (?:initialize|create|start)/i;
 
 const DISTANCE_SOURCE_ID = 'cocodot-distance-circle';
 const DISTANCE_FILL_LAYER_ID = 'cocodot-distance-fill';
@@ -39,6 +56,15 @@ interface OpenMapViewProps extends MapCanvasCommonProps {
 
 function getStyleUrl(theme: 'akari' | 'yoru', droneHudActive: boolean): string {
   return theme === 'yoru' || droneHudActive ? OPENFREEMAP_DARK_STYLE : OPENFREEMAP_LIGHT_STYLE;
+}
+
+/**
+ * Convert the app's GCJ-02 display coordinate to a WGS-84 point MapLibre accepts.
+ * Legacy rows can hold anything (`lng: 181, lat: 91`), and `fitBounds`/`easeTo` throw on them.
+ */
+function gcjToSafeWgs84(lng: number, lat: number): { lng: number; lat: number } | null {
+  const wgs = gcj02ToWgs84(lng, lat);
+  return isValidWgs84(wgs.lng, wgs.lat) ? { lng: wgs.lng, lat: wgs.lat } : null;
 }
 
 function escapeHtml(text: string): string {
@@ -93,6 +119,9 @@ function buildCircleGeoJson(
   radiusMeters: number,
   steps = 48,
 ): GeoJsonPolygonFeatureCollection {
+  if (!isValidWgs84(lng, lat) || !Number.isFinite(radiusMeters) || radiusMeters <= 0) {
+    return emptyFeatureCollection();
+  }
   const earthRadius = 6371008.8;
   const latRad = (lat * Math.PI) / 180;
   const dLat = (radiusMeters / earthRadius) * (180 / Math.PI);
@@ -234,8 +263,8 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
 
       const distanceData = dist
         ? (() => {
-            const wgs = gcj02ToWgs84(dist.lng, dist.lat);
-            return buildCircleGeoJson(wgs.lng, wgs.lat, dist.radiusMeters);
+            const wgs = gcjToSafeWgs84(dist.lng, dist.lat);
+            return wgs ? buildCircleGeoJson(wgs.lng, wgs.lat, dist.radiusMeters) : emptyFeatureCollection();
           })()
         : emptyFeatureCollection();
 
@@ -265,8 +294,8 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       const userAccData =
         uLoc && uLoc.accuracy > 0
           ? (() => {
-              const wgs = gcj02ToWgs84(uLoc.lng, uLoc.lat);
-              return buildCircleGeoJson(wgs.lng, wgs.lat, uLoc.accuracy);
+              const wgs = gcjToSafeWgs84(uLoc.lng, uLoc.lat);
+              return wgs ? buildCircleGeoJson(wgs.lng, wgs.lat, uLoc.accuracy) : emptyFeatureCollection();
             })()
           : emptyFeatureCollection();
 
@@ -291,8 +320,14 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
         });
       }
 
+      const routeCoordinateList = route
+        ? route.points
+            .map((pt) => gcjToSafeWgs84(pt.lng, pt.lat))
+            .filter((pt): pt is { lng: number; lat: number } => pt !== null)
+            .map((pt) => [pt.lng, pt.lat] as [number, number])
+        : [];
       const routeData: GeoJsonLineFeatureCollection =
-        route && route.points.length >= 2
+        route && routeCoordinateList.length >= 2
           ? {
               type: 'FeatureCollection',
               features: [
@@ -301,10 +336,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
                   properties: {},
                   geometry: {
                     type: 'LineString',
-                    coordinates: route.points.map((pt) => {
-                      const w = gcj02ToWgs84(pt.lng, pt.lat);
-                      return [w.lng, w.lat];
-                    }),
+                    coordinates: routeCoordinateList,
                   },
                 },
               ],
@@ -367,12 +399,15 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     styleLoadedRef.current = false;
 
     const startCenter = initialCenterRef.current;
+    // A persisted camera position from an older build may hold a coordinate MapLibre rejects.
+    const safeStartCenter =
+      startCenter && isValidWgs84(startCenter.lng, startCenter.lat) ? startCenter : undefined;
     const webglOpts = getAmapWebglOptions(glassEnabled);
     const map = new maplibregl.Map({
       container: el,
       style: initialStyle,
-      center: startCenter ? [startCenter.lng, startCenter.lat] : [106.565, 29.555],
-      zoom: startCenter?.zoom ?? 11.5,
+      center: safeStartCenter ? [safeStartCenter.lng, safeStartCenter.lat] : [106.565, 29.555],
+      zoom: safeStartCenter?.zoom ?? 11.5,
       minZoom: 2,
       maxZoom: 19,
       attributionControl: {
@@ -431,26 +466,69 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       backdropRefresh.settle();
     };
 
+    // A style can load on the main thread while the worker that decodes tiles never starts,
+    // which leaves a blank canvas that looks like a working map. Report these instead of
+    // swallowing them just because `style.load` already fired.
+    let fatalErrorReported = false;
+    let tileWatchdog = 0;
+    const reportFatal = (message: string) => {
+      fatalErrorReported = true;
+      callbacksRef.current.onLoadError?.(message);
+    };
+    const clearLoadError = () => {
+      if (!fatalErrorReported) callbacksRef.current.onLoadError?.(null);
+    };
+    const clearTileWatchdog = () => {
+      if (tileWatchdog) window.clearTimeout(tileWatchdog);
+      tileWatchdog = 0;
+    };
+    // If the vector tiles are still missing well after the style arrived, say so: a blank map
+    // with only the attribution showing must never pass for a rendered base map.
+    const watchBaseTiles = () => {
+      clearTileWatchdog();
+      tileWatchdog = window.setTimeout(() => {
+        tileWatchdog = 0;
+        if (mapRef.current !== map || fatalErrorReported) return;
+        let pending = false;
+        try {
+          const sources = map.getStyle()?.sources ?? {};
+          for (const [id, source] of Object.entries(sources)) {
+            if (source.type === 'vector' && !map.isSourceLoaded(id)) {
+              pending = true;
+              break;
+            }
+          }
+        } catch {
+          return;
+        }
+        if (pending) {
+          reportFatal('开源底图瓦片加载超时：请检查网络后点击重新加载，或切换为高德底图');
+        }
+      }, BASE_TILE_TIMEOUT_MS);
+    };
+
     const handleStyleLoad = () => {
       styleLoadedRef.current = true;
-      callbacksRef.current.onLoadError?.(null);
+      clearLoadError();
       syncGeoJsonOverlays(map);
       registerCanvas();
       backdropRefresh.settle();
+      watchBaseTiles();
     };
 
     const handleLoad = () => {
       styleLoadedRef.current = true;
-      callbacksRef.current.onLoadError?.(null);
+      clearLoadError();
       syncGeoJsonOverlays(map);
       registerCanvas();
       updateScale();
       backdropRefresh.settle();
+      watchBaseTiles();
     };
 
     const handleError = (event: { error?: { message?: string } }) => {
+      const msg = event?.error?.message || '';
       if (!styleLoadedRef.current) {
-        const msg = event?.error?.message || '';
         const offlineHint =
           typeof navigator !== 'undefined' && navigator.onLine === false
             ? '当前处于离线状态，恢复网络后将自动重新加载底图'
@@ -458,6 +536,10 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
               ? '开源底图资源加载失败，请检查网络连接后重试'
               : '开源底图加载失败，请点击重新加载';
         callbacksRef.current.onLoadError?.(offlineHint);
+        return;
+      }
+      if (FATAL_MAP_ERROR_PATTERN.test(msg)) {
+        reportFatal(`开源底图渲染失败（${msg.slice(0, 120)}），请重新加载或切换地图引擎`);
       }
     };
 
@@ -571,6 +653,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
 
     return () => {
       clearLp();
+      clearTileWatchdog();
       const center = map.getCenter();
       initialCenterRef.current = { lng: center.lng, lat: center.lat, zoom: map.getZoom() };
       backdropRefresh.cancel();
@@ -620,7 +703,8 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     flyTo: (amapLng, amapLat, zoom) => {
       const map = mapRef.current;
       if (!map) return;
-      const wgs = gcj02ToWgs84(amapLng, amapLat);
+      const wgs = gcjToSafeWgs84(amapLng, amapLat);
+      if (!wgs) return;
       const targetZoom = zoom !== undefined ? Math.max(2, zoom - 0.5) : Math.max(map.getZoom(), 13.5);
       const { rightInsetPx: rInset, bottomInsetPx: bInset } = insetRef.current;
       map.flyTo({
@@ -638,13 +722,15 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     jumpTo: (amapLng, amapLat, zoom) => {
       const map = mapRef.current;
       if (!map) return;
-      const wgs = gcj02ToWgs84(amapLng, amapLat);
+      const wgs = gcjToSafeWgs84(amapLng, amapLat);
+      if (!wgs) return;
       map.jumpTo({ center: [wgs.lng, wgs.lat], zoom: Math.max(2, zoom - 0.5) });
     },
     easeZoomTo: (amapLng, amapLat, zoom, durationMs = 950) => {
       const map = mapRef.current;
       if (!map) return;
-      const wgs = gcj02ToWgs84(amapLng, amapLat);
+      const wgs = gcjToSafeWgs84(amapLng, amapLat);
+      if (!wgs) return;
       map.easeTo({
         center: [wgs.lng, wgs.lat],
         zoom: Math.max(2, zoom - 0.5),
@@ -656,7 +742,8 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       if (!map) return;
       const next: maplibregl.CameraOptions = {};
       if (options.lng !== undefined && options.lat !== undefined) {
-        const wgs = gcj02ToWgs84(options.lng, options.lat);
+        const wgs = gcjToSafeWgs84(options.lng, options.lat);
+        if (!wgs) return;
         next.center = [wgs.lng, wgs.lat];
       }
       if (options.zoom !== undefined) {
@@ -679,48 +766,26 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     fitPlaces: (list) => {
       const map = mapRef.current;
       if (!map || list.length === 0) return;
-      if (list.length === 1) {
-        const p = list[0];
-        map.easeTo({ center: [p.coordinate.lng, p.coordinate.lat], zoom: 13.5, duration: 420 });
-        return;
-      }
-      const bounds = new maplibregl.LngLatBounds();
-      for (const p of list) {
-        bounds.extend([p.coordinate.lng, p.coordinate.lat]);
-      }
-      map.fitBounds(bounds, {
-        padding: {
-          top: 64,
-          left: 48,
-          right: 48 + insetRef.current.rightInsetPx,
-          bottom: 86 + insetRef.current.bottomInsetPx,
-        },
-        maxZoom: 14.5,
+      const { rightInsetPx: rInset, bottomInsetPx: bInset } = insetRef.current;
+      fitCameraToPoints<maplibregl.LngLatBounds>(map, () => new maplibregl.LngLatBounds(), list.map((p) => p.coordinate), {
         duration: 420,
+        singleZoom: 13.5,
+        maxZoom: 14.5,
+        padding: { top: 64, left: 48, right: 48 + rInset, bottom: 86 + bInset },
       });
     },
     fitCoordinates: (coords) => {
       const map = mapRef.current;
       if (!map || coords.length === 0) return;
-      const wgsPoints = coords.map((c) => {
-        const w = gcj02ToWgs84(c.lng, c.lat);
-        return [w.lng, w.lat] as [number, number];
-      });
-      if (wgsPoints.length === 1) {
-        map.easeTo({ center: wgsPoints[0], zoom: 13.5, duration: 420 });
-        return;
-      }
-      const bounds = new maplibregl.LngLatBounds();
-      for (const pt of wgsPoints) bounds.extend(pt);
-      map.fitBounds(bounds, {
-        padding: {
-          top: 64,
-          left: 48,
-          right: 48 + insetRef.current.rightInsetPx,
-          bottom: 86 + insetRef.current.bottomInsetPx,
-        },
-        maxZoom: 14.5,
+      const { rightInsetPx: rInset, bottomInsetPx: bInset } = insetRef.current;
+      const points = coords
+        .map((c) => gcjToSafeWgs84(c.lng, c.lat))
+        .filter((point): point is { lng: number; lat: number } => point !== null);
+      fitCameraToPoints<maplibregl.LngLatBounds>(map, () => new maplibregl.LngLatBounds(), points, {
         duration: 420,
+        singleZoom: 13.5,
+        maxZoom: 14.5,
+        padding: { top: 64, left: 48, right: 48 + rInset, bottom: 86 + bInset },
       });
     },
   }));
@@ -729,18 +794,15 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
   useEffect(() => {
     const map = mapRef.current;
     if (!map || hasFittedRef.current || places.length === 0) return;
+    const points = validWgsPoints(places.map((p) => p.coordinate));
+    if (points.length === 0) return;
     hasFittedRef.current = true;
-    if (places.length === 1) {
-      map.jumpTo({ center: [places[0].coordinate.lng, places[0].coordinate.lat], zoom: 13.5 });
-    } else {
-      const bounds = new maplibregl.LngLatBounds();
-      for (const p of places) bounds.extend([p.coordinate.lng, p.coordinate.lat]);
-      map.fitBounds(bounds, {
-        padding: { top: 60, left: 44, right: 44, bottom: 120 },
-        maxZoom: 13.5,
-        duration: 0,
-      });
-    }
+    fitCameraToPoints<maplibregl.LngLatBounds>(map, () => new maplibregl.LngLatBounds(), points, {
+      duration: 0,
+      singleZoom: 13.5,
+      maxZoom: 13.5,
+      padding: { top: 60, left: 44, right: 44, bottom: 120 },
+    });
   }, [places]);
 
   // Render place markers (with screen-space clustering when zoomed out)
@@ -754,8 +816,10 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     const shouldCluster = zoomLevel <= 12.2 && places.length > 1;
     const clusterRadiusPx = 46;
     const clusters: Array<{ places: PlaceSummary[]; x: number; y: number }> = [];
+    // Drop legacy records whose stored coordinate is out of range before they reach MapLibre.
+    const placeablePlaces = places.filter((place) => isValidWgs84(place.coordinate.lng, place.coordinate.lat));
 
-    for (const place of places) {
+    for (const place of placeablePlaces) {
       if (place.id === selectedPlaceId) continue;
       if (!shouldCluster) {
         clusters.push({ places: [place], x: 0, y: 0 });
@@ -792,9 +856,11 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
         el.addEventListener('click', (evt) => {
           evt.stopPropagation();
           glassHaptics.selection();
-          const bounds = new maplibregl.LngLatBounds();
-          for (const p of group.places) bounds.extend([p.coordinate.lng, p.coordinate.lat]);
-          map.fitBounds(bounds, { padding: 64, maxZoom: Math.min(16.5, zoomLevel + 3), duration: 380 });
+          fitCameraToPoints<maplibregl.LngLatBounds>(map, () => new maplibregl.LngLatBounds(), group.places.map((p) => p.coordinate), {
+            duration: 380,
+            singleZoom: Math.min(16.5, zoomLevel + 3),
+            padding: 64,
+          });
         });
         const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
           .setLngLat([avgLng, avgLat])
@@ -804,7 +870,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     }
 
     if (selectedPlaceId) {
-      const sel = places.find((p) => p.id === selectedPlaceId);
+      const sel = placeablePlaces.find((p) => p.id === selectedPlaceId);
       if (sel) {
         const el = buildPlacePinElement(sel, true, basketIds.has(sel.id));
         el.style.zIndex = '50';
@@ -829,22 +895,22 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     syncGeoJsonOverlays(map);
 
     // User location blue pulsing dot + smooth flyTo (OPT-04)
+    const userWgs = userLocation ? gcjToSafeWgs84(userLocation.lng, userLocation.lat) : null;
     userMarkerRef.current?.remove();
     userMarkerRef.current = null;
-    if (userLocation) {
-      const wgs = gcj02ToWgs84(userLocation.lng, userLocation.lat);
+    if (userLocation && userWgs) {
       const el = document.createElement('div');
       el.className = 'map-user-dot-amap';
       el.innerHTML = '<span class="map-user-dot-core"></span>';
       userMarkerRef.current = new maplibregl.Marker({ element: el, anchor: 'center' })
-        .setLngLat([wgs.lng, wgs.lat])
+        .setLngLat([userWgs.lng, userWgs.lat])
         .addTo(map);
 
       const locKey = `${userLocation.lng.toFixed(6)},${userLocation.lat.toFixed(6)},${Math.round(userLocation.accuracy)}`;
       if (lastLocatedKeyRef.current !== locKey) {
         lastLocatedKeyRef.current = locKey;
         map.flyTo({
-          center: [wgs.lng, wgs.lat],
+          center: [userWgs.lng, userWgs.lat],
           zoom: Math.max(map.getZoom(), 15.2),
           duration: 420,
         });
@@ -858,7 +924,8 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     routeMarkersRef.current = [];
     if (routeOverlay && routeOverlay.points.length >= 2) {
       routeOverlay.points.forEach((pt, idx) => {
-        const w = gcj02ToWgs84(pt.lng, pt.lat);
+        const w = gcjToSafeWgs84(pt.lng, pt.lat);
+        if (!w) return;
         const badge =
           pt.kind === 'origin'
             ? '起'
@@ -887,7 +954,12 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       return;
     }
 
-    const wgs = gcj02ToWgs84(draftPin.lng, draftPin.lat);
+    const wgs = gcjToSafeWgs84(draftPin.lng, draftPin.lat);
+    if (!wgs) {
+      draftMarkerRef.current?.remove();
+      draftMarkerRef.current = null;
+      return;
+    }
     if (draftMarkerRef.current) {
       draftMarkerRef.current.setLngLat([wgs.lng, wgs.lat]);
       return;

@@ -103,7 +103,10 @@ const WEB_NAV_APPS = NAV_APP_CHOICES.filter(({ value }) =>
 ).map((option) => ({ ...option, disabled: false }));
 
 const LEGAL_DOCUMENTS = [
-  { file: 'LICENSE', title: 'GNU AGPL-3.0 许可证' },
+  // Kept with a `.txt` extension on purpose: Capacitor's WebViewLocalServer treats an
+  // extensionless path as a client-side route and answers it with `index.html`, which the
+  // legal reader rejects as HTML instead of text.
+  { file: 'LICENSE.txt', title: 'GNU AGPL-3.0 许可证' },
   { file: 'ADDITIONAL_PERMISSION.md', title: 'GMS 额外许可（§7）' },
   { file: 'THIRD_PARTY_NOTICES.md', title: '第三方许可、字体与 NASA 致谢' },
   { file: 'PRIVACY.md', title: '隐私政策' },

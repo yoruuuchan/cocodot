@@ -592,6 +592,36 @@
   }
 }
 
+/* Motion budget for the moving sheet (data-glass-motion is set by the glass engine from the
+   first moving frame until the spring has settled).
+   The sheet slides by `transform`, so its full-screen frost would ask the compositor to blur a
+   new backdrop region on every frame while the clip-path grows with the pull. That is the whole
+   cost of the drag. While it moves, the frost leaves the paint path and the sheet's own clipped
+   fill carries a slightly more opaque solid colour: same shape, one cheap layer, no blur.
+   Everything returns the moment the sheet is at rest, so the three rest states keep their glass. */
+[data-glass-motion='true'] .am-home-sheet .am-sheet-frost {
+  visibility: hidden;
+}
+
+[data-glass-motion='true'] .am-home-sheet {
+  --am-home-fill: rgba(var(--am-sheet-rgb), calc(var(--am-sheet-alpha) + 0.62));
+}
+
+/* Pseudo-element backdrops are not covered by the engine's host rule above. */
+[data-glass-motion='true'] .am-home-sheet .am-sheet-header-drag.is-subview::before,
+[data-glass-motion='true'] .am-home-sheet .am-search-pill::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* Any other blurred surface inside the moving sheet (they all sit under a glass host or paint
+   themselves): a flat translucent fill reads the same in motion and composites like the matte
+   floor. `[data-glass-host]` is excluded because the engine already repaints those. */
+[data-glass-motion='true'] .am-home-sheet :not([data-glass-host]) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
 .am-sheet-header-drag {
   position: absolute;
   inset: 1px 1px auto;
@@ -4823,6 +4853,41 @@
   font-size: var(--am-type-caption);
   font-weight: var(--weight-medium);
   color: var(--ink-2);
+}
+
+/* The AMap Web JS key is masked by default: a screenshot or a passer-by must not read it. */
+.am-key-secret-field {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.am-key-secret-field .ya-input {
+  padding-right: 82px;
+}
+
+.am-key-reveal-btn {
+  position: absolute;
+  right: 8px;
+  bottom: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--am-card-border);
+  background: var(--am-card-bg);
+  color: var(--ink-2);
+  font-size: var(--am-type-caption);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+}
+
+.am-key-reveal-btn[aria-pressed='true'] {
+  color: var(--am-blue);
+  border-color: color-mix(in srgb, var(--am-blue) 38%, transparent);
+  background: var(--am-blue-soft);
 }
 
 .am-feedback-sheet .ya-input,

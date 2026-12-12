@@ -1,6 +1,29 @@
 import type { CoordinateInput, Gcj02, Wgs84 } from '../api/types';
 import { wgs84ToGcj02Display } from '../utils/format';
 
+/**
+ * Whether a pair of numbers is a WGS-84 position a map library can accept.
+ * MapLibre throws `Invalid LngLat` for anything outside these ranges, and a stored legacy
+ * record with e.g. `lng: 181, lat: 91` used to take the whole screen into the error boundary.
+ */
+export function isValidWgs84(lng: number, lat: number): boolean {
+  return (
+    typeof lng === 'number' &&
+    typeof lat === 'number' &&
+    Number.isFinite(lng) &&
+    Number.isFinite(lat) &&
+    lng >= -180 &&
+    lng <= 180 &&
+    lat >= -90 &&
+    lat <= 90
+  );
+}
+
+/** Narrow a `{ lng, lat }` pair to a usable WGS-84 point, or `null` when it is not one. */
+export function asValidWgs84<T extends { lng: number; lat: number }>(point: T): T | null {
+  return isValidWgs84(point.lng, point.lat) ? point : null;
+}
+
 export function wgs84ToGcj02(lng: number, lat: number): Gcj02 {
   const [gLng, gLat] = wgs84ToGcj02Display(lng, lat);
   return { lng: gLng, lat: gLat, coordinateSystem: 'GCJ02' };

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertTriangle, Check, ChevronDown, Copy, ExternalLink, KeyRound, Save, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, Copy, ExternalLink, Eye, EyeOff, KeyRound, Save, X } from 'lucide-react';
 import { GITHUB_REPO_URL, type MapConfig } from '../api/types';
 import {
   clearLocalAmapKeys,
@@ -36,6 +36,7 @@ export function AmapKeyGuideModal({
   const [webJsKey, setWebJsKey] = useState('');
   const [securityJsCode, setSecurityJsCode] = useState('');
   const [webServiceKey, setWebServiceKey] = useState('');
+  const [keyVisible, setKeyVisible] = useState(false);
   const [preferredEngine, setPreferredEngine] = useState<PreferredMapEngine>('auto');
   const [guideOpen, setGuideOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -72,6 +73,7 @@ export function AmapKeyGuideModal({
     setSecurityJsCode(cfg.securityJsCode);
     setWebServiceKey(cfg.webServiceKey);
     setPreferredEngine(cfg.preferredEngine);
+    setKeyVisible(false);
     setGuideOpen(!mapConfig?.sdk);
     setAdvancedOpen(false);
     setSavedNotice(false);
@@ -267,19 +269,33 @@ export function AmapKeyGuideModal({
                   )}
                 </div>
 
-                <label className="am-feedback-field">
-                  <span>Key</span>
-                  <input
-                    type="text"
-                    className="ya-input ya-mono"
-                    placeholder="输入高德 Key"
-                    value={webJsKey}
-                    onChange={(e) => {
-                      setWebJsKey(e.target.value);
-                      if (validationError) setValidationError(null);
-                    }}
-                  />
-                </label>
+                <div className="am-key-secret-field">
+                  <label className="am-feedback-field">
+                    <span>Key</span>
+                    <input
+                      type={keyVisible ? 'text' : 'password'}
+                      className="ya-input ya-mono"
+                      placeholder="输入高德 Key"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={webJsKey}
+                      onChange={(e) => {
+                        setWebJsKey(e.target.value);
+                        if (validationError) setValidationError(null);
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="am-key-reveal-btn"
+                    aria-pressed={keyVisible}
+                    aria-label={keyVisible ? '隐藏 Key' : '显示 Key'}
+                    onClick={() => setKeyVisible((v) => !v)}
+                  >
+                    {keyVisible ? <EyeOff size={14} strokeWidth={2} /> : <Eye size={14} strokeWidth={2} />}
+                    <span>{keyVisible ? '隐藏' : '显示'}</span>
+                  </button>
+                </div>
 
                 <label className="am-feedback-field">
                   <span>安全密钥</span>

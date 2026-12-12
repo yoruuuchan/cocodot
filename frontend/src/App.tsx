@@ -10,6 +10,7 @@ import {
   setUnauthorizedListener,
 } from './api/client';
 import { isNativeApp } from './local/amapKeys';
+import { getCoordinateQuarantineReport, markCoordinateQuarantineNotified } from './local/localStore';
 import type {
   AccessStatus,
   Basket,
@@ -499,6 +500,25 @@ export function App() {
     if (authState !== 'authenticated') return;
     void refreshMetadata();
   }, [authState, refreshMetadata]);
+
+  // Tell the user once when an upgraded library still held positions outside the WGS-84 range.
+  // Those rows stay in the database untouched but are kept off the map, so nothing crashes.
+  useEffect(() => {
+    if (authState !== 'authenticated') return;
+    let cancelled = false;
+    void getCoordinateQuarantineReport()
+      .then(({ count, notified }) => {
+        if (cancelled || count <= 0 || notified) return;
+        pushToast(`已隔离 ${count} 个坐标异常的旧地点，未显示在地图上；原始数据仍保留在本机`, {
+          tone: 'info',
+        });
+        void markCoordinateQuarantineNotified();
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authState, pushToast]);
 
   // Refetch places whenever search or filters change
   useEffect(() => {

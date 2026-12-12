@@ -146,7 +146,14 @@ jobs:
               text = Path('LICENSE').read_bytes().replace(b'\r\n', b'\n')
               if sha256(text).hexdigest() != fsf_agpl:
                   errors.append('LICENSE differs from the official FSF AGPL v3 text')
-          for name in ('LICENSE', 'ADDITIONAL_PERMISSION.md', 'THIRD_PARTY_NOTICES.md', 'PRIVACY.md'):
+          # The AGPL text ships as `LICENSE.txt`: an extensionless `legal/LICENSE` path is answered
+          # with `index.html` by Capacitor's WebViewLocalServer, so the in-app reader cannot open it.
+          license_source, license_bundled = Path('LICENSE'), dist / 'legal' / 'LICENSE.txt'
+          if not license_bundled.is_file() or license_source.read_bytes() != license_bundled.read_bytes():
+              errors.append('Bundled legal text differs or is missing: dist/legal/LICENSE.txt')
+          if (dist / 'legal' / 'LICENSE').exists():
+              errors.append('Bundled legal text must not use the extensionless LICENSE path')
+          for name in ('ADDITIONAL_PERMISSION.md', 'THIRD_PARTY_NOTICES.md', 'PRIVACY.md'):
               source, bundled = Path(name), dist / 'legal' / name
               if not bundled.is_file() or (source.is_file() and source.read_bytes() != bundled.read_bytes()):
                   errors.append(f'Bundled legal text differs or is missing: {name}')

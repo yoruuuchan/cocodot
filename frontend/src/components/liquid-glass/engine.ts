@@ -3546,8 +3546,12 @@ const MOTION_SETTLE_RELEASE_MS = 48
 const MOTION_MOVING_RETRY_MS = 60
 const MOTION_MAX_MOVING_RETRIES = 10
 const MOVING_SHEET_SELECTOR = '.am-home-sheet.is-moving, .am-detail-sheet.is-moving, .am-route-sheet.is-moving'
-const SHEET_HANDLE_SELECTOR = '.am-sheet-header-drag, .am-grabber-bar'
-const SHEET_INTERACTIVE_SELECTOR = 'button, input, a, textarea, select'
+/**
+ * Everywhere a press can begin a sheet drag. The header block carries the grabber and the search
+ * capsule; all of it counts, including the input and the buttons inside the pill.
+ */
+const SHEET_DRAG_SURFACE_SELECTOR =
+  '.am-sheet-header-drag, .am-grabber-bar, .am-search-pill, .am-detail-header-bar, .am-route-header-bar'
 const DRAG_THRESHOLD_PX = 4
 
 function isGlassGloballyEnabled(): boolean {
@@ -3673,18 +3677,20 @@ function installGlassMotionListeners() {
   if (motionListenersInstalled || typeof window === 'undefined') return
   motionListenersInstalled = true
 
-  let touchOrigin: { x: number; y: number; onSheetHandle: boolean } | null = null
+  let touchOrigin: { x: number; y: number; onDragSurface: boolean } | null = null
 
   const onTouchStart = (e: TouchEvent) => {
     if (!isGlassGloballyEnabled()) return
     const first = e.touches[0]
     if (!first) return
     const target = e.target instanceof Element ? e.target : null
-    const onSheetHandle =
-      Boolean(target?.closest(SHEET_HANDLE_SELECTOR)) &&
-      !target?.closest(SHEET_INTERACTIVE_SELECTOR)
-    touchOrigin = { x: first.clientX, y: first.clientY, onSheetHandle }
-    if (onSheetHandle) {
+    // A press anywhere on the sheet's drag surface (grabber, header, search capsule and even its
+    // input/buttons) arms the motion budget before the first moving frame. The previous check
+    // skipped every interactive descendant, so a drag that started on the search pill only found
+    // out after the first janky frame had already been drawn.
+    const onDragSurface = Boolean(target?.closest(SHEET_DRAG_SURFACE_SELECTOR))
+    touchOrigin = { x: first.clientX, y: first.clientY, onDragSurface }
+    if (onDragSurface) {
       activeSheetDrag = true
       notifyGlassMotion({ degradeCanvas: false })
     }
@@ -3694,7 +3700,7 @@ function installGlassMotionListeners() {
     if (!isGlassGloballyEnabled()) return
     const first = e.touches[0]
     if (!first) return
-    if (activeSheetDrag || touchOrigin?.onSheetHandle) {
+    if (activeSheetDrag || touchOrigin?.onDragSurface) {
       activeSheetDrag = true
       notifyGlassMotion({ degradeCanvas: true })
       return
@@ -3723,10 +3729,8 @@ function installGlassMotionListeners() {
     if (e.pointerType === 'touch' || !isGlassGloballyEnabled()) return
     if (!e.isPrimary || e.button !== 0) return
     const target = e.target instanceof Element ? e.target : null
-    const onSheetHandle =
-      Boolean(target?.closest(SHEET_HANDLE_SELECTOR)) &&
-      !target?.closest(SHEET_INTERACTIVE_SELECTOR)
-    if (onSheetHandle) {
+    const onDragSurface = Boolean(target?.closest(SHEET_DRAG_SURFACE_SELECTOR))
+    if (onDragSurface) {
       activeSheetDrag = true
       notifyGlassMotion({ degradeCanvas: false })
     }

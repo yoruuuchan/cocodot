@@ -148,6 +148,12 @@ interface StoredPlace {
   deletedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Set when a legacy record's stored position is outside the WGS-84 range. The original numbers
+   * stay in `wgsLng`/`wgsLat` (nothing is deleted or clamped); the row is only kept out of the
+   * map-facing queries so MapLibre never receives a coordinate it rejects.
+   */
+  coordinateQuarantine?: { lng: number; lat: number; at: string };
 }
 
 interface StoredImage {
@@ -174,6 +180,7 @@ interface StoredDeparture {
   wgsLng: number;
   wgsLat: number;
   updatedAt: string;
+  coordinateQuarantine?: { lng: number; lat: number; at: string };
 }
 
 interface StoredRoute {
@@ -190,6 +197,8 @@ interface StoredStateDoc {
   basketIds: string[];
   seeded: boolean;
   seedVersion?: number;
+  /** Result of the one-time legacy coordinate quarantine (see `quarantineInvalidCoordinates`). */
+  coordinateQuarantine?: { version: number; count: number; notified: boolean };
 }
 
 interface ArchivedPlacePayload {
@@ -407,6 +416,70 @@ function isFiniteInRange(value: unknown, min: number, max: number): value is num
 
 function isValidCoordinate(lng: unknown, lat: unknown): boolean {
   return isFiniteInRange(lng, -180, 180) && isFiniteInRange(lat, -90, 90);
+}
+
+const COORDINATE_QUARANTINE_VERSION = 1;
+
+/** A stored row whose position is safe to hand to a map library. */
+function hasUsableCoordinate(row: { wgsLng: number; wgsLat: number; coordinateQuarantine?: unknown }): boolean {
+  return !row.coordinateQuarantine && isValidCoordinate(row.wgsLng, row.wgsLat);
+}
+
+/**
+ * Legacy libraries written before coordinates were validated can hold positions MapLibre rejects
+ * (`lng: 181, lat: 91`). Quarantine those rows instead of deleting or clamping them: the numbers
+ * stay where they are, and every map-facing query skips the row until the user edits it.
+ */
+async function quarantineInvalidCoordinates(state: StoredStateDoc): Promise<StoredStateDoc> {
+  if ((state.coordinateQuarantine?.version ?? 0) >= COORDINATE_QUARANTINE_VERSION) return state;
+  const at = new Date().toISOString();
+  let count = 0;
+  for (const place of await getAll<StoredPlace>('places')) {
+    if (!hasUsableCoordinate(place)) {
+      if (!place.coordinateQuarantine) {
+        await putOne('places', {
+          ...place,
+          coordinateQuarantine: { lng: place.wgsLng, lat: place.wgsLat, at },
+        });
+      }
+      count += 1;
+    }
+  }
+  for (const departure of await getAll<StoredDeparture>('departures')) {
+    if (!hasUsableCoordinate(departure)) {
+      if (!departure.coordinateQuarantine) {
+        await putOne('departures', {
+          ...departure,
+          coordinateQuarantine: { lng: departure.wgsLng, lat: departure.wgsLat, at },
+        });
+      }
+      count += 1;
+    }
+  }
+  const next: StoredStateDoc = {
+    ...state,
+    coordinateQuarantine: { version: COORDINATE_QUARANTINE_VERSION, count, notified: false },
+  };
+  await saveSingletonState(next);
+  return next;
+}
+
+/** How many legacy rows were quarantined, and whether the user has already been told. */
+export async function getCoordinateQuarantineReport(): Promise<{ count: number; notified: boolean }> {
+  await ensureLocalInitialized();
+  const state = await getSingletonState();
+  return {
+    count: state.coordinateQuarantine?.count ?? 0,
+    notified: state.coordinateQuarantine?.notified ?? true,
+  };
+}
+
+/** Remember that the one-time quarantine notice was shown, so it does not repeat every launch. */
+export async function markCoordinateQuarantineNotified(): Promise<void> {
+  const state = await getSingletonState();
+  const quarantine = state.coordinateQuarantine;
+  if (!quarantine || quarantine.notified) return;
+  await saveSingletonState({ ...state, coordinateQuarantine: { ...quarantine, notified: true } });
 }
 
 function isValidIsoTimestamp(value: unknown): value is string {
@@ -766,6 +839,9 @@ export async function ensureLocalInitialized(): Promise<void> {
       // Incrementally merge newly added demo places without overwriting user data.
       await seedDemoDataset();
     }
+    // Runs once per install after the data above exists: an upgrade keeps rows written by older
+    // builds, and those may hold positions the vector map rejects.
+    await quarantineInvalidCoordinates(await getSingletonState());
   })().catch((err) => {
     if (initPromise === run) initPromise = null;
     throw err;
@@ -1761,7 +1837,9 @@ async function parseAndValidateBackupZip(
 export const localStore = {
   async listPlaces(query: PlaceQueryParams = {}): Promise<PlaceList> {
     await ensureLocalInitialized();
-    const all = (await getAll<StoredPlace>('places')).filter((p) => !p.deletedAt);
+    const all = (await getAll<StoredPlace>('places')).filter(
+      (p) => !p.deletedAt && !p.coordinateQuarantine,
+    );
     let colPlaceSet: Set<string> | null = null;
     if (query.collectionId) {
       const col = await getOne<StoredCollection>('collections', query.collectionId);
@@ -1817,7 +1895,9 @@ export const localStore = {
 
   async getPlaceFilters(): Promise<PlaceFilters> {
     await ensureLocalInitialized();
-    const all = (await getAll<StoredPlace>('places')).filter((p) => !p.deletedAt);
+    const all = (await getAll<StoredPlace>('places')).filter(
+      (p) => !p.deletedAt && !p.coordinateQuarantine,
+    );
     const categories = new Set<string>();
     const tags = new Set<string>();
     const areaMap = new Map<string, { city: string | null; district: string | null }>();
@@ -1901,6 +1981,8 @@ export const localStore = {
       const wgs = toWgs84(payload.coordinate);
       next.wgsLng = wgs.lng;
       next.wgsLat = wgs.lat;
+      // A user-picked position is validated above: the row is repaired, not quarantined any more.
+      delete next.coordinateQuarantine;
     }
     if (payload.address !== undefined) next.address = payload.address?.trim() || null;
     if (payload.province !== undefined) next.province = payload.province?.trim() || null;
@@ -1981,10 +2063,12 @@ export const localStore = {
     const radius = options.radiusMeters ?? 5000;
     const limit = options.limit ?? 10;
     const anchor = await getOne<StoredPlace>('places', placeId);
-    if (!anchor || anchor.deletedAt) return { items: [], radiusMeters: radius };
+    if (!anchor || anchor.deletedAt || !hasUsableCoordinate(anchor)) {
+      return { items: [], radiusMeters: radius };
+    }
 
     const all = (await getAll<StoredPlace>('places')).filter(
-      (p) => !p.deletedAt && p.id !== placeId,
+      (p) => !p.deletedAt && p.id !== placeId && !p.coordinateQuarantine,
     );
     const ranked = all
       .map((p) => ({
@@ -2015,7 +2099,9 @@ export const localStore = {
     const radius = options.radiusMeters ?? 250;
     const limit = options.limit ?? 5;
     const wgs = toWgs84(coordinate);
-    const all = (await getAll<StoredPlace>('places')).filter((p) => !p.deletedAt);
+    const all = (await getAll<StoredPlace>('places')).filter(
+      (p) => !p.deletedAt && !p.coordinateQuarantine,
+    );
     const ranked = all
       .map((p) => ({
         place: p,
@@ -2236,7 +2322,7 @@ export const localStore = {
 
   async listDeparturePoints(): Promise<DeparturePoint[]> {
     await ensureLocalInitialized();
-    const list = await getAll<StoredDeparture>('departures');
+    const list = (await getAll<StoredDeparture>('departures')).filter((d) => !d.coordinateQuarantine);
     list.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
     return list.map((d) => ({
       id: d.id,
@@ -2284,7 +2370,7 @@ export const localStore = {
     await ensureLocalInitialized();
     const found = await getOne<StoredRoute>('routes', id);
     if (!found) throw new ApiClientError(404, 'NOT_FOUND', '找不到保存的路线');
-    const allPlaces = await getAll<StoredPlace>('places');
+    const allPlaces = (await getAll<StoredPlace>('places')).filter((p) => !p.coordinateQuarantine);
     const placeMap = new Map(allPlaces.map((p) => [p.id, p]));
     const origin = resolveRouteEndpoint(found.draft.origin, placeMap);
     const stops = found.draft.stopIds.map((pid) =>
@@ -2351,7 +2437,7 @@ export const localStore = {
 
   async planRoute(body: RouteDraft, signal?: AbortSignal): Promise<RoutePlan> {
     await ensureLocalInitialized();
-    const allPlaces = await getAll<StoredPlace>('places');
+    const allPlaces = (await getAll<StoredPlace>('places')).filter((p) => !p.coordinateQuarantine);
     const placeMap = new Map(allPlaces.map((p) => [p.id, p]));
     const origin = resolveRouteEndpoint(body.origin, placeMap);
     const omittedStopIds: string[] = [];
@@ -2413,7 +2499,7 @@ export const localStore = {
 
   async planRouteLeg(body: RouteLegRequest, signal?: AbortSignal): Promise<RouteLeg> {
     await ensureLocalInitialized();
-    const allPlaces = await getAll<StoredPlace>('places');
+    const allPlaces = (await getAll<StoredPlace>('places')).filter((p) => !p.coordinateQuarantine);
     const placeMap = new Map(allPlaces.map((p) => [p.id, p]));
     const origin = resolveRouteEndpoint(body.origin, placeMap);
     const destination = resolveRouteEndpoint(body.destination, placeMap);
