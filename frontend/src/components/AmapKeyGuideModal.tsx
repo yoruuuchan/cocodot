@@ -1,13 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, ChevronDown, Copy, ExternalLink, KeyRound, Save, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, Copy, ExternalLink, KeyRound, Save, X } from 'lucide-react';
 import { GITHUB_REPO_URL, type MapConfig } from '../api/types';
 import {
+  clearLocalAmapKeys,
+  isNativeApp,
   loadLocalAmapConfig,
   saveLocalAmapConfig,
   type PreferredMapEngine,
 } from '../local/amapKeys';
+import { resetAmapSdkCache } from '../local/amapSdk';
 import { GLASS_SPRING } from '../utils/glassOptics';
+import { openExternalUrl } from '../utils/nativeBridge';
 import { copyTextToClipboard } from '../utils/sharing';
 
 interface AmapKeyGuideModalProps {
@@ -36,10 +40,33 @@ export function AmapKeyGuideModal({
   const [guideOpen, setGuideOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  const clearPendingCloseTimer = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
-    if (!open) return;
+    return () => {
+      clearPendingCloseTimer();
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      clearPendingCloseTimer();
+      return;
+    }
     const cfg = loadLocalAmapConfig();
     setWebJsKey(cfg.webJsKey);
     setSecurityJsCode(cfg.securityJsCode);
@@ -48,42 +75,86 @@ export function AmapKeyGuideModal({
     setGuideOpen(!mapConfig?.sdk);
     setAdvancedOpen(false);
     setSavedNotice(false);
+    setValidationError(null);
   }, [open, mapConfig?.sdk]);
 
-  const handleSave = (overrideEngine?: PreferredMapEngine) => {
-    const trimmedKey = webJsKey.trim();
-    const trimmedCode = securityJsCode.trim();
-    // If user filled in fresh credentials while previously pinned to default map, switch back to auto so Amap takes effect right away
-    const nextEngine =
-      overrideEngine ??
-      (preferredEngine === 'open' && trimmedKey && trimmedCode ? 'auto' : preferredEngine);
-
+  const commitSave = (
+    nextEngine: PreferredMapEngine,
+    trimmedKey: string,
+    trimmedCode: string,
+    trimmedWebServiceKey: string,
+  ) => {
+    setValidationError(null);
     setPreferredEngine(nextEngine);
     saveLocalAmapConfig({
       webJsKey: trimmedKey,
       securityJsCode: trimmedCode,
-      webServiceKey: webServiceKey.trim(),
+      webServiceKey: trimmedWebServiceKey,
       preferredEngine: nextEngine,
     });
+    // Force clean AMap SDK reload so key/security code changes hot-switch without restarting.
+    resetAmapSdkCache();
     setSavedNotice(true);
     onConfigSaved?.();
-    window.setTimeout(() => {
+    clearPendingCloseTimer();
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
       setSavedNotice(false);
       onClose();
     }, 650);
   };
 
+  const handlePrimarySave = () => {
+    const trimmedKey = webJsKey.trim();
+    const trimmedCode = securityJsCode.trim();
+    const trimmedWebSvc = webServiceKey.trim();
+    if ((trimmedKey && !trimmedCode) || (!trimmedKey && trimmedCode)) {
+      setValidationError('高德 Web 端 Key 和安全密钥需成对填写');
+      return;
+    }
+    if (!trimmedKey && !trimmedCode && preferredEngine === 'amap') {
+      setValidationError('已选择「仅高德 JS API」，请填写 Key 与安全密钥，或在高级选项改回开源底图');
+      return;
+    }
+    // Primary "保存并启用" enables AMap when credentials are provided, or falls back to open map if empty.
+    const nextEngine: PreferredMapEngine =
+      trimmedKey && trimmedCode
+        ? preferredEngine === 'amap'
+          ? 'amap'
+          : 'auto'
+        : preferredEngine;
+    commitSave(nextEngine, trimmedKey, trimmedCode, trimmedWebSvc);
+  };
+
+  const handleAdvancedSave = () => {
+    const trimmedKey = webJsKey.trim();
+    const trimmedCode = securityJsCode.trim();
+    const trimmedWebSvc = webServiceKey.trim();
+    if (preferredEngine === 'amap' && (!trimmedKey || !trimmedCode)) {
+      setValidationError('选择「仅高德 JS API」时请先填写高德 Web 端 Key 和安全密钥');
+      return;
+    }
+    if ((trimmedKey && !trimmedCode) || (!trimmedKey && trimmedCode)) {
+      setValidationError('高德 Web 端 Key 和安全密钥需成对填写');
+      return;
+    }
+    // Strictly preserve the chosen engine without silently overwriting 'open' back to 'auto'.
+    commitSave(preferredEngine, trimmedKey, trimmedCode, trimmedWebSvc);
+  };
+
+  const handleSwitchToOpenMap = () => {
+    commitSave('open', webJsKey.trim(), securityJsCode.trim(), webServiceKey.trim());
+  };
+
   const handleClearKeys = () => {
+    clearPendingCloseTimer();
+    setValidationError(null);
     setWebJsKey('');
     setSecurityJsCode('');
     setWebServiceKey('');
     setPreferredEngine('auto');
-    saveLocalAmapConfig({
-      webJsKey: '',
-      securityJsCode: '',
-      webServiceKey: '',
-      preferredEngine: 'auto',
-    });
+    clearLocalAmapKeys({ preferredEngine: 'auto' });
+    resetAmapSdkCache();
     onConfigSaved?.();
   };
 
@@ -91,8 +162,18 @@ export function AmapKeyGuideModal({
     const ok = await copyTextToClipboard(ENV_SNIPPET);
     if (ok) {
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 1800);
     }
+  };
+
+  const handleOpenLink = (event: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+    if (!isNativeApp()) return;
+    event.preventDefault();
+    void openExternalUrl(url);
   };
 
   const hasSavedInput = Boolean(webJsKey.trim() || securityJsCode.trim() || webServiceKey.trim());
@@ -139,7 +220,7 @@ export function AmapKeyGuideModal({
             </div>
 
             <div className="am-key-guide-scroll">
-              {isUsingAmap && (
+              {isUsingAmap ? (
                 <div className="am-card am-key-active-banner">
                   <span className="am-key-active-left">
                     <span className="ya-dot success" />
@@ -148,11 +229,25 @@ export function AmapKeyGuideModal({
                   <button
                     type="button"
                     className="am-link-blue-btn"
-                    onClick={() => handleSave('open')}
+                    onClick={handleSwitchToOpenMap}
                   >
-                    切回默认地图
+                    切回开源底图
                   </button>
                 </div>
+              ) : (
+                <div className="am-card am-key-active-banner">
+                  <span className="am-key-active-left">
+                    <span className="ya-dot primary" />
+                    <span>当前使用 OpenFreeMap 开源矢量底图</span>
+                  </span>
+                </div>
+              )}
+
+              {validationError && (
+                <p className="form-error-banner" role="alert">
+                  <AlertTriangle size={14} strokeWidth={2} />
+                  <span>{validationError}</span>
+                </p>
               )}
 
               {/* Key & Security Code Form */}
@@ -179,7 +274,10 @@ export function AmapKeyGuideModal({
                     className="ya-input ya-mono"
                     placeholder="输入高德 Key"
                     value={webJsKey}
-                    onChange={(e) => setWebJsKey(e.target.value)}
+                    onChange={(e) => {
+                      setWebJsKey(e.target.value);
+                      if (validationError) setValidationError(null);
+                    }}
                   />
                 </label>
 
@@ -190,20 +288,25 @@ export function AmapKeyGuideModal({
                     className="ya-input ya-mono"
                     placeholder="输入安全密钥"
                     value={securityJsCode}
-                    onChange={(e) => setSecurityJsCode(e.target.value)}
+                    onChange={(e) => {
+                      setSecurityJsCode(e.target.value);
+                      if (validationError) setValidationError(null);
+                    }}
                   />
                 </label>
 
                 <button
                   type="button"
                   className="am-detail-primary-cta compact"
-                  onClick={() => handleSave()}
+                  onClick={handlePrimarySave}
                 >
                   {savedNotice ? <Check size={16} strokeWidth={2.4} /> : <Save size={15} strokeWidth={2.2} />}
                   <span>{savedNotice ? '已保存' : '保存并启用'}</span>
                 </button>
 
-                <p className="am-key-privacy-note">仅保存在本机</p>
+                <p className="am-key-privacy-note">
+                  仅保存在本机浏览器 / 设备本地，清空后可随时退回 OpenFreeMap 开源底图。
+                </p>
               </div>
 
               {/* Collapsible key tutorial (expanded by default only when not yet configured) */}
@@ -237,6 +340,7 @@ export function AmapKeyGuideModal({
                       target="_blank"
                       rel="noreferrer noopener"
                       className="am-key-portal-btn"
+                      onClick={(e) => handleOpenLink(e, 'https://lbs.amap.com/')}
                     >
                       <span>前往高德开放平台</span>
                       <ExternalLink size={14} strokeWidth={2.1} />
@@ -271,7 +375,7 @@ export function AmapKeyGuideModal({
                         {(
                           [
                             { id: 'auto', label: '自动' },
-                            { id: 'open', label: 'Leaflet 默认' },
+                            { id: 'open', label: '开源矢量底图' },
                             { id: 'amap', label: '仅高德 JS API' },
                           ] as const
                         ).map((opt) => (
@@ -279,14 +383,17 @@ export function AmapKeyGuideModal({
                             key={opt.id}
                             type="button"
                             className={`am-chip ${preferredEngine === opt.id ? 'selected' : ''}`}
-                            onClick={() => setPreferredEngine(opt.id)}
+                            onClick={() => {
+                              setPreferredEngine(opt.id);
+                              if (validationError) setValidationError(null);
+                            }}
                           >
                             {opt.label}
                           </button>
                         ))}
                       </div>
                       <p className="am-key-field-hint">
-                        有高德 Key 时优先加载高德，否则回退默认底图。
+                        自动模式下填写个人高德 Key 后立即热切高德，清空或选「开源矢量底图」时使用 OpenFreeMap。
                       </p>
                     </div>
 
@@ -309,7 +416,7 @@ export function AmapKeyGuideModal({
                       <button
                         type="button"
                         className="am-key-adv-save-btn"
-                        onClick={() => handleSave()}
+                        onClick={handleAdvancedSave}
                       >
                         保存高级配置
                       </button>
@@ -320,7 +427,7 @@ export function AmapKeyGuideModal({
                         <h4 className="am-key-adv-title">自部署服务端环境变量</h4>
                       </div>
                       <p className="am-key-field-hint">
-                        写入后端 .env 即全端生效，无需客户端配置。
+                        私有自部署写入后端 .env 即生效；公开 Demo 默认关闭服务端代理，由访客在本机按需自填 Key。
                       </p>
                       <div className="am-code-card am-key-adv-code">
                         <div className="am-code-head">
@@ -341,6 +448,9 @@ export function AmapKeyGuideModal({
                         target="_blank"
                         rel="noreferrer noopener"
                         className="am-inline-link am-key-doc-link"
+                        onClick={(e) =>
+                          handleOpenLink(e, `${GITHUB_REPO_URL}/blob/main/docs/amap-key-guide.md`)
+                        }
                       >
                         <span>查看开发者接入文档</span>
                         <ExternalLink size={13} strokeWidth={2} />

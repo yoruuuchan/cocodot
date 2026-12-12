@@ -11,22 +11,31 @@ import {
 import { AnimatePresence, motion, useReducedMotion, type MotionValue } from 'motion/react';
 import {
   Activity,
+  ChevronRight,
   Crosshair,
   Layers,
   Map as MapIcon,
   Minus,
   Navigation,
   Plus,
+  RefreshCw,
   Satellite,
+  WifiOff,
 } from 'lucide-react';
+import { getFriendlyErrorMessage, isLocationSettingsError } from '../../api/client';
 import type { CoordinateInput, MapConfig, MapLayerMode, PlaceSummary } from '../../api/types';
+import { resetAmapSdkCache } from '../../local/amapSdk';
+import { useAppPreferences } from '../../utils/appPreferences';
 import { wgs84ToGcj02Display } from '../../utils/format';
 import { fpvHaptics, glassHaptics } from '../../utils/glassHaptics';
 import { GLASS_SPRING } from '../../utils/glassOptics';
 import { getPreciseLocation } from '../../utils/location';
 import { Magnetic } from '../glass/Magnetic';
 import { LiquidGlassLayer } from '../glass/LiquidGlassLayer';
-import { AirspaceOverlayCheckbox } from './AirspaceOverlayCheckbox';
+import {
+  AirspaceReferenceSheet,
+  type AirspaceReferenceTarget,
+} from './AirspaceReferenceSheet';
 import { AmapView } from './AmapView';
 import { DroneHudOverlay } from './DroneHudOverlay';
 import type { EarthDiveTelemetry } from './EarthDiveIntro';
@@ -76,9 +85,10 @@ interface MapStageProps {
   onClearSelection: () => void;
   onMapPick: (coord: CoordinateInput) => void;
   onCancelPickMode: () => void;
-  onLocateFeedback: (message: string, tone?: 'info' | 'error') => void;
+  onLocateFeedback: (message: string, tone?: 'info' | 'error', openSettings?: boolean) => void;
   onUserLocationChange?: (loc: { wgsLng: number; wgsLat: number; accuracy: number }) => void;
   onOpenKeyGuide?: () => void;
+  registerOverlayBackHandler?: (handler: (() => boolean) | null) => void;
 }
 
 export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapStage(
@@ -109,18 +119,30 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
     onLocateFeedback,
     onUserLocationChange,
     onOpenKeyGuide,
+    registerOverlayBackHandler,
   },
   ref,
 ) {
+  const { prefs } = useAppPreferences();
   const cameraRef = useRef<MapCameraHandle | null>(null);
   const reduceMotion = useReducedMotion();
   const [sdkError, setSdkError] = useState<string | null>(null);
+  const [openMapError, setOpenMapError] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false,
+  );
+  const [mapReloadNonce, setMapReloadNonce] = useState(0);
   const [scaleLabel, setScaleLabel] = useState('1 km');
   const [locating, setLocating] = useState(false);
   const [userLocation, setUserLocation] = useState<MapUserLocation | null>(null);
   const [layerMenuOpen, setLayerMenuOpen] = useState(false);
   const [layerMode, setLayerMode] = useState<MapLayerMode>('vector');
-  const [airspaceOverlayEnabled, setAirspaceOverlayEnabled] = useState(false);
+  const [airspaceSheetOpen, setAirspaceSheetOpen] = useState(false);
+  const [airspaceTarget, setAirspaceTarget] = useState<AirspaceReferenceTarget>({
+    label: '当前地图中心',
+    wgsLng: 106.565,
+    wgsLat: 29.555,
+  });
   const latestCameraRef = useRef<MapCameraState>({
     wgsLng: 106.565,
     wgsLat: 29.555,
@@ -128,6 +150,11 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
     gcjLat: 29.5473,
     zoom: 12.5,
   });
+  const sdkErrorRef = useRef(sdkError);
+  sdkErrorRef.current = sdkError;
+  const openMapErrorRef = useRef(openMapError);
+  openMapErrorRef.current = openMapError;
+  const wasOfflineRef = useRef(isOffline);
   const [hudCamera, setHudCamera] = useState<MapCameraState>(latestCameraRef.current);
   const [hudMoving, setHudMoving] = useState(false);
   const [diveActive, setDiveActive] = useState(false);
@@ -315,14 +342,87 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
   }, []);
 
   const useLiveAmap = Boolean(mapConfig?.sdk && !sdkError);
-  const isLayerControlActive = layerMenuOpen || layerMode !== 'vector' || airspaceOverlayEnabled;
+  const isLayerControlActive = layerMenuOpen || layerMode !== 'vector' || airspaceSheetOpen;
 
-  const toggleAirspaceOverlay = useCallback(() => {
-    setAirspaceOverlayEnabled((enabled) => !enabled);
+  const openAirspaceReference = useCallback(() => {
+    const selected = selectedPlaceId ? places.find((p) => p.id === selectedPlaceId) : null;
+    if (selected && !droneHudActiveRef.current) {
+      setAirspaceTarget({
+        label: `选中地点 · ${selected.name}`,
+        wgsLng: selected.coordinate.lng,
+        wgsLat: selected.coordinate.lat,
+      });
+    } else {
+      setAirspaceTarget({
+        label: droneHudActiveRef.current ? '当前取景中心' : '当前地图中心',
+        wgsLng: latestCameraRef.current.wgsLng,
+        wgsLat: latestCameraRef.current.wgsLat,
+      });
+    }
+    setLayerMenuOpen(false);
+    setAirspaceSheetOpen(true);
+  }, [places, selectedPlaceId]);
+
+  const handleReloadMap = useCallback(() => {
+    resetAmapSdkCache();
+    setSdkError(null);
+    setOpenMapError(null);
+    setMapReloadNonce((n) => n + 1);
   }, []);
+
+  // Auto-recover map tiles/SDK when device network comes back online (CD-04)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onOffline = () => {
+      wasOfflineRef.current = true;
+      setIsOffline(true);
+    };
+    const onOnline = () => {
+      setIsOffline(false);
+      if (wasOfflineRef.current || sdkErrorRef.current || openMapErrorRef.current) {
+        wasOfflineRef.current = false;
+        handleReloadMap();
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+      setIsOffline(!online);
+      if (online && (wasOfflineRef.current || sdkErrorRef.current || openMapErrorRef.current)) {
+        wasOfflineRef.current = false;
+        handleReloadMap();
+      }
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [handleReloadMap]);
+
+  // Register overlay back handler for AirspaceReferenceSheet & MapModeSheet (CD-17)
+  useEffect(() => {
+    if (!registerOverlayBackHandler) return;
+    registerOverlayBackHandler(() => {
+      if (airspaceSheetOpen) {
+        setAirspaceSheetOpen(false);
+        return true;
+      }
+      if (layerMenuOpen) {
+        setLayerMenuOpen(false);
+        return true;
+      }
+      return false;
+    });
+    return () => registerOverlayBackHandler(null);
+  }, [registerOverlayBackHandler, airspaceSheetOpen, layerMenuOpen]);
 
   useEffect(() => {
     setSdkError(null);
+    setOpenMapError(null);
   }, [mapConfig?.sdk?.key, mapConfig?.sdk?.securityProxyPath]);
   const pickSession = useRef({ mode: pickMode, label: pickBannerText, version: 0, onMapPick });
   const previous = pickSession.current;
@@ -374,8 +474,9 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
       if (!pickSessionStale) {
         glassHaptics.reject();
         onLocateFeedback(
-          error instanceof Error ? error.message : '定位失败，请在地图上选点',
+          getFriendlyErrorMessage(error, '定位失败，请在地图上选点'),
           'error',
+          isLocationSettingsError(error),
         );
       }
     } finally {
@@ -406,10 +507,11 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
         <div className="map-surface" aria-label="地图初始化中" />
       ) : useLiveAmap && mapConfig.sdk ? (
         <AmapView
+          key={`amap-${mapReloadNonce}`}
           ref={cameraRef}
           sdk={mapConfig.sdk}
           mapLayerMode={layerMode}
-          airspaceOverlayEnabled={airspaceOverlayEnabled}
+          glassEnabled={prefs.glassEnabled}
           fpv3dBuildings={fpv3dBuildings}
           places={places}
           selectedPlaceId={selectedPlaceId}
@@ -432,9 +534,17 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
         />
       ) : (
         <OpenMapView
+          key={openMapError ? `open-${mapReloadNonce}` : 'open-live'}
           ref={cameraRef}
           mapLayerMode={layerMode}
-          airspaceOverlayEnabled={airspaceOverlayEnabled}
+          glassEnabled={prefs.glassEnabled}
+          droneHudActive={droneHudActive}
+          reloadNonce={mapReloadNonce}
+          initialCenterWgs={{
+            lng: latestCameraRef.current.wgsLng,
+            lat: latestCameraRef.current.wgsLat,
+            zoom: latestCameraRef.current.zoom,
+          }}
           places={places}
           selectedPlaceId={selectedPlaceId}
           basketIds={basketIds}
@@ -452,8 +562,31 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
           onMapPick={onMapPick}
           onScaleChange={setScaleLabel}
           onCameraChange={handleCameraChange}
+          onLoadError={setOpenMapError}
           onOpenKeyGuide={onOpenKeyGuide}
         />
+      )}
+
+      {!droneHudActive && (sdkError || openMapError || isOffline) && (
+        <div className="map-reload-banner ya-glass-strong" data-glass-tier="veil" role="status">
+          <WifiOff size={14} strokeWidth={2} className="map-reload-ico" aria-hidden="true" />
+          <span className="map-reload-msg">
+            {isOffline
+              ? '当前处于离线状态，联网后将自动恢复底图'
+              : sdkError || openMapError || '底图加载异常，请尝试重新加载'}
+          </span>
+          <button
+            type="button"
+            className="map-reload-btn"
+            onClick={() => {
+              glassHaptics.selection();
+              handleReloadMap();
+            }}
+          >
+            <RefreshCw size={12} strokeWidth={2.2} />
+            <span>重新加载地图</span>
+          </button>
+        </div>
       )}
 
       {diveActive && (
@@ -474,7 +607,6 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
             isMoving={hudMoving}
             scaleLabel={scaleLabel}
             mapLayerMode={layerMode}
-            airspaceOverlayEnabled={airspaceOverlayEnabled}
             theme={theme}
             userWgsCoord={userWgsCoord}
             diveActive={diveActive}
@@ -486,7 +618,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
               setFpv3dBuildings(false);
               setLayerMode((prev) => (prev === 'satellite' ? 'vector' : 'satellite'));
             }}
-            onToggleAirspace={toggleAirspaceOverlay}
+            onOpenAirspaceReference={openAirspaceReference}
             onDropPin={onMapPick}
             onNotify={onLocateFeedback}
             onExit={onExitDroneHud}
@@ -509,7 +641,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
         </div>
       )}
 
-      {/* Mobile: Apple Maps iOS 26 unified vertical glass capsule (图1) */}
+      {/* Mobile: unified vertical glass capsule */}
       {isMobile ? (
         !hideMobileControls && !droneHudActive && (
           <motion.div
@@ -643,7 +775,40 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
                     <Satellite size={15} strokeWidth={1.75} />
                     <span>卫星影像</span>
                   </button>
-                  <AirspaceOverlayCheckbox enabled={airspaceOverlayEnabled} onToggle={toggleAirspaceOverlay} />
+                  <button
+                    type="button"
+                    className="map-airspace-option map-airspace-entry-btn"
+                    onClick={() => {
+                      glassHaptics.selection();
+                      openAirspaceReference();
+                    }}
+                  >
+                    <span className="map-airspace-icon-wrap" aria-hidden="true">
+                      <svg
+                        className="map-airspace-drone-icon"
+                        width="19"
+                        height="19"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M9 9 6 6M15 9l3-3M9 15l-3 3m9-3 3 3" />
+                        <circle cx="5" cy="5" r="3" />
+                        <circle cx="19" cy="5" r="3" />
+                        <circle cx="5" cy="19" r="3" />
+                        <circle cx="19" cy="19" r="3" />
+                        <rect x="9" y="8" width="6" height="8" rx="3" />
+                      </svg>
+                    </span>
+                    <span className="map-airspace-copy">
+                      <span className="map-airspace-title">飞行空域参考</span>
+                      <span className="map-airspace-sub">WGS-84 与 UOM / GEO</span>
+                    </span>
+                    <ChevronRight size={14} strokeWidth={2} className="am-muted-chevron" />
+                  </button>
                 </motion.div>
               )}
             </AnimatePresence>
@@ -673,19 +838,27 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
         </div>
       ) : null}
 
-      {/* Mobile Map Mode Bottom Sheet (图2) */}
+      {/* Mobile Map Mode Bottom Sheet */}
       {isMobile && (
         <MapModeSheet
           open={layerMenuOpen}
           mode={layerMode}
           useLiveAmap={useLiveAmap}
-          airspaceOverlayEnabled={airspaceOverlayEnabled}
-          onToggleAirspaceOverlay={toggleAirspaceOverlay}
+          onOpenAirspaceReference={openAirspaceReference}
           onSelect={setLayerMode}
           onClose={() => setLayerMenuOpen(false)}
           onOpenKeyGuide={onOpenKeyGuide}
         />
       )}
+
+      {/* Compliant Flight Airspace Reference Sheet (replaces legacy unauthorized overlays) */}
+      <AirspaceReferenceSheet
+        open={airspaceSheetOpen}
+        isMobile={isMobile}
+        target={airspaceTarget}
+        onNotify={(msg, tone) => onLocateFeedback(msg, tone === 'error' ? 'error' : 'info')}
+        onClose={() => setAirspaceSheetOpen(false)}
+      />
 
       {/* Bottom-left scale bar (desktop) */}
       {!isMobile && !droneHudActive && (

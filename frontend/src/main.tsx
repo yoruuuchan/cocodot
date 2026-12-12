@@ -4,8 +4,9 @@ import { MotionConfig } from 'motion/react';
 import './styles/tokens.css';
 import './styles/global.css';
 import './styles/app.css';
-import './styles/mobile-apple-maps.css';
+import './styles/mobile-cocodot.css';
 import { App } from './App';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { isNativeApp } from './local/amapKeys';
 import { initWebAppIcon } from './utils/appIcon';
 import { initLiquidGlassPointer } from './utils/liquidGlass';
@@ -15,9 +16,11 @@ initWebAppIcon();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <MotionConfig reducedMotion="user">
-      <App />
-    </MotionConfig>
+    <ErrorBoundary>
+      <MotionConfig reducedMotion="user">
+        <App />
+      </MotionConfig>
+    </ErrorBoundary>
   </StrictMode>,
 );
 

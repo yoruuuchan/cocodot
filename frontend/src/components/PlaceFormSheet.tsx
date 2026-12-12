@@ -32,11 +32,41 @@ import {
   type PlaceStatus,
   type Poi,
 } from '../api/types';
+import { sanitizeExternalUrl } from '../local/urlSafety';
 import { formatCoordPair, formatDistance } from '../utils/format';
 import { glassHaptics } from '../utils/glassHaptics';
 import { GlassConfirmDialog } from './glass/GlassConfirmDialog';
 import { supportsChromiumBackdropSvg } from './glass/liquidGlassOptics';
 import type { MobileAddDraftPrefill } from './mobile/MobileAddPlaceSheet';
+
+function isValidAccessInfoDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = match[3] ? Number(match[3]) : 1;
+  if (year < 1900 || year > 2100 || month < 1 || month > 12) return false;
+  if (match[3]) {
+    if (day < 1 || day > 31) return false;
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return (
+      date.getUTCFullYear() === year &&
+      date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day
+    );
+  }
+  return true;
+}
+
+function getTodayDateString(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+function getCurrentMonthString(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
 
 export interface PlaceFormInitialCoord {
   coordinate: CoordinateInput;
@@ -217,6 +247,9 @@ export function PlaceFormSheet({
 
   // Queued images for create mode (uploaded independently after place is saved)
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
+  const pendingImagesRef = useRef<PendingImage[]>(pendingImages);
+  pendingImagesRef.current = pendingImages;
+  const uploadingIdsRef = useRef<Set<string>>(new Set());
   const [savedPlaceId, setSavedPlaceId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -227,15 +260,16 @@ export function PlaceFormSheet({
   const [formError, setFormError] = useState<string | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Cleanup preview URLs on unmount
+  // Cleanup preview blob: URLs via live ref on unmount (CD-24)
   useEffect(() => {
+    const uploadingIds = uploadingIdsRef.current;
     return () => {
       poiAbortRef.current?.abort();
       regeoAbortRef.current?.abort();
       dupAbortRef.current?.abort();
-      pendingImages.forEach((img) => URL.revokeObjectURL(img.previewUrl));
+      uploadingIds.clear();
+      pendingImagesRef.current.forEach((img) => URL.revokeObjectURL(img.previewUrl));
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const runReverseGeocode = async (coord: CoordinateInput, userTriggered = false) => {
@@ -298,6 +332,7 @@ export function PlaceFormSheet({
     if (!pickedCoordinate || pickedCoordinate === lastPickedRef.current) return;
     lastPickedRef.current = pickedCoordinate;
     setCoordinate(pickedCoordinate.coordinate);
+    setFormError(null);
     setSelectedPoiId(null);
     setLocateTab('pin');
     if (pickedCoordinate.triggerReverseGeocode !== false) {
@@ -346,6 +381,7 @@ export function PlaceFormSheet({
       setName(poi.name);
     }
     setCoordinate(poi.coordinate);
+    setFormError(null);
     setAddress(poi.address ?? '');
     setProvince(poi.province);
     setCity(poi.city);
@@ -402,11 +438,12 @@ export function PlaceFormSheet({
   const handleAddManualLink = () => {
     const url = manualUrl.trim();
     if (!url) return;
-    if (!/^https?:\/\//i.test(url)) {
-      setExtractMessage('请输入以 http:// 或 https:// 开头的网址');
+    const safeUrl = sanitizeExternalUrl(url);
+    if (!safeUrl) {
+      setExtractMessage('请输入合法的 http:// 或 https:// 网址');
       return;
     }
-    setLinks((prev) => [...prev, { url, title: manualTitle.trim() || null }]);
+    setLinks((prev) => [...prev, { url: safeUrl, title: manualTitle.trim() || null }]);
     setManualUrl('');
     setManualTitle('');
     setShowManualLink(false);
@@ -429,6 +466,8 @@ export function PlaceFormSheet({
   };
 
   const uploadSinglePending = async (placeId: string, itemId: string, file: File) => {
+    if (uploadingIdsRef.current.has(itemId)) return false;
+    uploadingIdsRef.current.add(itemId);
     setPendingImages((prev) =>
       prev.map((it) => (it.id === itemId ? { ...it, status: 'uploading', error: undefined } : it)),
     );
@@ -439,14 +478,18 @@ export function PlaceFormSheet({
       );
       return true;
     } catch (err) {
+      const friendly = getFriendlyErrorMessage(err, '图片上传失败');
+      setFormError(friendly);
       setPendingImages((prev) =>
         prev.map((it) =>
           it.id === itemId
-            ? { ...it, status: 'error', error: getFriendlyErrorMessage(err, '图片上传失败') }
+            ? { ...it, status: 'error', error: friendly }
             : it,
         ),
       );
       return false;
+    } finally {
+      uploadingIdsRef.current.delete(itemId);
     }
   };
 
@@ -471,9 +514,9 @@ export function PlaceFormSheet({
     }
 
     const cleanDate = accessInfoDate.trim();
-    if (accessStatus !== 'unknown' && cleanDate && !/^\d{4}-\d{2}(-\d{2})?$/.test(cleanDate)) {
+    if (accessStatus !== 'unknown' && cleanDate && !isValidAccessInfoDate(cleanDate)) {
       glassHaptics.reject();
-      setFormError('情报时间格式请用 YYYY-MM 或 YYYY-MM-DD（如 2026-11）');
+      setFormError('情报时间请填写有效公历日期（YYYY-MM 或 YYYY-MM-DD，如 2026-12）');
       scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -927,16 +970,43 @@ export function PlaceFormSheet({
             {/* Only visible when accessStatus is allowed / blocked (PRD §10) */}
             {accessStatus !== 'unknown' && (
               <div className="conditional-date">
-                <label className="form-label" htmlFor="place-access-date">
-                  情报时间
-                </label>
+                <div className="access-date-head">
+                  <label className="form-label" htmlFor="place-access-date">
+                    情报时间
+                  </label>
+                  <div className="access-date-quick-pills">
+                    <button
+                      type="button"
+                      className="access-date-pill"
+                      onClick={() => {
+                        setAccessInfoDate(getTodayDateString());
+                        if (formError) setFormError(null);
+                      }}
+                    >
+                      今天
+                    </button>
+                    <button
+                      type="button"
+                      className="access-date-pill"
+                      onClick={() => {
+                        setAccessInfoDate(getCurrentMonthString());
+                        if (formError) setFormError(null);
+                      }}
+                    >
+                      本月
+                    </button>
+                  </div>
+                </div>
                 <input
                   id="place-access-date"
                   type="text"
                   className="ya-input"
-                  placeholder="如 2026-11"
+                  placeholder="如 2026-12 或 2026-12-12"
                   value={accessInfoDate}
-                  onChange={(e) => setAccessInfoDate(e.target.value)}
+                  onChange={(e) => {
+                    setAccessInfoDate(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
                 />
               </div>
             )}
@@ -1146,6 +1216,7 @@ export function PlaceFormSheet({
                         {savedPlaceId && (
                           <button
                             type="button"
+                            disabled={saving || uploadingIdsRef.current.has(img.id)}
                             onClick={() => void uploadSinglePending(savedPlaceId, img.id, img.file)}
                           >
                             重试

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bookmark, Compass, Crosshair, MapPin, Search, X } from 'lucide-react';
-import { api, getFriendlyErrorMessage } from '../../api/client';
+import { api, getFriendlyErrorMessage, isLocationSettingsError } from '../../api/client';
 import type { RouteLocation } from '../../api/types';
+import { isNativeApp } from '../../local/amapKeys';
+import { openAppSettings } from '../../utils/nativeBridge';
 import { getCurrentRouteLocation, pinRouteLocation, placeRouteLocation } from '../../utils/routes';
 
 interface Props {
@@ -45,6 +47,7 @@ export function RoutePointPicker({
   const [loading, setLoading] = useState(false);
   const [locating, setLocating] = useState(false);
   const [error, setError] = useState('');
+  const [errorNeedsSettings, setErrorNeedsSettings] = useState(false);
   const locationAttempt = useRef(0);
   const term = query.trim();
 
@@ -65,14 +68,16 @@ export function RoutePointPicker({
       try {
         let items: RouteLocation[];
         if (source === 'saved') {
-          const [places, departures] = await Promise.all([
-            api.listPlaces({ q: term }, controller.signal),
-            collectionPlaceIds && term ? searchSavedDepartures(term, controller.signal).catch(() => []) : [],
-          ]);
-          const results = !term && collectionPlaceIds
-            ? places.items.filter((place) => collectionPlaceIds.has(place.id))
-            : places.items;
-          items = [...departures, ...results.map(placeRouteLocation)];
+          const places = await api.listPlaces({ q: term }, controller.signal);
+          const hasCollections = Boolean(collectionPlaceIds && collectionPlaceIds.size > 0);
+          const results =
+            !term && hasCollections && collectionPlaceIds
+              ? [
+                  ...places.items.filter((place) => collectionPlaceIds.has(place.id)),
+                  ...places.items.filter((place) => !collectionPlaceIds.has(place.id)),
+                ]
+              : places.items;
+          items = results.map(placeRouteLocation);
         } else if (source === 'departures') {
           items = await searchSavedDepartures(term, controller.signal);
         } else {
@@ -97,11 +102,15 @@ export function RoutePointPicker({
     const attempt = ++locationAttempt.current;
     setLocating(true);
     setError('');
+    setErrorNeedsSettings(false);
     try {
       const location = await getCurrentRouteLocation();
       if (attempt === locationAttempt.current) onChoose(location);
     } catch (failure) {
-      if (attempt === locationAttempt.current) setError(getFriendlyErrorMessage(failure));
+      if (attempt === locationAttempt.current) {
+        setError(getFriendlyErrorMessage(failure, '定位失败，请在地图上选点'));
+        setErrorNeedsSettings(isNativeApp() && isLocationSettingsError(failure));
+      }
     } finally {
       if (attempt === locationAttempt.current) setLocating(false);
     }
@@ -120,6 +129,7 @@ export function RoutePointPicker({
     setLoading(false);
     setQuery('');
     setError('');
+    setErrorNeedsSettings(false);
     setSource(next);
   }
 
@@ -134,7 +144,7 @@ export function RoutePointPicker({
         </div>
       )}
 
-      {!stopOnly && !collectionPlaceIds && (
+      {!stopOnly && (
         <>
           <div className="am-split-pill-row">
             {allowLocation && (
@@ -204,18 +214,14 @@ export function RoutePointPicker({
           className="am-search-input"
           value={query}
           aria-label={
-            collectionPlaceIds
-              ? '搜索起点'
-              : source === 'saved'
+            source === 'saved'
               ? '搜索路线中的收藏地点'
               : source === 'poi'
                 ? '搜索路线的高德地点'
                 : '搜索常用出发点'
           }
           placeholder={
-            collectionPlaceIds
-              ? '搜索收藏地点或常用出发点…'
-              : source === 'saved'
+            source === 'saved'
               ? '搜索我的收藏地点…'
               : source === 'poi'
                 ? '搜索地点名称，如 茶园地铁站'
@@ -247,9 +253,18 @@ export function RoutePointPicker({
       </div>
 
       {error && (
-        <p className="form-error-banner" role="alert">
-          {error}
-        </p>
+        <div className="form-error-banner am-picker-error-banner" role="alert">
+          <span>{error}</span>
+          {errorNeedsSettings && (
+            <button
+              type="button"
+              className="am-link-blue-btn am-picker-settings-btn"
+              onClick={() => void openAppSettings()}
+            >
+              去设置
+            </button>
+          )}
+        </div>
       )}
 
       {loading && (
@@ -279,9 +294,7 @@ export function RoutePointPicker({
 
       {!loading && !error && !visible.length && (
         <p className="route-muted route-picker-empty">
-          {collectionPlaceIds && !term
-            ? '地点合集里还没有地点，可以直接搜索收藏地点'
-            : source === 'poi' && !term
+          {source === 'poi' && !term
             ? '输入关键词查找高德地图地点'
             : source === 'departures'
               ? '还没有常用出发点，可在「地点 → 地点合集」添加'

@@ -1,7 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
-import { api } from '../../api/client';
+import * as maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
 import type { MapLayerMode, PlaceSummary } from '../../api/types';
 import { gcj02ToWgs84, wgs84ToGcj02 } from '../../local/coords';
 import { glassHaptics } from '../../utils/glassHaptics';
@@ -9,15 +8,37 @@ import {
   createGlassBackdropRefresh,
   MAP_BACKDROP_SETTLE_DELAYS,
 } from '../liquid-glass/backdrop-refresh';
-import { AIRSPACE_MAX_NATIVE_ZOOM, AIRSPACE_MIN_ZOOM, AIRSPACE_TILE_BASE_URL } from './airspaceTiles';
-import { djiRequestBounds } from './djiZones';
+import { setGlassSharedSceneCanvas } from '../liquid-glass/engine';
+import { getAmapWebglOptions } from './amapPerfFlags';
 import type { MapCameraHandle, MapCanvasCommonProps } from './FallbackCanvasMap';
 import { buildMarkerSvgHtml, getMarkerVisual } from './markerStyle';
 
+const OPENFREEMAP_LIGHT_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
+const OPENFREEMAP_DARK_STYLE = 'https://tiles.openfreemap.org/styles/dark';
+const OPENFREEMAP_ATTRIBUTION = '© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors';
+
+const DISTANCE_SOURCE_ID = 'cocodot-distance-circle';
+const DISTANCE_FILL_LAYER_ID = 'cocodot-distance-fill';
+const DISTANCE_LINE_LAYER_ID = 'cocodot-distance-line';
+const USER_ACC_SOURCE_ID = 'cocodot-user-accuracy';
+const USER_ACC_FILL_LAYER_ID = 'cocodot-user-accuracy-fill';
+const USER_ACC_LINE_LAYER_ID = 'cocodot-user-accuracy-line';
+const ROUTE_SOURCE_ID = 'cocodot-route-line';
+const ROUTE_CASING_LAYER_ID = 'cocodot-route-casing';
+const ROUTE_STROKE_LAYER_ID = 'cocodot-route-stroke';
+
 interface OpenMapViewProps extends MapCanvasCommonProps {
   mapLayerMode: MapLayerMode;
-  airspaceOverlayEnabled: boolean;
+  glassEnabled?: boolean;
+  droneHudActive?: boolean;
+  reloadNonce?: number;
+  initialCenterWgs?: { lng: number; lat: number; zoom?: number };
+  onLoadError?: (reason: string | null) => void;
   onOpenKeyGuide?: () => void;
+}
+
+function getStyleUrl(theme: 'akari' | 'yoru', droneHudActive: boolean): string {
+  return theme === 'yoru' || droneHudActive ? OPENFREEMAP_DARK_STYLE : OPENFREEMAP_LIGHT_STYLE;
 }
 
 function escapeHtml(text: string): string {
@@ -28,10 +49,11 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function computeScale(map: L.Map): string {
+function computeScale(map: maplibregl.Map): string {
   const zoom = map.getZoom();
   const lat = map.getCenter().lat || 29.55;
-  const metersPerPx = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom);
+  // MapLibre uses 512px world tile scale at zoom 0
+  const metersPerPx = (78271.51696 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, zoom);
   const raw = metersPerPx * 84;
   const steps = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000];
   let best = steps[0];
@@ -41,11 +63,69 @@ function computeScale(map: L.Map): string {
   return best >= 1000 ? `${best / 1000} km` : `${best} m`;
 }
 
-function createPinIcon(
+type GeoJsonPolygonFeatureCollection = {
+  type: 'FeatureCollection';
+  features: Array<{
+    type: 'Feature';
+    properties: Record<string, never>;
+    geometry: {
+      type: 'Polygon';
+      coordinates: Array<Array<[number, number]>>;
+    };
+  }>;
+};
+
+type GeoJsonLineFeatureCollection = {
+  type: 'FeatureCollection';
+  features: Array<{
+    type: 'Feature';
+    properties: Record<string, never>;
+    geometry: {
+      type: 'LineString';
+      coordinates: Array<[number, number]>;
+    };
+  }>;
+};
+
+function buildCircleGeoJson(
+  lng: number,
+  lat: number,
+  radiusMeters: number,
+  steps = 48,
+): GeoJsonPolygonFeatureCollection {
+  const earthRadius = 6371008.8;
+  const latRad = (lat * Math.PI) / 180;
+  const dLat = (radiusMeters / earthRadius) * (180 / Math.PI);
+  const dLng = dLat / Math.max(0.01, Math.cos(latRad));
+  const coords: Array<[number, number]> = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const theta = (i / steps) * Math.PI * 2;
+    coords.push([lng + dLng * Math.cos(theta), lat + dLat * Math.sin(theta)]);
+  }
+  return {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        properties: {},
+        geometry: {
+          type: 'Polygon',
+          coordinates: [coords],
+        },
+      },
+    ],
+  };
+}
+
+function emptyFeatureCollection(): { type: 'FeatureCollection'; features: [] } {
+  return { type: 'FeatureCollection', features: [] };
+}
+
+function buildPlacePinElement(
   place: PlaceSummary,
   selected: boolean,
   inBasket: boolean,
-): L.DivIcon {
+): HTMLDivElement {
   const visual = getMarkerVisual(place.category, place.status);
   const bg = selected ? 'var(--ember-500)' : visual.color;
   const svg = buildMarkerSvgHtml(visual.iconKey, selected ? 16 : 14);
@@ -54,43 +134,31 @@ function createPinIcon(
   const labelHtml = selected
     ? `<span class="map-pin-label selected">${escapeHtml(place.name)}</span>`
     : `<span class="map-pin-label amap-hover-label">${escapeHtml(place.name)}</span>`;
-  const html = `
-    <div class="amap-pin-wrap ${selected ? 'selected' : ''} ${inBasket ? 'in-basket' : ''}">
-      ${pulse}
-      <span class="map-pin-head" style="background:${bg}">
-        ${svg}
-        ${basketPip}
-      </span>
-      <span class="map-pin-tip" style="border-top-color:${bg}"></span>
-      ${labelHtml}
-    </div>
+  const wrap = document.createElement('div');
+  wrap.className = `amap-pin-wrap ${selected ? 'selected' : ''} ${inBasket ? 'in-basket' : ''}`;
+  wrap.innerHTML = `
+    ${pulse}
+    <span class="map-pin-head" style="background:${bg}">
+      ${svg}
+      ${basketPip}
+    </span>
+    <span class="map-pin-tip" style="border-top-color:${bg}"></span>
+    ${labelHtml}
   `;
-  return L.divIcon({
-    className: 'open-leaflet-div-icon',
-    html,
-    iconSize: selected ? [36, 44] : [32, 40],
-    iconAnchor: selected ? [18, 42] : [16, 38],
-  });
-}
-
-function createClusterIcon(count: number): L.DivIcon {
-  return L.divIcon({
-    className: 'open-leaflet-div-icon',
-    html: `<div class="amap-cluster-dot">${count}</div>`,
-    iconSize: [36, 36],
-    iconAnchor: [18, 18],
-  });
+  return wrap;
 }
 
 /**
- * Free, zero-API-key real map powered by Leaflet + CARTO Voyager/Dark Matter + Esri Satellite.
- * Uses pure WGS84 coordinates (zero GCJ-02 offset) and gracefully falls back to Esri Street
- * if CARTO tiles ever throttle.
+ * True open-source vector map powered by MapLibre GL JS + OpenFreeMap (OpenMapTiles / OpenStreetMap).
+ * Operates natively in WGS-84 with zero API keys and explicit open attribution.
  */
 export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(function OpenMapView(
   {
     mapLayerMode,
-    airspaceOverlayEnabled,
+    glassEnabled = true,
+    droneHudActive = false,
+    reloadNonce = 0,
+    initialCenterWgs,
     places,
     selectedPlaceId,
     basketIds,
@@ -108,30 +176,42 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     onMapPick,
     onScaleChange,
     onCameraChange,
+    onLoadError,
     onOpenKeyGuide,
   },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const tileLayersRef = useRef<L.TileLayer[]>([]);
-  const markersLayerRef = useRef<L.LayerGroup | null>(null);
-  const overlaysLayerRef = useRef<L.LayerGroup | null>(null);
-  const djiRendererRef = useRef<L.SVG | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const styleLoadedRef = useRef(false);
+  const activeStyleUrlRef = useRef<string>(getStyleUrl(theme, droneHudActive));
+  const placeMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const routeMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const userMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const draftMarkerRef = useRef<maplibregl.Marker | null>(null);
   const hasFittedRef = useRef(false);
-  const [zoomLevel, setZoomLevel] = useState(12);
-  const backdropRefresh = useMemo(() => createGlassBackdropRefresh(MAP_BACKDROP_SETTLE_DELAYS), []);
+  const lastLocatedKeyRef = useRef<string | null>(null);
+  const initialCenterRef = useRef(initialCenterWgs);
+  const [zoomLevel, setZoomLevel] = useState(11.5);
+  const backdropRefresh = useMemo(() => createGlassBackdropRefresh(MAP_BACKDROP_SETTLE_DELAYS, true), []);
 
   const pickModeRef = useRef(pickMode);
   pickModeRef.current = pickMode;
   const insetRef = useRef({ isMobile, rightInsetPx, bottomInsetPx });
   insetRef.current = { isMobile, rightInsetPx, bottomInsetPx };
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const droneHudRef = useRef(droneHudActive);
+  droneHudRef.current = droneHudActive;
+  const overlayStateRef = useRef({ distanceOverlay, userLocation, routeOverlay, theme });
+  overlayStateRef.current = { distanceOverlay, userLocation, routeOverlay, theme };
   const callbacksRef = useRef({
     onSelectPlace,
     onClearSelection,
     onMapPick,
     onScaleChange,
     onCameraChange,
+    onLoadError,
   });
   callbacksRef.current = {
     onSelectPlace,
@@ -139,39 +219,183 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     onMapPick,
     onScaleChange,
     onCameraChange,
+    onLoadError,
   };
 
-  // Initialize Leaflet map once
+  const syncGeoJsonOverlays = useMemo(
+    () => (map: maplibregl.Map) => {
+      if (!map.isStyleLoaded()) return;
+      const {
+        distanceOverlay: dist,
+        userLocation: uLoc,
+        routeOverlay: route,
+        theme: currentTheme,
+      } = overlayStateRef.current;
+
+      const distanceData = dist
+        ? (() => {
+            const wgs = gcj02ToWgs84(dist.lng, dist.lat);
+            return buildCircleGeoJson(wgs.lng, wgs.lat, dist.radiusMeters);
+          })()
+        : emptyFeatureCollection();
+
+      const distSource = map.getSource(DISTANCE_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+      if (distSource) {
+        distSource.setData(distanceData);
+      } else {
+        map.addSource(DISTANCE_SOURCE_ID, { type: 'geojson', data: distanceData });
+        map.addLayer({
+          id: DISTANCE_FILL_LAYER_ID,
+          type: 'fill',
+          source: DISTANCE_SOURCE_ID,
+          paint: { 'fill-color': '#2f6ef7', 'fill-opacity': 0.1 },
+        });
+        map.addLayer({
+          id: DISTANCE_LINE_LAYER_ID,
+          type: 'line',
+          source: DISTANCE_SOURCE_ID,
+          paint: {
+            'line-color': '#2f6ef7',
+            'line-width': 1.5,
+            'line-dasharray': [4, 3],
+          },
+        });
+      }
+
+      const userAccData =
+        uLoc && uLoc.accuracy > 0
+          ? (() => {
+              const wgs = gcj02ToWgs84(uLoc.lng, uLoc.lat);
+              return buildCircleGeoJson(wgs.lng, wgs.lat, uLoc.accuracy);
+            })()
+          : emptyFeatureCollection();
+
+      const userAccSource = map.getSource(USER_ACC_SOURCE_ID) as
+        | maplibregl.GeoJSONSource
+        | undefined;
+      if (userAccSource) {
+        userAccSource.setData(userAccData);
+      } else {
+        map.addSource(USER_ACC_SOURCE_ID, { type: 'geojson', data: userAccData });
+        map.addLayer({
+          id: USER_ACC_FILL_LAYER_ID,
+          type: 'fill',
+          source: USER_ACC_SOURCE_ID,
+          paint: { 'fill-color': '#2f6ef7', 'fill-opacity': 0.14 },
+        });
+        map.addLayer({
+          id: USER_ACC_LINE_LAYER_ID,
+          type: 'line',
+          source: USER_ACC_SOURCE_ID,
+          paint: { 'line-color': '#2f6ef7', 'line-width': 1.2, 'line-opacity': 0.7 },
+        });
+      }
+
+      const routeData: GeoJsonLineFeatureCollection =
+        route && route.points.length >= 2
+          ? {
+              type: 'FeatureCollection',
+              features: [
+                {
+                  type: 'Feature',
+                  properties: {},
+                  geometry: {
+                    type: 'LineString',
+                    coordinates: route.points.map((pt) => {
+                      const w = gcj02ToWgs84(pt.lng, pt.lat);
+                      return [w.lng, w.lat];
+                    }),
+                  },
+                },
+              ],
+            }
+          : emptyFeatureCollection();
+
+      const casingColor = currentTheme === 'yoru' ? '#0b1020' : '#ffffff';
+      const strokeColor = currentTheme === 'yoru' ? '#5c87ff' : '#2f6ef7';
+      const routeSource = map.getSource(ROUTE_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+      if (routeSource) {
+        routeSource.setData(routeData);
+        if (map.getLayer(ROUTE_CASING_LAYER_ID)) {
+          map.setPaintProperty(ROUTE_CASING_LAYER_ID, 'line-color', casingColor);
+        }
+        if (map.getLayer(ROUTE_STROKE_LAYER_ID)) {
+          map.setPaintProperty(ROUTE_STROKE_LAYER_ID, 'line-color', strokeColor);
+          map.setPaintProperty(
+            ROUTE_STROKE_LAYER_ID,
+            'line-dasharray',
+            route?.mode === 'driving' ? [1, 0] : [2.2, 1.5],
+          );
+        }
+      } else {
+        map.addSource(ROUTE_SOURCE_ID, { type: 'geojson', data: routeData });
+        map.addLayer({
+          id: ROUTE_CASING_LAYER_ID,
+          type: 'line',
+          source: ROUTE_SOURCE_ID,
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': casingColor,
+            'line-width': 7,
+            'line-opacity': 0.85,
+          },
+        });
+        map.addLayer({
+          id: ROUTE_STROKE_LAYER_ID,
+          type: 'line',
+          source: ROUTE_SOURCE_ID,
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': strokeColor,
+            'line-width': 4,
+            'line-opacity': 0.92,
+            'line-dasharray': route?.mode === 'driving' ? [1, 0] : [2.2, 1.5],
+          },
+        });
+      }
+    },
+    [],
+  );
+
+  // Initialize MapLibre GL JS instance once per glassEnabled mode
   useEffect(() => {
     const el = containerRef.current;
-    if (!el || mapRef.current) return;
+    if (!el) return;
 
-    const map = L.map(el, {
-      center: [29.555, 106.565],
-      zoom: 12,
-      minZoom: 3,
+    const initialStyle = getStyleUrl(themeRef.current, droneHudRef.current);
+    activeStyleUrlRef.current = initialStyle;
+    styleLoadedRef.current = false;
+
+    const startCenter = initialCenterRef.current;
+    const webglOpts = getAmapWebglOptions(glassEnabled);
+    const map = new maplibregl.Map({
+      container: el,
+      style: initialStyle,
+      center: startCenter ? [startCenter.lng, startCenter.lat] : [106.565, 29.555],
+      zoom: startCenter?.zoom ?? 11.5,
+      minZoom: 2,
       maxZoom: 19,
-      zoomControl: false,
-      attributionControl: false,
-      preferCanvas: true,
+      attributionControl: {
+        compact: false,
+        customAttribution: OPENFREEMAP_ATTRIBUTION,
+      },
+      canvasContextAttributes: {
+        antialias: true,
+        preserveDrawingBuffer: webglOpts.preserveDrawingBuffer,
+      },
     });
-
-    const airspacePane = map.createPane('airspace');
-    // Above tilePane (200), below overlayPane (400) and markerPane (600).
-    airspacePane.style.zIndex = '350';
-    airspacePane.style.pointerEvents = 'none';
-
-    const djiPane = map.createPane('djiZones');
-    // DJI polygons sit above the blue/white airspace tiles but below markers.
-    djiPane.style.zIndex = '360';
-    djiPane.style.pointerEvents = 'none';
-    djiRendererRef.current = L.svg({ pane: 'djiZones', padding: 0.5 });
-
-    const markersGroup = L.layerGroup().addTo(map);
-    const overlaysGroup = L.layerGroup().addTo(map);
-    markersLayerRef.current = markersGroup;
-    overlaysLayerRef.current = overlaysGroup;
     mapRef.current = map;
+
+    const registerCanvas = () => {
+      try {
+        const canvas = map.getCanvas();
+        if (canvas instanceof HTMLCanvasElement) {
+          setGlassSharedSceneCanvas(canvas);
+        }
+      } catch {
+        // ignore during teardown
+      }
+    };
 
     const emitCamera = () => {
       const cb = callbacksRef.current.onCameraChange;
@@ -179,7 +403,16 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       const center = map.getCenter();
       const zoom = map.getZoom();
       const gcj = wgs84ToGcj02(center.lng, center.lat);
-      cb({ wgsLng: center.lng, wgsLat: center.lat, gcjLng: gcj.lng, gcjLat: gcj.lat, zoom });
+      cb({
+        wgsLng: center.lng,
+        wgsLat: center.lat,
+        gcjLng: gcj.lng,
+        gcjLat: gcj.lat,
+        zoom,
+        pitch: map.getPitch(),
+        rotation: map.getBearing(),
+        supports3d: true,
+      });
     };
 
     const updateScale = () => {
@@ -189,18 +422,59 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     };
     const updateMotion = () => {
       emitCamera();
+      registerCanvas();
       backdropRefresh.move();
     };
     const finishMotion = () => {
       updateScale();
+      registerCanvas();
       backdropRefresh.settle();
     };
-    map.on('move zoom', updateMotion);
-    map.on('zoomend moveend', finishMotion);
-    map.on('movestart zoomstart dragstart', backdropRefresh.cancel);
+
+    const handleStyleLoad = () => {
+      styleLoadedRef.current = true;
+      callbacksRef.current.onLoadError?.(null);
+      syncGeoJsonOverlays(map);
+      registerCanvas();
+      backdropRefresh.settle();
+    };
+
+    const handleLoad = () => {
+      styleLoadedRef.current = true;
+      callbacksRef.current.onLoadError?.(null);
+      syncGeoJsonOverlays(map);
+      registerCanvas();
+      updateScale();
+      backdropRefresh.settle();
+    };
+
+    const handleError = (event: { error?: { message?: string } }) => {
+      if (!styleLoadedRef.current) {
+        const msg = event?.error?.message || '';
+        const offlineHint =
+          typeof navigator !== 'undefined' && navigator.onLine === false
+            ? '当前处于离线状态，恢复网络后将自动重新加载底图'
+            : msg
+              ? '开源底图资源加载失败，请检查网络连接后重试'
+              : '开源底图加载失败，请点击重新加载';
+        callbacksRef.current.onLoadError?.(offlineHint);
+      }
+    };
+
+    map.on('load', handleLoad);
+    map.on('style.load', handleStyleLoad);
+    map.on('error', handleError);
+    map.on('move', updateMotion);
+    map.on('zoom', updateMotion);
+    map.on('moveend', finishMotion);
+    map.on('zoomend', finishMotion);
+    map.on('movestart', backdropRefresh.cancel);
+    map.on('zoomstart', backdropRefresh.cancel);
+    map.on('dragstart', backdropRefresh.cancel);
+    registerCanvas();
     updateScale();
 
-    // Unified long-press / contextmenu / pick submission with gesture deduplication
+    // Unified click / right-click / touch long-press picking
     let lpTimer: number | null = null;
     let lpStart: { x: number; y: number } | null = null;
     let lastLongPressAt = 0;
@@ -212,11 +486,15 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       lpStart = null;
     };
 
-    map.on('click', (evt: L.LeafletMouseEvent) => {
+    map.on('click', (evt: maplibregl.MapMouseEvent) => {
+      const target = evt.originalEvent?.target;
+      if (target instanceof Element && target.closest('.maplibregl-marker, .maplibregl-ctrl')) {
+        return;
+      }
       if (pickModeRef.current) {
         callbacksRef.current.onMapPick({
-          lng: evt.latlng.lng,
-          lat: evt.latlng.lat,
+          lng: evt.lngLat.lng,
+          lat: evt.lngLat.lat,
           coordinateSystem: 'WGS84',
         });
       } else {
@@ -224,23 +502,29 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       }
     });
 
-    map.on('contextmenu', (evt: L.LeafletMouseEvent) => {
+    map.on('contextmenu', (evt: maplibregl.MapMouseEvent) => {
       evt.originalEvent.preventDefault();
       clearLp();
       if (performance.now() - lastLongPressAt < 700) return;
       lastLongPressAt = performance.now();
       callbacksRef.current.onMapPick({
-        lng: evt.latlng.lng,
-        lat: evt.latlng.lat,
+        lng: evt.lngLat.lng,
+        lat: evt.lngLat.lat,
         coordinateSystem: 'WGS84',
       });
     });
 
-    map.on('movestart zoomstart dragstart', clearLp);
+    map.on('movestart', clearLp);
+    map.on('zoomstart', clearLp);
+    map.on('dragstart', clearLp);
 
     const onTouchStart = (e: TouchEvent) => {
       clearLp();
       if (e.touches.length !== 1) return;
+      const target = e.target;
+      if (target instanceof Element && target.closest('.maplibregl-marker, .maplibregl-ctrl')) {
+        return;
+      }
       const t = e.touches[0];
       lpStart = { x: t.clientX, y: t.clientY };
       lpTimer = window.setTimeout(() => {
@@ -252,11 +536,10 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
         }
         lastLongPressAt = now;
         const rect = el.getBoundingClientRect();
-        const pt = L.point(lpStart.x - rect.left, lpStart.y - rect.top);
-        const latlng = map.containerPointToLatLng(pt);
+        const lngLat = map.unproject([lpStart.x - rect.left, lpStart.y - rect.top]);
         callbacksRef.current.onMapPick({
-          lng: latlng.lng,
-          lat: latlng.lat,
+          lng: lngLat.lng,
+          lat: lngLat.lat,
           coordinateSystem: 'WGS84',
         });
         clearLp();
@@ -279,231 +562,116 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     const ro = new ResizeObserver(() => {
       if (!el.isConnected || mapRef.current !== map) return;
       try {
-        map.invalidateSize(false);
+        map.resize();
       } catch {
-        // ignore if Leaflet is tearing down
+        // ignore resize race
       }
     });
     ro.observe(el);
 
     return () => {
       clearLp();
-      map.off('move zoom', updateMotion);
-      map.off('zoomend moveend', finishMotion);
-      map.off('movestart zoomstart dragstart', backdropRefresh.cancel);
-      for (const layer of tileLayersRef.current) layer.off('load', backdropRefresh.settle);
+      const center = map.getCenter();
+      initialCenterRef.current = { lng: center.lng, lat: center.lat, zoom: map.getZoom() };
       backdropRefresh.cancel();
+      setGlassSharedSceneCanvas(null);
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', clearLp);
       el.removeEventListener('touchcancel', clearLp);
       ro.disconnect();
+      placeMarkersRef.current.forEach((m) => m.remove());
+      placeMarkersRef.current = [];
+      routeMarkersRef.current.forEach((m) => m.remove());
+      routeMarkersRef.current = [];
+      userMarkerRef.current?.remove();
+      userMarkerRef.current = null;
+      draftMarkerRef.current?.remove();
+      draftMarkerRef.current = null;
       mapRef.current = null;
+      styleLoadedRef.current = false;
       try {
-        map.stop();
         map.remove();
       } catch {
-        // ignore Leaflet cleanup race on fast unmount
+        // ignore cleanup race
       }
-      markersLayerRef.current = null;
-      overlaysLayerRef.current = null;
-      djiRendererRef.current = null;
-      tileLayersRef.current = [];
     };
-  }, [backdropRefresh]);
+  }, [glassEnabled, backdropRefresh, syncGeoJsonOverlays]);
 
-  // Swap zero-key Esri ArcGIS tile layers cleanly for vector / traffic / satellite & akari / yoru theme
+  // Switch OpenFreeMap vector style cleanly between light (liberty) and dark themes or reload on network recovery
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-
-    for (const layer of tileLayersRef.current) {
-      layer.off('load', backdropRefresh.settle);
-      map.removeLayer(layer);
-    }
-    tileLayersRef.current = [];
-    const addTileLayer = (url: string, options: L.TileLayerOptions) =>
-      L.tileLayer(url, options).on('load', backdropRefresh.settle).addTo(map);
-
-    if (mapLayerMode === 'satellite') {
-      const sat = addTileLayer(
-        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-        { maxZoom: 19, maxNativeZoom: 17, crossOrigin: true },
-      );
-      const roads = addTileLayer(
-        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
-        { maxZoom: 19, maxNativeZoom: 15, opacity: 0.72, crossOrigin: true },
-      );
-      const placesRef = addTileLayer(
-        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
-        { maxZoom: 19, maxNativeZoom: 15, opacity: 0.92, crossOrigin: true },
-      );
-      tileLayersRef.current = [sat, roads, placesRef];
+    const desiredStyle = getStyleUrl(theme, droneHudActive);
+    if (desiredStyle === activeStyleUrlRef.current && reloadNonce === 0) {
       return;
     }
-
-    if (theme === 'yoru') {
-      const darkBase = addTileLayer(
-        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-        { maxZoom: 19, maxNativeZoom: 16, crossOrigin: true },
-      );
-      const darkRef = addTileLayer(
-        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
-        { maxZoom: 19, maxNativeZoom: 16, opacity: 0.92, crossOrigin: true },
-      );
-      tileLayersRef.current = [darkBase, darkRef];
-      return;
+    activeStyleUrlRef.current = desiredStyle;
+    styleLoadedRef.current = false;
+    try {
+      map.setStyle(desiredStyle);
+    } catch {
+      // ignore if map is tearing down
     }
+  }, [theme, droneHudActive, reloadNonce]);
 
-    const lightBase = addTileLayer(
-      'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-      { maxZoom: 19, maxNativeZoom: 16, crossOrigin: true },
-    );
-    const lightRef = addTileLayer(
-      'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
-      { maxZoom: 19, maxNativeZoom: 16, opacity: 0.94, crossOrigin: true },
-    );
-    tileLayersRef.current = [lightBase, lightRef];
-  }, [mapLayerMode, theme, backdropRefresh]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !airspaceOverlayEnabled) return;
-
-    const layer = L.tileLayer(`${AIRSPACE_TILE_BASE_URL}/{z}/{x}/{y}.png`, {
-      pane: 'airspace',
-      minZoom: AIRSPACE_MIN_ZOOM,
-      maxZoom: map.getMaxZoom(),
-      maxNativeZoom: AIRSPACE_MAX_NATIVE_ZOOM,
-    }).on('load', backdropRefresh.settle).addTo(map);
-
-    return () => {
-      layer.off('load', backdropRefresh.settle).remove();
-    };
-  }, [airspaceOverlayEnabled, backdropRefresh]);
-
-  // DJI FlySafe restricted zones, fetched in WGS84 for the current Leaflet bounds.
-  useEffect(() => {
-    const map = mapRef.current;
-    const renderer = djiRendererRef.current;
-    if (!map || !renderer || !airspaceOverlayEnabled) return;
-
-    let layers: L.Polygon[] = [];
-    let controller: AbortController | null = null;
-    let timer: number | null = null;
-
-    const clear = () => {
-      layers.forEach((layer) => layer.remove());
-      layers = [];
-    };
-
-    const refresh = () => {
-      controller?.abort();
-      const request = new AbortController();
-      controller = request;
-      const visible = map.getBounds();
-      const bounds = djiRequestBounds({
-        west: visible.getWest(),
-        south: visible.getSouth(),
-        east: visible.getEast(),
-        north: visible.getNorth(),
-      });
-      if (!bounds) {
-        clear();
-        return;
-      }
-      api
-        .getDjiAirspaceZones(bounds, request.signal)
-        .then(({ zones }) => {
-          if (request.signal.aborted) return;
-          clear();
-          for (const zone of zones) {
-            for (const polygon of zone.polygons) {
-              const ring = polygon.map(([lng, lat]) => [lat, lng] as [number, number]);
-              layers.push(
-                L.polygon(ring, {
-                  pane: 'djiZones',
-                  renderer,
-                  color: zone.color,
-                  weight: 1,
-                  opacity: 0.8,
-                  fillColor: zone.color,
-                  fillOpacity: 0.18,
-                  interactive: false,
-                }).addTo(map),
-              );
-            }
-          }
-          backdropRefresh.settle();
-        })
-        .catch(() => {
-          if (!request.signal.aborted) clear();
-        });
-    };
-
-    const schedule = () => {
-      if (timer !== null) window.clearTimeout(timer);
-      timer = window.setTimeout(refresh, 280);
-    };
-
-    map.on('moveend zoomend resize', schedule);
-    refresh();
-
-    return () => {
-      map.off('moveend zoomend resize', schedule);
-      if (timer !== null) window.clearTimeout(timer);
-      controller?.abort();
-      clear();
-    };
-  }, [airspaceOverlayEnabled, backdropRefresh]);
-
-  // Camera imperative handle (incoming lng/lat from App are GCJ-02 display coords -> convert to WGS84)
+  // Camera imperative handle (incoming lng/lat from App are GCJ-02 display coords -> convert to WGS-84)
   useImperativeHandle(ref, () => ({
     flyTo: (amapLng, amapLat, zoom) => {
       const map = mapRef.current;
       if (!map) return;
       const wgs = gcj02ToWgs84(amapLng, amapLat);
-      const targetZoom = zoom ?? Math.max(map.getZoom(), 14);
+      const targetZoom = zoom !== undefined ? Math.max(2, zoom - 0.5) : Math.max(map.getZoom(), 13.5);
       const { rightInsetPx: rInset, bottomInsetPx: bInset } = insetRef.current;
-      if (rInset > 0 || bInset > 0) {
-        const pt = map.project([wgs.lat, wgs.lng], targetZoom);
-        const shifted = map.unproject(
-          L.point(pt.x + rInset * 0.5, pt.y + bInset * 0.42),
-          targetZoom,
-        );
-        map.flyTo(shifted, targetZoom, { duration: 0.42 });
-      } else {
-        map.flyTo([wgs.lat, wgs.lng], targetZoom, { duration: 0.42 });
-      }
+      map.flyTo({
+        center: [wgs.lng, wgs.lat],
+        zoom: targetZoom,
+        padding: {
+          top: 40,
+          left: 40,
+          right: 40 + rInset,
+          bottom: 40 + bInset,
+        },
+        duration: 420,
+      });
     },
     jumpTo: (amapLng, amapLat, zoom) => {
       const map = mapRef.current;
       if (!map) return;
       const wgs = gcj02ToWgs84(amapLng, amapLat);
-      map.setView([wgs.lat, wgs.lng], zoom, { animate: false });
+      map.jumpTo({ center: [wgs.lng, wgs.lat], zoom: Math.max(2, zoom - 0.5) });
     },
     easeZoomTo: (amapLng, amapLat, zoom, durationMs = 950) => {
       const map = mapRef.current;
       if (!map) return;
       const wgs = gcj02ToWgs84(amapLng, amapLat);
-      map.flyTo([wgs.lat, wgs.lng], zoom, {
-        duration: Math.max(0.25, durationMs / 1000),
-        easeLinearity: 0.22,
+      map.easeTo({
+        center: [wgs.lng, wgs.lat],
+        zoom: Math.max(2, zoom - 0.5),
+        duration: Math.max(250, durationMs),
       });
     },
     setCamera3d: (options) => {
       const map = mapRef.current;
       if (!map) return;
-      if (options.lng !== undefined && options.lat !== undefined && options.zoom !== undefined) {
+      const next: maplibregl.CameraOptions = {};
+      if (options.lng !== undefined && options.lat !== undefined) {
         const wgs = gcj02ToWgs84(options.lng, options.lat);
-        if (options.immediate) {
-          map.setView([wgs.lat, wgs.lng], options.zoom, { animate: false });
-        } else {
-          map.flyTo([wgs.lat, wgs.lng], options.zoom, {
-            duration: Math.max(0.25, (options.durationMs ?? 950) / 1000),
-            easeLinearity: 0.22,
-          });
-        }
+        next.center = [wgs.lng, wgs.lat];
+      }
+      if (options.zoom !== undefined) {
+        next.zoom = Math.max(2, options.zoom - 0.5);
+      }
+      if (options.pitch !== undefined) {
+        next.pitch = options.pitch;
+      }
+      if (options.rotation !== undefined) {
+        next.bearing = -options.rotation;
+      }
+      if (options.immediate) {
+        map.jumpTo(next);
+      } else {
+        map.easeTo({ ...next, duration: Math.max(250, options.durationMs ?? 950) });
       }
     },
     zoomIn: () => mapRef.current?.zoomIn(),
@@ -513,16 +681,22 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       if (!map || list.length === 0) return;
       if (list.length === 1) {
         const p = list[0];
-        map.setView([p.coordinate.lat, p.coordinate.lng], 14);
+        map.easeTo({ center: [p.coordinate.lng, p.coordinate.lat], zoom: 13.5, duration: 420 });
         return;
       }
-      const bounds = L.latLngBounds(
-        list.map((p) => [p.coordinate.lat, p.coordinate.lng] as [number, number]),
-      );
+      const bounds = new maplibregl.LngLatBounds();
+      for (const p of list) {
+        bounds.extend([p.coordinate.lng, p.coordinate.lat]);
+      }
       map.fitBounds(bounds, {
-        paddingTopLeft: [48, 64],
-        paddingBottomRight: [48 + insetRef.current.rightInsetPx, 86 + insetRef.current.bottomInsetPx],
-        maxZoom: 15,
+        padding: {
+          top: 64,
+          left: 48,
+          right: 48 + insetRef.current.rightInsetPx,
+          bottom: 86 + insetRef.current.bottomInsetPx,
+        },
+        maxZoom: 14.5,
+        duration: 420,
       });
     },
     fitCoordinates: (coords) => {
@@ -530,16 +704,23 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       if (!map || coords.length === 0) return;
       const wgsPoints = coords.map((c) => {
         const w = gcj02ToWgs84(c.lng, c.lat);
-        return [w.lat, w.lng] as [number, number];
+        return [w.lng, w.lat] as [number, number];
       });
       if (wgsPoints.length === 1) {
-        map.setView(wgsPoints[0], 14);
+        map.easeTo({ center: wgsPoints[0], zoom: 13.5, duration: 420 });
         return;
       }
-      map.fitBounds(L.latLngBounds(wgsPoints), {
-        paddingTopLeft: [48, 64],
-        paddingBottomRight: [48 + insetRef.current.rightInsetPx, 86 + insetRef.current.bottomInsetPx],
-        maxZoom: 15,
+      const bounds = new maplibregl.LngLatBounds();
+      for (const pt of wgsPoints) bounds.extend(pt);
+      map.fitBounds(bounds, {
+        padding: {
+          top: 64,
+          left: 48,
+          right: 48 + insetRef.current.rightInsetPx,
+          bottom: 86 + insetRef.current.bottomInsetPx,
+        },
+        maxZoom: 14.5,
+        duration: 420,
       });
     },
   }));
@@ -550,27 +731,27 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     if (!map || hasFittedRef.current || places.length === 0) return;
     hasFittedRef.current = true;
     if (places.length === 1) {
-      map.setView([places[0].coordinate.lat, places[0].coordinate.lng], 14);
+      map.jumpTo({ center: [places[0].coordinate.lng, places[0].coordinate.lat], zoom: 13.5 });
     } else {
-      const bounds = L.latLngBounds(
-        places.map((p) => [p.coordinate.lat, p.coordinate.lng] as [number, number]),
-      );
+      const bounds = new maplibregl.LngLatBounds();
+      for (const p of places) bounds.extend([p.coordinate.lng, p.coordinate.lat]);
       map.fitBounds(bounds, {
-        paddingTopLeft: [44, 60],
-        paddingBottomRight: [44, 120],
-        maxZoom: 14,
+        padding: { top: 60, left: 44, right: 44, bottom: 120 },
+        maxZoom: 13.5,
+        duration: 0,
       });
     }
   }, [places]);
 
-  // Render place markers (with clean screen-space clustering when zoomed out)
+  // Render place markers (with screen-space clustering when zoomed out)
   useEffect(() => {
     const map = mapRef.current;
-    const layer = markersLayerRef.current;
-    if (!map || !layer) return;
-    layer.clearLayers();
+    if (!map) return;
 
-    const shouldCluster = zoomLevel <= 13 && places.length > 1;
+    placeMarkersRef.current.forEach((m) => m.remove());
+    placeMarkersRef.current = [];
+
+    const shouldCluster = zoomLevel <= 12.2 && places.length > 1;
     const clusterRadiusPx = 46;
     const clusters: Array<{ places: PlaceSummary[]; x: number; y: number }> = [];
 
@@ -580,10 +761,8 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
         clusters.push({ places: [place], x: 0, y: 0 });
         continue;
       }
-      const pt = map.latLngToContainerPoint([place.coordinate.lat, place.coordinate.lng]);
-      const match = clusters.find(
-        (c) => Math.hypot(c.x - pt.x, c.y - pt.y) < clusterRadiusPx,
-      );
+      const pt = map.project([place.coordinate.lng, place.coordinate.lat]);
+      const match = clusters.find((c) => Math.hypot(c.x - pt.x, c.y - pt.y) < clusterRadiusPx);
       if (match) {
         match.places.push(place);
       } else {
@@ -594,116 +773,90 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     for (const group of clusters) {
       if (group.places.length === 1) {
         const p = group.places[0];
-        const marker = L.marker([p.coordinate.lat, p.coordinate.lng], {
-          icon: createPinIcon(p, false, basketIds.has(p.id)),
-        });
-        marker.on('click', (evt) => {
-          L.DomEvent.stopPropagation(evt);
+        const el = buildPlacePinElement(p, false, basketIds.has(p.id));
+        el.addEventListener('click', (evt) => {
+          evt.stopPropagation();
           glassHaptics.selection();
           callbacksRef.current.onSelectPlace(p.id);
         });
-        marker.addTo(layer);
+        const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+          .setLngLat([p.coordinate.lng, p.coordinate.lat])
+          .addTo(map);
+        placeMarkersRef.current.push(marker);
       } else {
         const avgLat = group.places.reduce((sum, p) => sum + p.coordinate.lat, 0) / group.places.length;
         const avgLng = group.places.reduce((sum, p) => sum + p.coordinate.lng, 0) / group.places.length;
-        const marker = L.marker([avgLat, avgLng], {
-          icon: createClusterIcon(group.places.length),
-        });
-        marker.on('click', (evt) => {
-          L.DomEvent.stopPropagation(evt);
+        const el = document.createElement('div');
+        el.className = 'amap-cluster-dot';
+        el.textContent = String(group.places.length);
+        el.addEventListener('click', (evt) => {
+          evt.stopPropagation();
           glassHaptics.selection();
-          const bounds = L.latLngBounds(
-            group.places.map((p) => [p.coordinate.lat, p.coordinate.lng] as [number, number]),
-          );
-          map.fitBounds(bounds, { padding: [64, 64], maxZoom: Math.min(17, zoomLevel + 3) });
+          const bounds = new maplibregl.LngLatBounds();
+          for (const p of group.places) bounds.extend([p.coordinate.lng, p.coordinate.lat]);
+          map.fitBounds(bounds, { padding: 64, maxZoom: Math.min(16.5, zoomLevel + 3), duration: 380 });
         });
-        marker.addTo(layer);
+        const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+          .setLngLat([avgLng, avgLat])
+          .addTo(map);
+        placeMarkersRef.current.push(marker);
       }
     }
 
-    // Selected place marker always renders on top with title pill
     if (selectedPlaceId) {
       const sel = places.find((p) => p.id === selectedPlaceId);
       if (sel) {
-        const marker = L.marker([sel.coordinate.lat, sel.coordinate.lng], {
-          icon: createPinIcon(sel, true, basketIds.has(sel.id)),
-          zIndexOffset: 500,
-        });
-        marker.on('click', (evt) => {
-          L.DomEvent.stopPropagation(evt);
+        const el = buildPlacePinElement(sel, true, basketIds.has(sel.id));
+        el.style.zIndex = '50';
+        el.addEventListener('click', (evt) => {
+          evt.stopPropagation();
           glassHaptics.selection();
           callbacksRef.current.onSelectPlace(sel.id);
         });
-        marker.addTo(layer);
+        const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+          .setLngLat([sel.coordinate.lng, sel.coordinate.lat])
+          .addTo(map);
+        placeMarkersRef.current.push(marker);
       }
     }
-  }, [places, selectedPlaceId, basketIds, zoomLevel]);
+  }, [places, selectedPlaceId, basketIds, zoomLevel, glassEnabled]);
 
-  // Render overlays: draftPin, userLocation, distanceOverlay, routeOverlay
+  // Render vector overlays (distance circle, user accuracy circle, route polyline) + DOM markers
   useEffect(() => {
-    const layer = overlaysLayerRef.current;
-    if (!layer) return;
-    layer.clearLayers();
+    const map = mapRef.current;
+    if (!map) return;
 
-    if (distanceOverlay) {
-      const wgs = gcj02ToWgs84(distanceOverlay.lng, distanceOverlay.lat);
-      L.circle([wgs.lat, wgs.lng], {
-        radius: distanceOverlay.radiusMeters,
-        color: '#4f6ce8',
-        weight: 1.5,
-        dashArray: '6 5',
-        fillColor: '#4f6ce8',
-        fillOpacity: 0.1,
-      }).addTo(layer);
-    }
+    syncGeoJsonOverlays(map);
 
+    // User location blue pulsing dot + smooth flyTo (OPT-04)
+    userMarkerRef.current?.remove();
+    userMarkerRef.current = null;
     if (userLocation) {
       const wgs = gcj02ToWgs84(userLocation.lng, userLocation.lat);
-      if (userLocation.accuracy > 0) {
-        L.circle([wgs.lat, wgs.lng], {
-          radius: userLocation.accuracy,
-          color: '#2f6ef7',
-          weight: 1,
-          fillColor: '#2f6ef7',
-          fillOpacity: 0.14,
-        }).addTo(layer);
+      const el = document.createElement('div');
+      el.className = 'map-user-dot-amap';
+      el.innerHTML = '<span class="map-user-dot-core"></span>';
+      userMarkerRef.current = new maplibregl.Marker({ element: el, anchor: 'center' })
+        .setLngLat([wgs.lng, wgs.lat])
+        .addTo(map);
+
+      const locKey = `${userLocation.lng.toFixed(6)},${userLocation.lat.toFixed(6)},${Math.round(userLocation.accuracy)}`;
+      if (lastLocatedKeyRef.current !== locKey) {
+        lastLocatedKeyRef.current = locKey;
+        map.flyTo({
+          center: [wgs.lng, wgs.lat],
+          zoom: Math.max(map.getZoom(), 15.2),
+          duration: 420,
+        });
       }
-      L.marker([wgs.lat, wgs.lng], {
-        icon: L.divIcon({
-          className: 'open-leaflet-div-icon',
-          html: '<div class="map-user-dot-amap"><span class="map-user-dot-core"></span></div>',
-          iconSize: [16, 16],
-          iconAnchor: [8, 8],
-        }),
-        interactive: false,
-      }).addTo(layer);
+    } else {
+      lastLocatedKeyRef.current = null;
     }
 
-    if (draftPin) {
-      const wgs = gcj02ToWgs84(draftPin.lng, draftPin.lat);
-      L.marker([wgs.lat, wgs.lng], {
-        icon: L.divIcon({
-          className: 'open-leaflet-div-icon',
-          html: '<div class="map-distance-anchor-amap"><span class="map-distance-anchor-ring"></span><span class="map-distance-anchor-core"></span></div>',
-          iconSize: [16, 16],
-          iconAnchor: [8, 8],
-        }),
-        zIndexOffset: 600,
-      }).addTo(layer);
-    }
-
+    // Route stop badges
+    routeMarkersRef.current.forEach((m) => m.remove());
+    routeMarkersRef.current = [];
     if (routeOverlay && routeOverlay.points.length >= 2) {
-      const latlngs = routeOverlay.points.map((pt) => {
-        const w = gcj02ToWgs84(pt.lng, pt.lat);
-        return [w.lat, w.lng] as [number, number];
-      });
-      L.polyline(latlngs, {
-        color: '#2f6ef7',
-        weight: 4.5,
-        opacity: 0.88,
-        dashArray: '8 6',
-      }).addTo(layer);
-
       routeOverlay.points.forEach((pt, idx) => {
         const w = gcj02ToWgs84(pt.lng, pt.lat);
         const badge =
@@ -712,35 +865,95 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
             : pt.kind === 'destination'
               ? '终'
               : String(pt.index ?? idx + 1);
-        L.marker([w.lat, w.lng], {
-          icon: L.divIcon({
-            className: 'open-leaflet-div-icon',
-            html: `<div class="route-map-badge ${pt.completed ? 'done' : ''} ${pt.kind === 'origin' ? 'origin' : ''}">${escapeHtml(badge)}</div>`,
-            iconSize: [26, 26],
-            iconAnchor: [13, 13],
-          }),
-          zIndexOffset: 420,
-        }).addTo(layer);
+        const el = document.createElement('div');
+        el.className = `route-map-badge ${pt.completed ? 'done' : ''} ${pt.kind === 'origin' ? 'origin' : ''}`;
+        el.textContent = badge;
+        const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+          .setLngLat([w.lng, w.lat])
+          .addTo(map);
+        routeMarkersRef.current.push(marker);
       });
     }
-  }, [draftPin, userLocation, distanceOverlay, routeOverlay]);
+  }, [userLocation, distanceOverlay, routeOverlay, theme, glassEnabled, syncGeoJsonOverlays]);
+
+  // Sync draggable draft pin (OPT-04: matches AmapView drag-to-adjust experience)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!draftPin) {
+      draftMarkerRef.current?.remove();
+      draftMarkerRef.current = null;
+      return;
+    }
+
+    const wgs = gcj02ToWgs84(draftPin.lng, draftPin.lat);
+    if (draftMarkerRef.current) {
+      draftMarkerRef.current.setLngLat([wgs.lng, wgs.lat]);
+      return;
+    }
+
+    const el = document.createElement('div');
+    el.className = 'amap-draft-pin';
+    el.innerHTML = `
+      <span class="map-draft-ring"></span>
+      <span class="map-draft-head"><span class="map-draft-dot"></span></span>
+      <span class="map-draft-tip"></span>
+      <span class="map-draft-tag">新位置 · 可拖动</span>
+    `;
+    const marker = new maplibregl.Marker({
+      element: el,
+      anchor: 'bottom',
+      draggable: true,
+    })
+      .setLngLat([wgs.lng, wgs.lat])
+      .addTo(map);
+    marker.on('dragstart', () => {
+      glassHaptics.pickup();
+    });
+    marker.on('dragend', () => {
+      const pos = marker.getLngLat();
+      callbacksRef.current.onMapPick({
+        lng: pos.lng,
+        lat: pos.lat,
+        coordinateSystem: 'WGS84',
+      });
+    });
+    draftMarkerRef.current = marker;
+  }, [draftPin, glassEnabled]);
 
   useEffect(() => {
     if (mapRef.current) backdropRefresh.settle();
   }, [
-    backdropRefresh, theme, mapLayerMode, airspaceOverlayEnabled, zoomLevel,
-    places, selectedPlaceId, basketIds, draftPin, userLocation, distanceOverlay, routeOverlay,
+    backdropRefresh,
+    theme,
+    mapLayerMode,
+    zoomLevel,
+    places,
+    selectedPlaceId,
+    basketIds,
+    draftPin,
+    userLocation,
+    distanceOverlay,
+    routeOverlay,
   ]);
+
+  const layerNoticeText =
+    !droneHudActive && mapLayerMode === 'satellite'
+      ? '开源矢量底图暂不含卫星影像'
+      : !droneHudActive && mapLayerMode === 'traffic'
+        ? '开源矢量底图暂不含实时路况'
+        : null;
 
   return (
     <div className={`open-map-host ${pickMode ? 'picking' : ''}`}>
-      <div ref={containerRef} className="open-map-canvas" />
-      {mapLayerMode === 'traffic' && (
+      <div ref={containerRef} className="open-map-canvas" aria-label="OpenFreeMap 开源矢量底图" />
+      {layerNoticeText && (
         <div className="am-traffic-notice ya-glass-strong" data-glass-tier="veil">
-          <span>默认地图暂不含实时路况</span>
+          <span>{layerNoticeText}</span>
           {onOpenKeyGuide && (
             <button type="button" onClick={onOpenKeyGuide}>
-              免费接入高德
+              配置高德 Key
             </button>
           )}
         </div>

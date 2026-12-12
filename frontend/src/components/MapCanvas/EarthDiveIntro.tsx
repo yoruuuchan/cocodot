@@ -666,7 +666,7 @@ export function EarthDiveIntro({
         layer.mat.uniforms.uOpacity.value = clamp(deckEnvelope * proximity * (0.45 + i * 0.09), 0, 0.82);
       }
 
-      // Authentic DJI O4 digital signal takeover & cloud punch-through RF breakup (peaks cleanly at handoff p = 0.80)
+      // Digital video signal takeover & cloud punch-through RF breakup (peaks cleanly at handoff p = 0.80)
       const rfRamp = smoothstep(0.38, 0.76, p);
       const handoffPeak = Math.exp(-Math.pow((p - 0.805) / 0.085, 2));
       const microBurst =
@@ -756,7 +756,7 @@ export function EarthDiveIntro({
         const pitchPx = clamp(-speedCurve * 16 + smoothstep(0.76, 0.96, p) * 16, -18, 12);
 
         let bootStatus: string | null = null;
-        if (p >= 0.08 && p < 0.24) bootStatus = 'O4 AIR UNIT · LINKING';
+        if (p >= 0.08 && p < 0.24) bootStatus = 'VIDEO LINK · ACQUIRING';
         else if (p >= 0.24 && p < 0.44) bootStatus = 'GPS ACQUIRING · ORBIT LOCK';
         else if (p >= 0.44 && p < 0.68) bootStatus = 'HOME LOCK · TERMINAL DIVE';
         else if (p >= 0.68 && p < 0.86) bootStatus = 'LOW BITRATE · RF INTERFERENCE';

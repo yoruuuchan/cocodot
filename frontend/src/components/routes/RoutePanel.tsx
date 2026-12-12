@@ -36,7 +36,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { api, getFriendlyErrorMessage } from '../../api/client';
+import { api, getFriendlyErrorMessage, isLocationSettingsError } from '../../api/client';
 import type {
   Basket,
   CoordinateInput,
@@ -49,10 +49,12 @@ import type {
   RoutePlan,
   SavedRoute,
 } from '../../api/types';
+import { isNativeApp } from '../../local/amapKeys';
 import { useAppPreferences } from '../../utils/appPreferences';
 import { formatDistance, formatTimestamp } from '../../utils/format';
 import { glassHaptics } from '../../utils/glassHaptics';
 import { applyRubberBand, GLASS_SPRING } from '../../utils/glassOptics';
+import { openAppSettings, openExternalUrl } from '../../utils/nativeBridge';
 import {
   buildExternalNavUrl,
   formatRouteDuration,
@@ -143,6 +145,9 @@ interface Props {
   onOpenExport: () => void;
   onCloseExport: () => void;
   onExportSavedRoute: (id: string, name: string) => Promise<void>;
+  onSavedRouteUpdated?: (route: RouteDetail) => void;
+  onSavedRouteDeleted?: (routeId: string) => void;
+  registerBackHandler?: (handler: (() => boolean) | null) => void;
   onClose: () => void;
 }
 
@@ -317,13 +322,16 @@ export function RoutePanel({
   onOpenExport,
   onCloseExport,
   onExportSavedRoute,
+  onSavedRouteUpdated,
+  onSavedRouteDeleted,
+  registerBackHandler,
   onClose,
 }: Props) {
   const { prefs } = useAppPreferences();
-  const collectionPlaceIds = useMemo(
-    () => new Set(collections.flatMap((collection) => collection.placeIds)),
-    [collections],
-  );
+  const collectionPlaceIds = useMemo(() => {
+    const ids = collections.flatMap((collection) => collection.placeIds);
+    return ids.length > 0 ? new Set(ids) : undefined;
+  }, [collections]);
   const [view, setView] = useState<'edit' | 'saved' | 'trip'>(() =>
     initialRouteId ? 'trip' : initialView,
   );
@@ -352,7 +360,10 @@ export function RoutePanel({
   const [savedMenuId, setSavedMenuId] = useState<string | null>(null);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [nameInputFocused, setNameInputFocused] = useState(false);
-  const [navigationFallback, setNavigationFallback] = useState<string | null>(null);
+  const [navigationFallback, setNavigationFallback] = useState<{
+    message: string;
+    showSettings: boolean;
+  } | null>(null);
   const [error, setError] = useState('');
   const [suggestedStops, setSuggestedStops] = useState<RouteLocation[] | null>(null);
   // Mobile 3-stop continuous liquid-glass sheet state
@@ -803,6 +814,7 @@ export function RoutePanel({
       if (!mounted.current) return;
       setTrip(result);
       setView('trip');
+      onSavedRouteUpdated?.(result);
       glassHaptics.confirm();
       onNotify?.(`已保存路线「${result.name}」`, 'ok');
       if (!plan) void calculate(result.draft, false);
@@ -821,6 +833,7 @@ export function RoutePanel({
     try {
       await api.deleteSavedRoute(pendingDeleteRoute.id);
       setSavedRoutes((current) => current.filter((route) => route.id !== pendingDeleteRoute.id));
+      onSavedRouteDeleted?.(pendingDeleteRoute.id);
       glassHaptics.confirm();
       onNotify?.(`已删除路线「${pendingDeleteRoute.name}」`, 'info');
       setPendingDeleteRoute(null);
@@ -849,27 +862,44 @@ export function RoutePanel({
     setView('edit');
   }
 
+  const progressQueueRef = useRef(Promise.resolve());
+
   async function markProgress(id: string, checked: boolean) {
     if (!trip) return;
-    setBusy(true);
-    setError('');
-    try {
-      setTrip(await api.setRouteProgress(trip.id, id, checked));
-      setNavigationFallback(null);
-      if (checked) glassHaptics.confirm();
-      else glassHaptics.selection();
-    } catch (failure) {
-      glassHaptics.reject();
-      setError(getFriendlyErrorMessage(failure, '无法更新出行进度'));
-    } finally {
-      setBusy(false);
-    }
+    const routeId = trip.id;
+    const run = async () => {
+      setBusy(true);
+      setError('');
+      try {
+        const updated = await api.setRouteProgress(routeId, id, checked);
+        if (!mounted.current) return;
+        setTrip(updated);
+        onSavedRouteUpdated?.(updated);
+        setNavigationFallback(null);
+        if (checked) glassHaptics.confirm();
+        else glassHaptics.selection();
+      } catch (failure) {
+        if (mounted.current) {
+          glassHaptics.reject();
+          setError(getFriendlyErrorMessage(failure, '无法更新出行进度'));
+        }
+      } finally {
+        if (mounted.current) setBusy(false);
+      }
+    };
+    const nextTask = progressQueueRef.current.then(run, run);
+    progressQueueRef.current = nextTask;
+    await nextTask;
   }
 
   function openNavigation(origin: RouteLocation) {
     if (!nextPlace || !trip) return;
     const url = buildExternalNavUrl(prefs.navApp, nextPlace, trip.draft.mode, origin);
-    if (url) window.location.assign(url);
+    if (url) {
+      void openExternalUrl(url).catch(() => {
+        onNotify?.('无法拉起外部导航应用，请检查浏览器或地图应用权限', 'error');
+      });
+    }
   }
 
   async function navigateFromGps() {
@@ -880,9 +910,14 @@ export function RoutePanel({
       const location = await getCurrentRouteLocation();
       if (mounted.current) openNavigation(location);
     } catch (failure) {
-      if (mounted.current) setNavigationFallback(getFriendlyErrorMessage(failure, '定位不可用'));
+      if (mounted.current) {
+        setNavigationFallback({
+          message: getFriendlyErrorMessage(failure, '定位不可用'),
+          showSettings: isNativeApp() && isLocationSettingsError(failure),
+        });
+      }
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
@@ -1062,6 +1097,40 @@ export function RoutePanel({
     }
   };
 
+  const handleBackRef = useRef<() => boolean>(() => false);
+  handleBackRef.current = () => {
+    if (pendingDeleteRoute !== null) {
+      if (!busy) setPendingDeleteRoute(null);
+      return true;
+    }
+    if (savedMenuId || modeMenuOpen) {
+      setSavedMenuId(null);
+      setModeMenuOpen(false);
+      return true;
+    }
+    if (pick) {
+      setPick(pick.kind === 'destination' ? { kind: 'finish' } : null);
+      return true;
+    }
+    if (view === 'edit' && editor.id && trip) {
+      setView('trip');
+      if (!plan && !planning) void calculate(trip.draft);
+      return true;
+    }
+    if (view === 'trip' && !initialRouteId) {
+      showSaved();
+      return true;
+    }
+    onClose();
+    return true;
+  };
+
+  useEffect(() => {
+    if (!registerBackHandler) return;
+    registerBackHandler(() => handleBackRef.current());
+    return () => registerBackHandler(null);
+  }, [registerBackHandler]);
+
   if (pickingOnMap) return null;
 
   const title =
@@ -1124,7 +1193,7 @@ export function RoutePanel({
     onFitCoordinates(activeOverlay.points.map((pt) => ({ lng: pt.lng, lat: pt.lat })));
   };
 
-  // Shared hero header for edit & trip views (Apple Maps Guide style: cover + title + subtitle)
+  // Shared hero header for edit & trip views (cover + title + subtitle)
   const renderHero = () => {
     if (pick || view === 'saved') return null;
     return (
@@ -1229,10 +1298,18 @@ export function RoutePanel({
           {savedRoutes.length > 0 && (
             <div className="am-route-saved-list">
               {savedRoutes.map((route) => {
-                const firstCover = route.draft.stopIds
+                const rawStopIds = route.draft.stopIds ?? [];
+                const activeStopIds =
+                  placeMetaById.size > 0
+                    ? rawStopIds.filter((id) => placeMetaById.has(id))
+                    : rawStopIds;
+                const activeStopSet = new Set(activeStopIds);
+                const firstCover = activeStopIds
                   .map((id) => placeMetaById.get(id)?.coverImageUrl)
                   .find((url): url is string => Boolean(url));
-                const doneCount = route.completedStopIds?.length ?? 0;
+                const doneCount = (route.completedStopIds ?? []).filter((id) =>
+                  activeStopSet.has(id),
+                ).length;
                 const menuOpen = savedMenuId === route.id;
                 return (
                   <div className="am-route-card am-route-saved-row" key={route.id}>
@@ -1252,7 +1329,7 @@ export function RoutePanel({
                       <span className="am-route-saved-info">
                         <span className="am-route-row-title">{route.name}</span>
                         <span className="am-route-row-sub">
-                          {ROUTE_MODE_LABELS[route.draft.mode]} · {route.draft.stopIds.length} 站
+                          {ROUTE_MODE_LABELS[route.draft.mode]} · {activeStopIds.length} 站
                           {doneCount > 0 ? ` · 已打卡 ${doneCount}` : ''} ·{' '}
                           {formatTimestamp(route.updatedAt)}
                         </span>
@@ -1767,8 +1844,20 @@ export function RoutePanel({
                 <AlertTriangle size={14} strokeWidth={2} />
                 <span>无法获取当前位置，请选择出发点</span>
               </div>
-              <p className="am-route-row-sub">{navigationFallback}</p>
+              <p className="am-route-fallback-msg">{navigationFallback.message}</p>
               <div className="am-route-inline-actions">
+                {navigationFallback.showSettings && (
+                  <button
+                    type="button"
+                    className="am-route-pill-btn primary"
+                    onClick={() => {
+                      glassHaptics.selection();
+                      void openAppSettings();
+                    }}
+                  >
+                    去设置
+                  </button>
+                )}
                 <button
                   type="button"
                   className="am-route-pill-btn subtle"
@@ -1870,7 +1959,7 @@ export function RoutePanel({
           }
           aria-label={title}
         >
-          {/* Floating draggable top bar / collapsed Apple Maps glass pill */}
+          {/* Floating draggable top bar / collapsed glass pill */}
           <div
             className={`am-route-top ${mobileScrolled && !isPillGlass ? 'is-scrolled' : ''}`}
             data-glass-host={isPillGlass ? '' : undefined}

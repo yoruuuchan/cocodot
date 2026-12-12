@@ -1,49 +1,24 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { api } from '../../api/client';
 import type { AmapSdk, CoordinateInput, MapLayerMode, PlaceSummary } from '../../api/types';
 import { loadAmapSdk } from '../../local/amapSdk';
-import { gcj02ToWgs84, wgs84ToGcj02 } from '../../local/coords';
+import { gcj02ToWgs84 } from '../../local/coords';
 import { glassHaptics } from '../../utils/glassHaptics';
 import {
   createGlassBackdropRefresh,
   MAP_BACKDROP_SETTLE_DELAYS,
 } from '../liquid-glass/backdrop-refresh';
 import { setGlassSharedSceneCanvas } from '../liquid-glass/engine';
-import {
-  AIRSPACE_MIN_ZOOM,
-  AIRSPACE_TILE_BASE_URL,
-  visibleAirspaceTiles,
-} from './airspaceTiles';
-import { djiRequestBounds } from './djiZones';
+import { getAmapWebglOptions } from './amapPerfFlags';
 import type { MapCamera3dOptions, MapCameraHandle, MapCanvasCommonProps } from './FallbackCanvasMap';
 import { buildMarkerSvgHtml, getMarkerVisual } from './markerStyle';
 
 interface AmapViewProps extends MapCanvasCommonProps {
   sdk: AmapSdk;
   mapLayerMode: MapLayerMode;
-  airspaceOverlayEnabled: boolean;
+  glassEnabled?: boolean;
   fpv3dBuildings?: boolean;
   onSdkError: (reason: string) => void;
   onGeolocateResult?: (coord: CoordinateInput) => void;
-}
-
-type AirspaceTileCacheEntry =
-  | { status: 'loading'; img: HTMLImageElement }
-  | { status: 'loaded'; img: HTMLImageElement }
-  | { status: 'error' };
-
-const AIRSPACE_TILE_CACHE_LIMIT = 256;
-const airspaceTileCache = new Map<string, AirspaceTileCacheEntry>();
-const airspaceTileListeners = new Set<() => void>();
-
-function putAirspaceTileCache(key: string, entry: AirspaceTileCacheEntry): void {
-  airspaceTileCache.delete(key);
-  airspaceTileCache.set(key, entry);
-  while (airspaceTileCache.size > AIRSPACE_TILE_CACHE_LIMIT) {
-    const oldest = airspaceTileCache.keys().next().value;
-    if (oldest === undefined) break;
-    airspaceTileCache.delete(oldest);
-  }
 }
 
 function escapeHtml(text: string): string {
@@ -72,47 +47,11 @@ function computeScaleFromMap(map: any): string {
   }
 }
 
-function drawTexturedTriangle(
-  ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement,
-  sx0: number,
-  sy0: number,
-  sx1: number,
-  sy1: number,
-  sx2: number,
-  sy2: number,
-  dx0: number,
-  dy0: number,
-  dx1: number,
-  dy1: number,
-  dx2: number,
-  dy2: number,
-): void {
-  const denom = sx0 * (sy1 - sy2) - sy0 * (sx1 - sx2) + (sx1 * sy2 - sx2 * sy1);
-  if (Math.abs(denom) < 1e-4) return;
-  const a = (dx0 * (sy1 - sy2) - sy0 * (dx1 - dx2) + (dx1 * sy2 - dx2 * sy1)) / denom;
-  const b = (dy0 * (sy1 - sy2) - sy0 * (dy1 - dy2) + (dy1 * sy2 - dy2 * sy1)) / denom;
-  const c = (sx0 * (dx1 - dx2) - dx0 * (sx1 - sx2) + (sx1 * dx2 - sx2 * dx1)) / denom;
-  const d = (sx0 * (dy1 - dy2) - dy0 * (sx1 - sx2) + (sx1 * dy2 - sx2 * dy1)) / denom;
-  const e = (sx0 * (sy1 * dx2 - sy2 * dx1) - sy0 * (sx1 * dx2 - sx2 * dx1) + dx0 * (sx1 * sy2 - sx2 * sy1)) / denom;
-  const f = (sx0 * (sy1 * dy2 - sy2 * dy1) - sy0 * (sx1 * dy2 - sx2 * dy1) + dy0 * (sx1 * sy2 - sx2 * sy1)) / denom;
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(dx0, dy0);
-  ctx.lineTo(dx1, dy1);
-  ctx.lineTo(dx2, dy2);
-  ctx.closePath();
-  ctx.clip();
-  ctx.transform(a, b, c, d, e, f);
-  ctx.drawImage(img, 0, 0);
-  ctx.restore();
-}
-
 export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function AmapView(
   {
     sdk,
     mapLayerMode,
-    airspaceOverlayEnabled,
+    glassEnabled = true,
     fpv3dBuildings = false,
     places,
     selectedPlaceId,
@@ -147,8 +86,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
   const satelliteLayerRef = useRef<any>(null);
   const roadNetLayerRef = useRef<any>(null);
   const trafficLayerRef = useRef<any>(null);
-  const stopAirspaceOverlayRef = useRef<(() => void) | null>(null);
-  const stopDjiOverlayRef = useRef<(() => void) | null>(null);
+  const lastViewRef = useRef<{ center: [number, number]; zoom: number } | null>(null);
   const hasFittedRef = useRef(false);
   const backdropRefresh = useMemo(() => createGlassBackdropRefresh(MAP_BACKDROP_SETTLE_DELAYS, true), []);
 
@@ -282,10 +220,11 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
       .then((AMap) => {
         const el = containerRef.current;
         if (cancelled || !el) return;
+        const savedView = lastViewRef.current;
         const map = new AMap.Map(el, {
-          zoom: 12.5,
+          zoom: savedView?.zoom ?? 12.5,
           zooms: [3, 20],
-          center: [106.5715, 29.5473],
+          center: savedView?.center ?? [106.5715, 29.5473],
           viewMode: '3D',
           pitch: 0,
           rotation: 0,
@@ -294,9 +233,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
           skyColor: '#091426',
           mapStyle: theme === 'yoru' ? 'amap://styles/darkblue' : 'amap://styles/whitesmoke',
           showBuildingBlock: true,
-          WebGLParams: {
-            preserveDrawingBuffer: true,
-          },
+          WebGLParams: getAmapWebglOptions(glassEnabled),
         });
         instance = map;
         setMap(map);
@@ -474,13 +411,20 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
       trafficLayerRef.current = null;
       hasFittedRef.current = false;
       if (instance) {
-        stopAirspaceOverlayRef.current?.();
-        stopDjiOverlayRef.current?.();
+        try {
+          const c = instance.getCenter?.();
+          const z = instance.getZoom?.();
+          if (c && typeof z === 'number' && Number.isFinite(z)) {
+            lastViewRef.current = { center: [c.getLng(), c.getLat()], zoom: z };
+          }
+        } catch {
+          // ignore view snapshot error during teardown
+        }
         instance.destroy();
         setMap(null);
       }
     };
-  }, [sdkKey, sdkVersion, securityProxyPath, onSdkError, backdropRefresh]);
+  }, [sdkKey, sdkVersion, securityProxyPath, glassEnabled, onSdkError, backdropRefresh]);
 
   // Sync map style with akari / yoru theme (crisp charcoal dark style during FPV 3D buildings view for clear 3D wall contrast)
   useEffect(() => {
@@ -689,297 +633,6 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     }
   }, [map, mapLayerMode, fpv3dBuildings]);
 
-  useEffect(() => {
-    const AMap = window.AMap;
-    if (!map || !AMap || !airspaceOverlayEnabled || !AMap.CustomLayer) return;
-
-    const canvas = document.createElement('canvas');
-    canvas.style.pointerEvents = 'none';
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    let disposed = false;
-    let rafId: number | null = null;
-
-    const renderTiles = () => {
-      if (disposed) return;
-      const size = map.getSize?.();
-      const width = Math.round(size?.width ?? containerRef.current?.clientWidth ?? 0);
-      const height = Math.round(size?.height ?? containerRef.current?.clientHeight ?? 0);
-      if (width <= 0 || height <= 0) return;
-
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const pixelWidth = Math.round(width * dpr);
-      const pixelHeight = Math.round(height * dpr);
-      if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-        canvas.width = pixelWidth;
-        canvas.height = pixelHeight;
-        canvas.style.width = `${width}px`;
-        canvas.style.height = `${height}px`;
-      }
-
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, height);
-
-      const zoom = map.getZoom?.();
-      if (typeof zoom !== 'number' || !Number.isFinite(zoom)) return;
-      const bounds = map.getBounds?.();
-      if (!bounds) return;
-
-      const southwest = bounds.getSouthWest();
-      const northeast = bounds.getNorthEast();
-      const wgsSouthwest = gcj02ToWgs84(southwest.getLng(), southwest.getLat());
-      const wgsNortheast = gcj02ToWgs84(northeast.getLng(), northeast.getLat());
-      const midLng = (wgsSouthwest.lng + wgsNortheast.lng) / 2;
-      const midLat = (wgsSouthwest.lat + wgsNortheast.lat) / 2;
-      const colEdges = new Map<number, number>();
-      const rowEdges = new Map<number, number>();
-
-      const getColEdgeX = (z: number, col: number): number | null => {
-        const cached = colEdges.get(col);
-        if (cached !== undefined) return cached;
-        const lng = (col / 2 ** z) * 360 - 180;
-        const gcj = wgs84ToGcj02(lng, midLat);
-        const pt = map.lngLatToContainer([gcj.lng, gcj.lat]);
-        if (!pt || !Number.isFinite(pt.x)) return null;
-        const x = Math.round(pt.x);
-        colEdges.set(col, x);
-        return x;
-      };
-
-      const getRowEdgeY = (z: number, row: number): number | null => {
-        const cached = rowEdges.get(row);
-        if (cached !== undefined) return cached;
-        const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * row) / 2 ** z))) * 180) / Math.PI;
-        const gcj = wgs84ToGcj02(midLng, lat);
-        const pt = map.lngLatToContainer([gcj.lng, gcj.lat]);
-        if (!pt || !Number.isFinite(pt.y)) return null;
-        const y = Math.round(pt.y);
-        rowEdges.set(row, y);
-        return y;
-      };
-
-      const pitch = typeof map.getPitch === 'function' ? Number(map.getPitch()) || 0 : 0;
-      const rotation = typeof map.getRotation === 'function' ? Number(map.getRotation()) || 0 : 0;
-      const isFlat = Math.abs(pitch) < 0.25 && Math.abs(((rotation % 360) + 360) % 360) < 0.25;
-
-      const projectWgsCorner = (lng: number, lat: number): { x: number; y: number } | null => {
-        const gcj = wgs84ToGcj02(lng, lat);
-        const pt = map.lngLatToContainer([gcj.lng, gcj.lat]);
-        if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return null;
-        return { x: pt.x, y: pt.y };
-      };
-
-      let drawnCount = 0;
-      const maxTiles = isFlat ? Infinity : 72;
-      const latSpan = Math.max(0.005, wgsNortheast.lat - wgsSouthwest.lat);
-      const lngSpan = Math.max(0.005, wgsNortheast.lng - wgsSouthwest.lng);
-      const querySouthwest = isFlat
-        ? wgsSouthwest
-        : {
-            lng: wgsSouthwest.lng - lngSpan * 0.45,
-            lat: wgsSouthwest.lat - latSpan * 0.45,
-            coordinateSystem: 'WGS84' as const,
-          };
-      const queryNortheast = isFlat
-        ? wgsNortheast
-        : {
-            lng: wgsNortheast.lng + lngSpan * 0.45,
-            lat: wgsNortheast.lat + latSpan * 0.85,
-            coordinateSystem: 'WGS84' as const,
-          };
-
-      for (const tile of visibleAirspaceTiles(zoom, querySouthwest, queryNortheast)) {
-        if (drawnCount >= maxTiles) break;
-        drawnCount += 1;
-        const key = `${tile.z}/${tile.x}/${tile.y}`;
-        let entry = airspaceTileCache.get(key);
-        if (!entry) {
-          const img = new Image();
-          img.crossOrigin = 'anonymous';
-          img.decoding = 'async';
-          entry = { status: 'loading', img };
-          putAirspaceTileCache(key, entry);
-          img.onload = () => {
-            putAirspaceTileCache(key, { status: 'loaded', img });
-            for (const notify of airspaceTileListeners) notify();
-          };
-          img.onerror = () => {
-            putAirspaceTileCache(key, { status: 'error' });
-          };
-          img.src = `${AIRSPACE_TILE_BASE_URL}/${key}.png`;
-          continue;
-        }
-        if (entry.status !== 'loaded') continue;
-        putAirspaceTileCache(key, entry);
-
-        if (isFlat) {
-          const x0 = getColEdgeX(tile.z, tile.x);
-          const x1 = getColEdgeX(tile.z, tile.x + 1);
-          const y0 = getRowEdgeY(tile.z, tile.y);
-          const y1 = getRowEdgeY(tile.z, tile.y + 1);
-          if (x0 === null || x1 === null || y0 === null || y1 === null) continue;
-
-          const drawW = x1 - x0;
-          const drawH = y1 - y0;
-          if (drawW <= 0 || drawH <= 0) continue;
-          if (x1 < 0 || y1 < 0 || x0 > width || y0 > height) continue;
-
-          ctx.drawImage(entry.img, x0, y0, drawW, drawH);
-        } else {
-          const west = (tile.x / 2 ** tile.z) * 360 - 180;
-          const east = ((tile.x + 1) / 2 ** tile.z) * 360 - 180;
-          const north = (Math.atan(Math.sinh(Math.PI * (1 - (2 * tile.y) / 2 ** tile.z))) * 180) / Math.PI;
-          const south =
-            (Math.atan(Math.sinh(Math.PI * (1 - (2 * (tile.y + 1)) / 2 ** tile.z))) * 180) / Math.PI;
-          const nw = projectWgsCorner(west, north);
-          const ne = projectWgsCorner(east, north);
-          const se = projectWgsCorner(east, south);
-          const sw = projectWgsCorner(west, south);
-          if (!nw || !ne || !se || !sw) continue;
-          const minX = Math.min(nw.x, ne.x, se.x, sw.x);
-          const maxX = Math.max(nw.x, ne.x, se.x, sw.x);
-          const minY = Math.min(nw.y, ne.y, se.y, sw.y);
-          const maxY = Math.max(nw.y, ne.y, se.y, sw.y);
-          if (maxX < 0 || maxY < 0 || minX > width || minY > height) continue;
-          if (maxX - minX > width * 3.5 || maxY - minY > height * 3.5) continue;
-          const iw = entry.img.naturalWidth || 256;
-          const ih = entry.img.naturalHeight || 256;
-          drawTexturedTriangle(ctx, entry.img, 0, 0, iw, 0, iw, ih, nw.x, nw.y, ne.x, ne.y, se.x, se.y);
-          drawTexturedTriangle(ctx, entry.img, 0, 0, iw, ih, 0, ih, nw.x, nw.y, se.x, se.y, sw.x, sw.y);
-        }
-      }
-    };
-
-    const scheduleRender = () => {
-      if (disposed || rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        renderTiles();
-        backdropRefresh.settle();
-      });
-    };
-
-    airspaceTileListeners.add(scheduleRender);
-
-    const layer = new AMap.CustomLayer(canvas, {
-      zooms: [AIRSPACE_MIN_ZOOM, 20],
-      // Above base, road and traffic layers, below DJI zones, route and distance overlays.
-      zIndex: 20,
-      alwaysRender: true,
-    });
-    layer.render = renderTiles;
-    layer.setMap(map);
-    scheduleRender();
-
-    const stop = () => {
-      if (stopAirspaceOverlayRef.current !== stop) return;
-      stopAirspaceOverlayRef.current = null;
-      disposed = true;
-      airspaceTileListeners.delete(scheduleRender);
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      layer.render = () => {};
-      layer.hide?.();
-      layer.setMap?.(null);
-      map.removeLayer?.(layer);
-      layer.destroy?.();
-      canvas.remove();
-    };
-    stopAirspaceOverlayRef.current = stop;
-    return stop;
-  }, [map, airspaceOverlayEnabled, backdropRefresh]);
-
-  // DJI FlySafe restricted zones: backend polygons are WGS84, Amap draws GCJ-02.
-  useEffect(() => {
-    const AMap = window.AMap;
-    if (!map || !AMap || !airspaceOverlayEnabled) return;
-
-    let overlays: any[] = [];
-    let controller: AbortController | null = null;
-    let timer: number | null = null;
-
-    const clear = () => {
-      if (overlays.length) map.remove(overlays);
-      overlays = [];
-    };
-
-    const refresh = () => {
-      controller?.abort();
-      const request = new AbortController();
-      controller = request;
-      const visible = map.getBounds();
-      if (!visible) return;
-      const southWest = visible.getSouthWest();
-      const northEast = visible.getNorthEast();
-      const wgsSouthWest = gcj02ToWgs84(southWest.getLng(), southWest.getLat());
-      const wgsNorthEast = gcj02ToWgs84(northEast.getLng(), northEast.getLat());
-      const bounds = djiRequestBounds({
-        west: wgsSouthWest.lng,
-        south: wgsSouthWest.lat,
-        east: wgsNorthEast.lng,
-        north: wgsNorthEast.lat,
-      });
-      if (!bounds) {
-        clear();
-        return;
-      }
-      api
-        .getDjiAirspaceZones(bounds, request.signal)
-        .then(({ zones }) => {
-          if (request.signal.aborted) return;
-          clear();
-          overlays = zones.flatMap((zone) =>
-            zone.polygons.map((polygon) => {
-              const path = polygon.map(([lng, lat]) => {
-                const gcj = wgs84ToGcj02(lng, lat);
-                return [gcj.lng, gcj.lat];
-              });
-              return new AMap.Polygon({
-                path,
-                strokeColor: zone.color,
-                strokeOpacity: 0.8,
-                strokeWeight: 1,
-                fillColor: zone.color,
-                fillOpacity: 0.18,
-                zIndex: 30,
-                bubble: true,
-              });
-            }),
-          );
-          if (overlays.length) map.add(overlays);
-          backdropRefresh.settle();
-        })
-        .catch(() => {
-          if (!request.signal.aborted) clear();
-        });
-    };
-
-    const schedule = () => {
-      if (timer !== null) window.clearTimeout(timer);
-      timer = window.setTimeout(refresh, 280);
-    };
-
-    const events = ['complete', 'moveend', 'zoomend', 'resize'] as const;
-    for (const event of events) map.on(event, schedule);
-    refresh();
-
-    const stop = () => {
-      if (stopDjiOverlayRef.current !== stop) return;
-      stopDjiOverlayRef.current = null;
-      for (const event of events) map.off(event, schedule);
-      if (timer !== null) window.clearTimeout(timer);
-      controller?.abort();
-      clear();
-    };
-    stopDjiOverlayRef.current = stop;
-    return stop;
-  }, [map, airspaceOverlayEnabled, backdropRefresh]);
-
   // Sync markers and AMap.MarkerCluster
   useEffect(() => {
     const AMap = window.AMap;
@@ -1140,15 +793,20 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
   useEffect(() => {
     if (map) backdropRefresh.settle();
   }, [
-    map, backdropRefresh, theme, fpv3dBuildings, mapLayerMode, airspaceOverlayEnabled,
+    map, backdropRefresh, theme, fpv3dBuildings, mapLayerMode,
     places, selectedPlaceId, basketIds, draftPin, userLocation, distanceOverlay, routeOverlay,
   ]);
 
   return (
-    <div
-      ref={containerRef}
-      className={`map-surface ${pickMode ? 'pick-cursor' : ''}`}
-      aria-label="高德交互地图"
-    />
+    <div className="amap-view-host">
+      <div
+        ref={containerRef}
+        className={`map-surface ${pickMode ? 'pick-cursor' : ''}`}
+        aria-label="高德交互地图"
+      />
+      <div className="amap-source-attribution" aria-label="地图数据来源">
+        地图数据来源于高德地图
+      </div>
+    </div>
   );
 });
