@@ -344,6 +344,10 @@ export type GlassEngine = {
   readonly paused: boolean
   readonly rafPending: boolean
   setPaused: (paused: boolean, options?: GlassPauseOptions) => void
+  /** Toggle sheet-motion mode: keep sharedScene views drawing live while deferring drawDom/drawAround. */
+  setSheetMotion: (active: boolean) => void
+  /** Refresh deferred non-shared backdrops (and shared texture if sceneChanged) after sheet motion settles. */
+  refreshAfterSheetMotion: (options?: BackdropChangeOptions) => void
   notifyBackdropChanged: (options?: BackdropChangeOptions) => void
   /**
    * The canvas the page paints its scene into (the map's `canvas.amap-layer`), or null when there
@@ -2006,6 +2010,7 @@ function createEngine(initiallyPaused: boolean): GlassEngine | null {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
   let dead = false
   let paused = initiallyPaused
+  let sheetMotion = false
 
   // Colour resolving: paint any CSS colour into a 1Ã1 canvas and read it back.
   const probeCanvas = document.createElement('canvas')
@@ -2652,34 +2657,44 @@ function createEngine(initiallyPaused: boolean): GlassEngine | null {
     if (r && !scene) {
       p = painted.get(v)
       if (!p) painted.set(v, (p = { back: { tex: null, w: 0, h: 0 }, front: { tex: null, w: 0, h: 0 }, w: 0, h: 0, skip: 0, at: 0, held: null }))
-      const now = performance.now()
-      const sized = p.w === devW && p.h === devH && p.skip === skip
-      // (A texture that holds only a part of the picture is painted again once the glass reads past it.)
-      const held = holds(p.held, part)
-      fresh = !repaint && sized && held && (v.retainBackdropOnRedraw || now - p.at < REPAINT_EVERY)
-      if (!fresh) {
-        // The page's picture, smaller where the frost never reads it at full size (BACK_SKIP),
-        // and fitted to its canvas, so that it covers the glass's canvas exactly as before.
-        const bw = skip ? Math.max(2, Math.ceil(devW / 2 ** skip)) : devW
-        const bh = skip ? Math.max(2, Math.ceil(devH / 2 ** skip)) : devH
-        const l = layersFor(bw, bh, fronted ? devW : 0, fronted ? devH : 0)
-        l.back.ctx!.setTransform(1, 0, 0, 1, 0, 0)
-        l.back.ctx!.clearRect(0, 0, bw, bh)
-        if (skip) l.back.ctx!.setTransform(bw / m.width, 0, 0, bh / m.height, 0, 0)
-        else l.back.ctx!.setTransform(dpr, 0, 0, dpr, 0, 0)
-        if (fronted && l.front) {
-          l.front.ctx!.setTransform(1, 0, 0, 1, 0, 0)
-          l.front.ctx!.clearRect(0, 0, devW, devH)
-          l.front.ctx!.setTransform(dpr, 0, 0, dpr, 0, 0)
+      // During active sheet drag/settle, skip expensive drawDom + texImage2D on non-shared views:
+      // reuse an existing backdrop texture if available, or defer first paint until the sheet settles.
+      if (sheetMotion) {
+        if (!p.back.tex) {
+          pendingBackdropInvalidate = true
+          return
         }
-        // A painter that says nothing changed keeps the textures it already has.
-        fresh = r.paint(l.back.ctx!, (l.front ?? front).ctx!) === false && sized && held
+        fresh = true
+      } else {
+        const now = performance.now()
+        const sized = p.w === devW && p.h === devH && p.skip === skip
+        // (A texture that holds only a part of the picture is painted again once the glass reads past it.)
+        const held = holds(p.held, part)
+        fresh = !repaint && sized && held && (v.retainBackdropOnRedraw || now - p.at < REPAINT_EVERY)
         if (!fresh) {
-          layers = l
-          p.w = devW
-          p.h = devH
-          p.skip = skip
-          p.at = now
+          // The page's picture, smaller where the frost never reads it at full size (BACK_SKIP),
+          // and fitted to its canvas, so that it covers the glass's canvas exactly as before.
+          const bw = skip ? Math.max(2, Math.ceil(devW / 2 ** skip)) : devW
+          const bh = skip ? Math.max(2, Math.ceil(devH / 2 ** skip)) : devH
+          const l = layersFor(bw, bh, fronted ? devW : 0, fronted ? devH : 0)
+          l.back.ctx!.setTransform(1, 0, 0, 1, 0, 0)
+          l.back.ctx!.clearRect(0, 0, bw, bh)
+          if (skip) l.back.ctx!.setTransform(bw / m.width, 0, 0, bh / m.height, 0, 0)
+          else l.back.ctx!.setTransform(dpr, 0, 0, dpr, 0, 0)
+          if (fronted && l.front) {
+            l.front.ctx!.setTransform(1, 0, 0, 1, 0, 0)
+            l.front.ctx!.clearRect(0, 0, devW, devH)
+            l.front.ctx!.setTransform(dpr, 0, 0, dpr, 0, 0)
+          }
+          // A painter that says nothing changed keeps the textures it already has.
+          fresh = r.paint(l.back.ctx!, (l.front ?? front).ctx!) === false && sized && held
+          if (!fresh) {
+            layers = l
+            p.w = devW
+            p.h = devH
+            p.skip = skip
+            p.at = now
+          }
         }
       }
     }
@@ -2720,7 +2735,10 @@ function createEngine(initiallyPaused: boolean): GlassEngine | null {
       const ah = Math.max(2, Math.ceil((m.height + 2 * reach) * AROUND_SCALE))
       const now = performance.now()
       if (refresh || (f.live && repaint) || a.w !== aw || a.h !== ah || a.reach !== reach) a.due = true
-      if (a.due && a.w && busy && !f.live && now - a.at < AROUND_WAIT) {
+      if (a.due && sheetMotion) {
+        // Defer surrounding DOM captures while a sheet is dragging or settling.
+        a.busy = true
+      } else if (a.due && a.w && busy && !f.live && now - a.at < AROUND_WAIT) {
         // It waits for all to be still (see AROUND_WAIT): the picture it has is kept meanwhile.
         a.busy = true
       } else if (a.due && a.w && now - a.at < AROUND_EVERY) {
@@ -3451,6 +3469,43 @@ function createEngine(initiallyPaused: boolean): GlassEngine | null {
       return raf !== 0
     },
     setPaused,
+    setSheetMotion: (active) => {
+      sheetMotion = active
+    },
+    refreshAfterSheetMotion: ({ includeAround = false, sceneChanged = false } = {}) => {
+      if (paused || dead || views.size === 0) return
+      let any = false
+      if (sceneChanged) {
+        sharedDirty = true
+        for (const v of views) {
+          v.invalidateBackdrop?.()
+          v.repaint = true
+          if (includeAround) {
+            const around = mirrored.get(v)
+            if (around) around.due = true
+          }
+          any = true
+        }
+      } else {
+        for (const v of views) {
+          if (v.sharedActive) {
+            // Re-evaluate sharedScene once at rest (e.g. recapture scroll-band at settled rect.top)
+            // without forcing a map texture upload or drawDom fallback.
+            v.redraw = true
+            any = true
+            continue
+          }
+          v.invalidateBackdrop?.()
+          v.repaint = true
+          if (includeAround) {
+            const around = mirrored.get(v)
+            if (around) around.due = true
+          }
+          any = true
+        }
+      }
+      if (any) wake()
+    },
     setSharedSceneCanvas: (canvas) => {
       if (sharedSource === canvas) return
       if (sharedScene.tex) gl.deleteTexture(sharedScene.tex)
@@ -3530,8 +3585,7 @@ function createEngine(initiallyPaused: boolean): GlassEngine | null {
 
 let engine: GlassEngine | null | undefined
 let externalPaused = false
-let motionPaused = false
-let canvasDegraded = false
+let sheetMotionActive = false
 let pendingSceneChanged = false
 let pendingBackdropInvalidate = false
 let pendingIncludeAround = false
@@ -3547,11 +3601,13 @@ const MOTION_MOVING_RETRY_MS = 60
 const MOTION_MAX_MOVING_RETRIES = 10
 const MOVING_SHEET_SELECTOR = '.am-home-sheet.is-moving, .am-detail-sheet.is-moving, .am-route-sheet.is-moving'
 /**
- * Everywhere a press can begin a sheet drag. The header block carries the grabber and the search
- * capsule; all of it counts, including the input and the buttons inside the pill.
+ * Surfaces where a vertical drag can move a bottom sheet. Interactive controls inside them
+ * (`button, input, a`) are excluded so tapping the search input or filter button never flashes
+ * the sheet into its matte motion state.
  */
 const SHEET_DRAG_SURFACE_SELECTOR =
   '.am-sheet-header-drag, .am-grabber-bar, .am-search-pill, .am-detail-header-bar, .am-route-header-bar'
+const SHEET_DRAG_INTERACTIVE_SELECTOR = 'button, input, a'
 const DRAG_THRESHOLD_PX = 4
 
 function isGlassGloballyEnabled(): boolean {
@@ -3559,19 +3615,19 @@ function isGlassGloballyEnabled(): boolean {
   return document.documentElement.getAttribute('data-glass-enabled') !== 'false'
 }
 
-function setCanvasDegraded(next: boolean) {
+function setSheetMotionActive(next: boolean) {
   const effective = next && isGlassGloballyEnabled()
-  if (canvasDegraded === effective) return
-  canvasDegraded = effective
+  if (sheetMotionActive === effective) return
+  sheetMotionActive = effective
+  engine?.setSheetMotion(effective)
   if (typeof document === 'undefined') return
   if (effective) document.documentElement.dataset.glassMotion = 'true'
   else delete document.documentElement.dataset.glassMotion
 }
 
 function syncEnginePause(forceSharedRefresh: boolean) {
-  const nextPaused = externalPaused || motionPaused
   if (!engine) return
-  if (nextPaused) {
+  if (externalPaused) {
     engine.setPaused(true)
     return
   }
@@ -3592,13 +3648,17 @@ function endGlassMotion() {
   motionIdleTimer = 0
   motionSettleTimer = 0
   motionSettleRetries = 0
-  const wasDegraded = canvasDegraded
-  setCanvasDegraded(false)
-  if (motionPaused) {
-    motionPaused = false
-    syncEnginePause(false)
+  const wasActive = sheetMotionActive
+  setSheetMotionActive(false)
+  if (wasActive && !externalPaused && (pendingSceneChanged || pendingBackdropInvalidate || pendingIncludeAround)) {
+    const sceneChanged = pendingSceneChanged
+    const includeAround = pendingIncludeAround
+    pendingSceneChanged = false
+    pendingBackdropInvalidate = false
+    pendingIncludeAround = false
+    engine?.refreshAfterSheetMotion({ sceneChanged, includeAround })
   }
-  if (wasDegraded && typeof window !== 'undefined') {
+  if (wasActive && typeof window !== 'undefined') {
     window.dispatchEvent(new Event('glass-motion-end'))
   }
 }
@@ -3623,38 +3683,32 @@ function tryReleaseGlassMotion() {
 }
 
 /**
- * E0 Probe B + Level-2 mitigation:
- * Freeze the shared WebGL2 glass engine throughout sheet drag, spring settle, scroll,
- * and map pan gestures; during sheet drag/settle (`degradeCanvas: true`), also hide glass
- * `<canvas>` elements behind a lightweight translucent CSS fill so Chromium's compositor
- * stops blending oversized GPU canvas layers over the moving sheet.
+ * Sheet motion degradation: while a bottom sheet is actively dragging or settling,
+ * mark `<html data-glass-motion="true">` so large CSS frost layers (`.am-sheet-frost` and
+ * non-host backdrop-filters) fall back to lightweight solid fills, while keeping the WebGL2
+ * engine running for zero-upload `sharedScene` surfaces (such as the search pill).
  */
 export function notifyGlassMotion(options: GlassMotionOptions = {}) {
   if (typeof window === 'undefined') return
   if (!isGlassGloballyEnabled()) return
+  if (!options.degradeCanvas) return
   window.clearTimeout(motionSettleTimer)
   motionSettleTimer = 0
   motionSettleRetries = 0
   if (options.sceneChanged) pendingSceneChanged = true
-  if (!motionPaused) {
-    motionPaused = true
-    syncEnginePause(false)
-  }
-  if (options.degradeCanvas) {
-    setCanvasDegraded(true)
-  }
+  setSheetMotionActive(true)
   window.clearTimeout(motionIdleTimer)
   motionIdleTimer = window.setTimeout(tryReleaseGlassMotion, MOTION_IDLE_MS)
 }
 
 /**
- * Signal that a motion burst (sheet spring settle or map pan) has reached rest.
- * Returns true when an active motion window took ownership of the post-settle redraw.
+ * Signal that a sheet motion burst (drag / spring settle) has reached rest.
+ * Returns true when an active sheet motion window took ownership of the post-settle refresh.
  */
 export function settleGlassMotion(options?: { sceneChanged?: boolean; includeAround?: boolean }): boolean {
   if (options?.sceneChanged) pendingSceneChanged = true
   if (options?.includeAround) pendingIncludeAround = true
-  if (!motionPaused && !canvasDegraded) return false
+  if (!sheetMotionActive) return false
   if (typeof window === 'undefined') {
     endGlassMotion()
     return true
@@ -3668,58 +3722,53 @@ export function settleGlassMotion(options?: { sceneChanged?: boolean; includeAro
   return true
 }
 
-/** Whether the shared glass engine is currently paused (either externally or by active motion). */
+/** Whether the shared glass engine is externally paused (e.g. full-screen modal overlay). */
 export function isGlassEnginePaused(): boolean {
-  return externalPaused || motionPaused
+  return externalPaused
+}
+
+/** Whether a bottom sheet is currently dragging or spring-settling (`data-glass-motion="true"`). */
+export function isGlassSheetMotionActive(): boolean {
+  return sheetMotionActive
 }
 
 function installGlassMotionListeners() {
   if (motionListenersInstalled || typeof window === 'undefined') return
   motionListenersInstalled = true
 
-  let touchOrigin: { x: number; y: number; onDragSurface: boolean } | null = null
+  let touchOrigin: { y: number; onDragSurface: boolean } | null = null
+  let pointerOrigin: { id: number; y: number } | null = null
+
+  const isDragSurfaceTarget = (target: EventTarget | null): boolean => {
+    if (!(target instanceof Element)) return false
+    if (!target.closest(SHEET_DRAG_SURFACE_SELECTOR)) return false
+    return !target.closest(SHEET_DRAG_INTERACTIVE_SELECTOR)
+  }
 
   const onTouchStart = (e: TouchEvent) => {
     if (!isGlassGloballyEnabled()) return
     const first = e.touches[0]
     if (!first) return
-    const target = e.target instanceof Element ? e.target : null
-    // A press anywhere on the sheet's drag surface (grabber, header, search capsule and even its
-    // input/buttons) arms the motion budget before the first moving frame. The previous check
-    // skipped every interactive descendant, so a drag that started on the search pill only found
-    // out after the first janky frame had already been drawn.
-    const onDragSurface = Boolean(target?.closest(SHEET_DRAG_SURFACE_SELECTOR))
-    touchOrigin = { x: first.clientX, y: first.clientY, onDragSurface }
-    if (onDragSurface) {
-      activeSheetDrag = true
-      notifyGlassMotion({ degradeCanvas: false })
-    }
+    touchOrigin = { y: first.clientY, onDragSurface: isDragSurfaceTarget(e.target) }
   }
 
   const onTouchMove = (e: TouchEvent) => {
     if (!isGlassGloballyEnabled()) return
+    if (!touchOrigin?.onDragSurface) return
     const first = e.touches[0]
     if (!first) return
-    if (activeSheetDrag || touchOrigin?.onDragSurface) {
+    if (activeSheetDrag || Math.abs(first.clientY - touchOrigin.y) >= DRAG_THRESHOLD_PX) {
       activeSheetDrag = true
       notifyGlassMotion({ degradeCanvas: true })
-      return
-    }
-    if (touchOrigin) {
-      const moved =
-        Math.abs(first.clientX - touchOrigin.x) >= DRAG_THRESHOLD_PX ||
-        Math.abs(first.clientY - touchOrigin.y) >= DRAG_THRESHOLD_PX
-      if (moved) {
-        notifyGlassMotion({ degradeCanvas: false })
-      }
     }
   }
 
   const releasePointer = () => {
     touchOrigin = null
+    pointerOrigin = null
     if (!activeSheetDrag) return
     activeSheetDrag = false
-    if (motionPaused) {
+    if (sheetMotionActive) {
       window.clearTimeout(motionIdleTimer)
       motionIdleTimer = window.setTimeout(tryReleaseGlassMotion, MOTION_IDLE_MS)
     }
@@ -3728,23 +3777,24 @@ function installGlassMotionListeners() {
   const onPointerDown = (e: PointerEvent) => {
     if (e.pointerType === 'touch' || !isGlassGloballyEnabled()) return
     if (!e.isPrimary || e.button !== 0) return
-    const target = e.target instanceof Element ? e.target : null
-    const onDragSurface = Boolean(target?.closest(SHEET_DRAG_SURFACE_SELECTOR))
-    if (onDragSurface) {
-      activeSheetDrag = true
-      notifyGlassMotion({ degradeCanvas: false })
+    if (isDragSurfaceTarget(e.target)) {
+      pointerOrigin = { id: e.pointerId, y: e.clientY }
     }
   }
 
-  const onScroll = () => {
-    if (!isGlassGloballyEnabled()) return
-    notifyGlassMotion({ degradeCanvas: false })
+  const onPointerMove = (e: PointerEvent) => {
+    if (e.pointerType === 'touch' || !pointerOrigin || pointerOrigin.id !== e.pointerId) return
+    if (activeSheetDrag || Math.abs(e.clientY - pointerOrigin.y) >= DRAG_THRESHOLD_PX) {
+      activeSheetDrag = true
+      notifyGlassMotion({ degradeCanvas: true })
+    }
   }
 
   const onVisibilityChange = () => {
     if (document.visibilityState === 'hidden') {
       activeSheetDrag = false
       touchOrigin = null
+      pointerOrigin = null
     }
   }
 
@@ -3753,10 +3803,10 @@ function installGlassMotionListeners() {
   window.addEventListener('touchend', releasePointer, { capture: true, passive: true })
   window.addEventListener('touchcancel', releasePointer, { capture: true, passive: true })
   window.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true })
+  window.addEventListener('pointermove', onPointerMove, { capture: true, passive: true })
   window.addEventListener('pointerup', releasePointer, { capture: true, passive: true })
   window.addEventListener('pointercancel', releasePointer, { capture: true, passive: true })
   window.addEventListener('blur', releasePointer, { passive: true })
-  window.addEventListener('scroll', onScroll, { capture: true, passive: true })
   document.addEventListener('visibilitychange', onVisibilityChange)
 }
 
@@ -3764,7 +3814,7 @@ function installGlassMotionListeners() {
 export function setGlassEnginePaused(paused: boolean) {
   externalPaused = paused
   if (paused) {
-    setCanvasDegraded(false)
+    setSheetMotionActive(false)
     syncEnginePause(false)
   } else {
     syncEnginePause(true)
@@ -3773,9 +3823,9 @@ export function setGlassEnginePaused(paused: boolean) {
 
 /** Refresh an existing engine when the scene changes without resizing the glass. */
 export function notifyGlassBackdropChanged(options?: BackdropChangeOptions) {
-  if (motionPaused) {
+  if (externalPaused) return
+  if (sheetMotionActive && !options?.sceneChanged) {
     pendingBackdropInvalidate = true
-    if (options?.sceneChanged) pendingSceneChanged = true
     if (options?.includeAround) pendingIncludeAround = true
     return
   }
@@ -3794,17 +3844,17 @@ export function setGlassSharedSceneCanvas(canvas: HTMLCanvasElement | null) {
 }
 
 /**
- * Called frame-by-frame while a bottom sheet translates over the map.
- * Per E0 Probe B + Level-2 findings, freeze WebGL2 redraws and degrade moving glass canvases
- * until the sheet settles rather than re-shading every frame of the drag/spring curve.
+ * Redraw glass surfaces backed by the cached shared scene texture (zero drawDom / zero texImage2D)
+ * while a bottom sheet translates smoothly over the map.
  */
 export function wakeGlassSharedRedraw() {
-  notifyGlassMotion({ degradeCanvas: true })
+  if (externalPaused) return
+  engine?.wakeSharedRedraw()
 }
 
 /** Draw every glass again from the textures it has (a scroll moved what the glass reads). */
 export function wakeGlassRedraw() {
-  if (externalPaused || motionPaused) return
+  if (externalPaused) return
   engine?.wakeRedraw()
 }
 
@@ -3825,10 +3875,11 @@ if (typeof window !== 'undefined') {
     get: () => ({
       ...glassDebugCounts,
       rafPending: engine?.rafPending ?? false,
-      paused: externalPaused || motionPaused,
+      paused: externalPaused,
       externalPaused,
-      motionPaused,
-      canvasDegraded,
+      motionPaused: false,
+      sheetMotionActive,
+      canvasDegraded: sheetMotionActive,
     }),
   })
 }
@@ -3838,8 +3889,11 @@ export function getGlassEngine(): GlassEngine | null {
   if (typeof window === 'undefined') return null
   installGlassMotionListeners()
   if (engine === undefined) {
-    engine = createEngine(externalPaused || motionPaused)
-    if (engine && sharedSceneCanvas) engine.setSharedSceneCanvas(sharedSceneCanvas)
+    engine = createEngine(externalPaused)
+    if (engine) {
+      engine.setSheetMotion(sheetMotionActive)
+      if (sharedSceneCanvas) engine.setSharedSceneCanvas(sharedSceneCanvas)
+    }
   }
   return engine
 }

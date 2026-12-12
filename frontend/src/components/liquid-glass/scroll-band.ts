@@ -7,7 +7,7 @@
 // the scroll (repainted when the glass nears the end of it), so any length keeps reading the band.
 
 import { drawDom } from './dom-snapshot'
-import { isGlassEnginePaused, setGlassScrollBand } from './engine'
+import { isGlassEnginePaused, isGlassSheetMotionActive, setGlassScrollBand } from './engine'
 
 export type ScrollBandFrame = { canvasLeft: number; canvasTop: number; width: number; height: number }
 export type ScrollBandPlan = {
@@ -179,21 +179,24 @@ export function createScrollBand(options: {
      * the paint, or the glass outside the band). A new band is painted here, at most once.
      */
     look(frame: ScrollBandFrame, scrollTop: number): ScrollBandPlan | null {
-      // Do not capture DOM or blur map textures while the glass engine is frozen during motion/scroll.
+      // Skip only when the engine is externally paused (e.g. a full-screen modal).
       if (isGlassEnginePaused()) return null
       const target = options.scroll()
       if (!target) return null
       if (target !== el) attach(target)
       if (!el) return null
-      let rect = el.getBoundingClientRect()
+      const rect = el.getBoundingClientRect()
       if (!(rect.width > 0) || !(rect.height > 0)) return null
-      // The sheet moved (a drag): the band's rows no longer sit where the glass reads them. Fall
-      // back for this frame, and paint a new band once it holds still.
       const moved = !Number.isNaN(lastTop) && Math.abs(rect.top - lastTop) > 0.5
       lastTop = rect.top
       if (moved) dirty = true
-      if (moved) return null
-      if (dirty || !painted || Number.isNaN(capturedTop) || Math.abs(rect.top - capturedTop) > 0.5) {
+      if (isGlassSheetMotionActive()) {
+        // Keep sampling the existing band texture while a scrolled sheet drags/settles
+        // without triggering a drawDom capture mid-drag; recapture once settled.
+        if (!painted || Number.isNaN(capturedTop)) return null
+      } else if (moved) {
+        return null
+      } else if (dirty || !painted || Number.isNaN(capturedTop) || Math.abs(rect.top - capturedTop) > 0.5) {
         if (!capture(frame, scrollTop)) return null
       } else if (!covered(frame, rect, scrollTop)) {
         // A list longer than the band: slide the window so the glass stays inside it.

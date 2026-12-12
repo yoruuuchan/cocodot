@@ -1,10 +1,22 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ChevronsUpDown,
   Copy,
   Database,
   Download,
@@ -59,6 +71,7 @@ import { copyTextToClipboard, shareOrDownloadBlob } from '../utils/sharing';
 import { GlassConfirmDialog } from './glass/GlassConfirmDialog';
 import { LiquidGlassSegmented } from './glass/LiquidGlassSegmented';
 import { LiquidGlassSwitch, type LiquidGlassSwitchHandle } from './glass/LiquidGlassSwitch';
+import { LegalMarkdown, type BuiltInLegalDocumentFile } from './LegalMarkdown';
 import type { LibrarySection } from './LibraryPanel';
 import '../styles/v12-settings-share.css';
 
@@ -85,24 +98,30 @@ const PAGE_TITLES: Record<SettingsPage, string> = {
 };
 
 const NAV_APP_CHOICES = [
-  { value: 'amap', label: '高德' },
-  { value: 'baidu', label: '百度' },
-  { value: 'google', label: 'Google' },
-  { value: 'tencent', label: '腾讯' },
-  { value: 'apple', label: '苹果' },
+  { value: 'amap', label: '高德地图' },
+  { value: 'baidu', label: '百度地图' },
+  { value: 'google', label: 'Google Maps' },
+  { value: 'tencent', label: '腾讯地图' },
+  { value: 'apple', label: 'Apple 地图' },
 ] as const;
+
+type NavAppOption = {
+  value: (typeof NAV_APP_CHOICES)[number]['value'];
+  label: string;
+  disabled: boolean;
+};
 
 function isSupportedNavApp(value: string): value is NavAppPreference {
   return Object.prototype.hasOwnProperty.call(NAV_APP_LABELS, value);
 }
 
-const NATIVE_NAV_APPS = NAV_APP_CHOICES.filter(({ value }) => value !== 'apple')
+const NATIVE_NAV_APPS: NavAppOption[] = NAV_APP_CHOICES.filter(({ value }) => value !== 'apple')
   .map((option) => ({ ...option, disabled: !isSupportedNavApp(option.value) }));
-const WEB_NAV_APPS = NAV_APP_CHOICES.filter(({ value }) =>
+const WEB_NAV_APPS: NavAppOption[] = NAV_APP_CHOICES.filter(({ value }) =>
   value !== 'google' && value !== 'tencent' && isSupportedNavApp(value),
 ).map((option) => ({ ...option, disabled: false }));
 
-const LEGAL_DOCUMENTS = [
+const LEGAL_DOCUMENTS: ReadonlyArray<{ file: BuiltInLegalDocumentFile; title: string }> = [
   // Kept with a `.txt` extension on purpose: Capacitor's WebViewLocalServer treats an
   // extensionless path as a client-side route and answers it with `index.html`, which the
   // legal reader rejects as HTML instead of text.
@@ -144,20 +163,253 @@ function compareVersions(left: string, right: string): number {
   return a.prerelease.length - b.prerelease.length;
 }
 
-function LegalDocument({ file, title }: { file: string; title: string }) {
+function NavAppDropdown({
+  value,
+  options,
+  labelId,
+  portalContainerRef,
+  onChange,
+}: {
+  value: NavAppPreference;
+  options: readonly NavAppOption[];
+  labelId: string;
+  portalContainerRef: RefObject<HTMLElement | null>;
+  onChange: (next: NavAppPreference) => void;
+}) {
   const [open, setOpen] = useState(false);
+  const [menuStyle, setMenuStyle] = useState<CSSProperties | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const menuId = useId();
+
+  const currentOption = options.find((opt) => opt.value === value) ?? options[0];
+
+  const updateMenuPosition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const menuWidth = Math.max(176, Math.min(212, Math.round(rect.width + 32)));
+    const estimatedHeight = options.length * 42 + 12;
+    const margin = 12;
+    const portalContainer = portalContainerRef.current;
+
+    if (portalContainer) {
+      const containerRect = portalContainer.getBoundingClientRect();
+      const left = Math.max(
+        margin,
+        Math.min(
+          rect.right - containerRect.left - menuWidth,
+          containerRect.width - menuWidth - margin,
+        ),
+      );
+      const spaceBelow = containerRect.bottom - rect.bottom - margin;
+      const spaceAbove = rect.top - containerRect.top - margin;
+      const openUpward = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
+      setMenuStyle(
+        openUpward
+          ? {
+              position: 'absolute',
+              left: `${left}px`,
+              bottom: `${Math.max(margin, containerRect.bottom - rect.top + 6)}px`,
+              width: `${menuWidth}px`,
+            }
+          : {
+              position: 'absolute',
+              left: `${left}px`,
+              top: `${Math.min(containerRect.height - margin - 48, rect.bottom - containerRect.top + 6)}px`,
+              width: `${menuWidth}px`,
+            },
+      );
+      return;
+    }
+
+    const left = Math.max(
+      margin,
+      Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - margin),
+    );
+    const spaceBelow = window.innerHeight - rect.bottom - margin;
+    const spaceAbove = rect.top - margin;
+    const openUpward = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
+    setMenuStyle(
+      openUpward
+        ? {
+            position: 'fixed',
+            left: `${left}px`,
+            bottom: `${Math.max(margin, window.innerHeight - rect.top + 6)}px`,
+            width: `${menuWidth}px`,
+          }
+        : {
+            position: 'fixed',
+            left: `${left}px`,
+            top: `${Math.min(window.innerHeight - margin - 48, rect.bottom + 6)}px`,
+            width: `${menuWidth}px`,
+          },
+    );
+  }, [options.length, portalContainerRef]);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setMenuStyle(null);
+      return;
+    }
+    updateMenuPosition();
+  }, [open, updateMenuPosition]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target instanceof Node ? event.target : null;
+      if (!target) return;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    const handleScrollOrResize = () => {
+      const trigger = triggerRef.current;
+      if (!trigger) {
+        setOpen(false);
+        return;
+      }
+      const rect = trigger.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > window.innerHeight) {
+        setOpen(false);
+        return;
+      }
+      updateMenuPosition();
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('resize', handleScrollOrResize);
+    window.addEventListener('scroll', handleScrollOrResize, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('resize', handleScrollOrResize);
+      window.removeEventListener('scroll', handleScrollOrResize, true);
+    };
+  }, [open, updateMenuPosition]);
+
+  const handleSelect = (option: NavAppOption) => {
+    if (option.disabled || !isSupportedNavApp(option.value)) return;
+    glassHaptics.selection();
+    onChange(option.value);
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+
   return (
-    <details className="v12-legal-document" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <div className="v12-nav-select">
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`v12-nav-select-trigger${open ? ' open' : ''}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-labelledby={labelId}
+        onClick={() => {
+          glassHaptics.selection();
+          setOpen((prev) => !prev);
+        }}
+      >
+        <span className="v12-nav-select-value">{currentOption?.label ?? '高德地图'}</span>
+        <ChevronsUpDown size={14} strokeWidth={2} className="v12-nav-select-ico" aria-hidden="true" />
+      </button>
+
+      {open &&
+        menuStyle &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={menuRef}
+            id={menuId}
+            role="listbox"
+            aria-labelledby={labelId}
+            className="v12-nav-select-menu"
+            style={menuStyle}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {options.map((option) => {
+              const selected = option.value === value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  disabled={option.disabled}
+                  className={`v12-nav-select-option${selected ? ' selected' : ''}`}
+                  onClick={() => handleSelect(option)}
+                >
+                  <span className="v12-nav-select-option-label">{option.label}</span>
+                  {selected && (
+                    <Check size={15} strokeWidth={2.4} className="v12-nav-select-check" aria-hidden="true" />
+                  )}
+                </button>
+              );
+            })}
+          </div>,
+          portalContainerRef.current ?? document.body,
+        )}
+    </div>
+  );
+}
+
+function LegalDocument({
+  file,
+  title,
+  open,
+  onToggle,
+  detailsRef,
+  onOpenExternalUrl,
+  onOpenBuiltInDocument,
+}: {
+  file: BuiltInLegalDocumentFile;
+  title: string;
+  open: boolean;
+  onToggle: (nextOpen: boolean) => void;
+  detailsRef: (node: HTMLDetailsElement | null) => void;
+  onOpenExternalUrl: (url: string) => void;
+  onOpenBuiltInDocument: (file: BuiltInLegalDocumentFile) => void;
+}) {
+  return (
+    <details
+      ref={detailsRef}
+      className="v12-legal-document"
+      open={open}
+      onToggle={(event) => onToggle(event.currentTarget.open)}
+    >
       <summary className="settings-nav-row">
         <span className="backup-row-title">{title}</span>
         <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" aria-hidden="true" />
       </summary>
-      {open && <LegalText file={file} />}
+      {open && (
+        <LegalText
+          file={file}
+          onOpenExternalUrl={onOpenExternalUrl}
+          onOpenBuiltInDocument={onOpenBuiltInDocument}
+        />
+      )}
     </details>
   );
 }
 
-function LegalText({ file }: { file: string }) {
+function LegalText({
+  file,
+  onOpenExternalUrl,
+  onOpenBuiltInDocument,
+}: {
+  file: BuiltInLegalDocumentFile;
+  onOpenExternalUrl: (url: string) => void;
+  onOpenBuiltInDocument: (file: BuiltInLegalDocumentFile) => void;
+}) {
   const [result, setResult] = useState<{ text: string } | 'error' | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -196,7 +448,22 @@ function LegalText({ file }: { file: string }) {
       </div>
     );
   }
-  return <pre className="v12-legal-text ya-mono">{result.text}</pre>;
+  if (file.endsWith('.md')) {
+    return (
+      <div className="v12-legal-body">
+        <LegalMarkdown
+          markdown={result.text}
+          onOpenExternalUrl={onOpenExternalUrl}
+          onOpenBuiltInDocument={onOpenBuiltInDocument}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="v12-legal-body">
+      <pre className="v12-legal-text ya-mono">{result.text}</pre>
+    </div>
+  );
 }
 
 function ReleaseQrCode() {
@@ -226,7 +493,16 @@ function SettingsAbout({ onNotify }: { onNotify: SettingsModalProps['onNotify'] 
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [releaseTag, setReleaseTag] = useState<string | null>(null);
   const [copyMessage, setCopyMessage] = useState('');
+  const [openDocs, setOpenDocs] = useState<Partial<Record<BuiltInLegalDocumentFile, boolean>>>({});
+  const docRefs = useRef<Partial<Record<BuiltInLegalDocumentFile, HTMLDetailsElement | null>>>({});
   useEffect(() => () => updateRequest.current?.abort(), []);
+
+  const openBuiltInDocument = useCallback((file: BuiltInLegalDocumentFile) => {
+    setOpenDocs((prev) => ({ ...prev, [file]: true }));
+    window.requestAnimationFrame(() => {
+      docRefs.current[file]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  }, []);
 
   const checkForUpdate = async () => {
     if (updateRequest.current) return;
@@ -276,7 +552,7 @@ function SettingsAbout({ onNotify }: { onNotify: SettingsModalProps['onNotify'] 
           <strong>{APP_NAME}</strong>
           <span className="ya-mono">v{APP_VERSION}</span>
         </div>
-        <div className="backup-well ya-sunken settings-nav-list">
+        <div className="backup-well ya-sunken settings-nav-list v12-about-list">
           <button type="button" className="settings-nav-row" onClick={() => void openLink(GITHUB_REPO_URL)}>
             <span className="backup-row-title route-grow">源码仓库</span>
             <ExternalLink size={15} strokeWidth={1.75} className="route-row-chev" />
@@ -296,8 +572,25 @@ function SettingsAbout({ onNotify }: { onNotify: SettingsModalProps['onNotify'] 
 
       <section className="settings-block">
         <h3 className="settings-block-title">许可与隐私</h3>
-        <div className="backup-well ya-sunken settings-nav-list">
-          {LEGAL_DOCUMENTS.map((document) => <LegalDocument key={document.file} {...document} />)}
+        <div className="backup-well ya-sunken settings-nav-list v12-about-list">
+          {LEGAL_DOCUMENTS.map((doc, index) => (
+            <Fragment key={doc.file}>
+              {index > 0 && <div className="settings-nav-divider" />}
+              <LegalDocument
+                file={doc.file}
+                title={doc.title}
+                open={Boolean(openDocs[doc.file])}
+                onToggle={(nextOpen) =>
+                  setOpenDocs((prev) => (Boolean(prev[doc.file]) === nextOpen ? prev : { ...prev, [doc.file]: nextOpen }))
+                }
+                detailsRef={(node) => {
+                  docRefs.current[doc.file] = node;
+                }}
+                onOpenExternalUrl={(url) => void openLink(url)}
+                onOpenBuiltInDocument={openBuiltInDocument}
+              />
+            </Fragment>
+          ))}
         </div>
       </section>
 
@@ -364,7 +657,10 @@ export function SettingsModal({
   const [switchingIcon, setSwitchingIcon] = useState(false);
   const hapticsEnabled = useGlassHapticsEnabled();
   const hapticsTitleId = useId();
+  const navAppLabelId = useId();
   const hapticsSwitchRef = useRef<LiquidGlassSwitchHandle | null>(null);
+  const modalRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const geoJsonInputRef = useRef<HTMLInputElement | null>(null);
   const [importing, setImporting] = useState(false);
@@ -387,6 +683,10 @@ export function SettingsModal({
   const selectedNavApp = navAppOptions.some(({ value, disabled }) => value === prefs.navApp && !disabled)
     ? prefs.navApp
     : 'amap';
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [page]);
 
   useEffect(() => {
     if (nativeApp && prefs.navApp !== selectedNavApp) updatePreferences({ navApp: selectedNavApp });
@@ -560,6 +860,7 @@ export function SettingsModal({
   return (
     <div className="modal-scrim center" onClick={onClose}>
       <div
+        ref={modalRef}
         className="settings-modal ya-surface"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
@@ -585,7 +886,7 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div className="settings-scroll">
+        <div ref={scrollRef} className="settings-scroll">
           {page === 'root' && (
             <>
               {/* 1. Appearance & Material */}
@@ -736,20 +1037,17 @@ export function SettingsModal({
                   <div className="backup-divider" />
 
                   <div className="settings-pref-row v12-settings-nav-app">
-                    <div className="backup-row-title">导航应用</div>
-                    <LiquidGlassSegmented
-                      className="compact"
-                      ariaLabel="默认外部导航"
-                      svgRefraction={false}
+                    <div className="backup-row-title" id={navAppLabelId}>导航应用</div>
+                    <NavAppDropdown
                       value={selectedNavApp}
-                      onChange={(next) => {
-                        if (isSupportedNavApp(next)) updatePreferences({ navApp: next });
-                      }}
                       options={navAppOptions}
+                      labelId={navAppLabelId}
+                      portalContainerRef={modalRef}
+                      onChange={(next) => updatePreferences({ navApp: next })}
                     />
                     {unavailableNavApps && (
                       <p className="backup-row-sub v12-settings-nav-note">
-                        {unavailableNavApps}地图跳转暂不可用
+                        {unavailableNavApps}跳转暂不可用
                       </p>
                     )}
                   </div>

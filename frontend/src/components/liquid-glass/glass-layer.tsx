@@ -59,7 +59,6 @@ import {
   glassDebugCounts,
   lerp,
   mixRgb,
-  notifyGlassMotion,
   rgbCss,
   smooth,
   stepSpring,
@@ -326,15 +325,6 @@ ${TEMPO_CSS}
 /* No grey flash on a tap: the glass answers the press itself. */
 [data-glass-host],[data-glass-anchor]{-webkit-tap-highlight-color:transparent}
 [data-glass-host][data-glass-ready]{background:transparent!important;border-color:transparent!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
-/* Level-2 motion mitigation (E0): during active sheet drag/settle, detach GPU glass canvases from the compositor and render lightweight pure-color translucent surfaces with zero backdrop-filter. */
-/* Hidden, not removed: display:none tore every canvas out of the compositor on each swipe gap
-   and re-uploading it on the next one produced a ~243 ms synchronous repaint spike. */
-[data-glass-motion='true'] [data-glass-canvas]{visibility:hidden!important}
-[data-glass-motion='true'] [data-glass-host][data-glass-ready]{background:var(--am-glass-pill-bg,rgba(252,253,255,.84))!important;border-color:var(--am-card-border,rgba(15,23,42,.08))!important;box-shadow:0 6px 20px -6px rgba(15,23,42,.16),0 1px 3px rgba(15,23,42,.06)!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
-[data-theme='yoru'][data-glass-motion='true'] [data-glass-host][data-glass-ready]{background:var(--am-glass-pill-bg,rgba(34,34,38,.86))!important;border-color:var(--am-card-border,rgba(255,255,255,.12))!important;box-shadow:0 8px 22px -6px rgba(0,0,0,.48)!important}
-[data-glass-motion='true'] .am-home-sheet .am-search-pill[data-glass-ready]{background:transparent!important;border-color:transparent!important;box-shadow:none!important}
-[data-glass-motion='true'] .am-home-sheet .am-search-pill[data-glass-ready]::after{background:var(--am-glass-pill-bg,rgba(252,253,255,.86))!important;border:1px solid var(--am-card-border,rgba(15,23,42,.08))!important;box-shadow:0 4px 16px -4px rgba(15,23,42,.14)!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
-[data-theme='yoru'][data-glass-motion='true'] .am-home-sheet .am-search-pill[data-glass-ready]::after{background:var(--am-glass-pill-bg,rgba(34,34,38,.88))!important;border:1px solid var(--am-card-border,rgba(255,255,255,.12))!important;box-shadow:0 6px 18px -4px rgba(0,0,0,.44)!important}
 @keyframes glass-marquee{to{transform:translateX(-50%)}}
 [data-glass-marquee]{animation:glass-marquee var(--glass-marquee-duration,5s) linear infinite}
 /* Swapped labels and icons rise from a soft blur; a check draws itself in. */
@@ -1386,8 +1376,7 @@ export function GlassLayer({
     if (clear) addEventListener('scroll', onScroll, { passive: true, capture: true })
     const stopGeometry = lensInsets?.on('change', () => {
       view.redraw = true
-      notifyGlassMotion({ degradeCanvas: true })
-      if (!engine.paused) engine.wake()
+      engine.wake()
     })
     engine.add(view)
 

@@ -4,16 +4,21 @@ import {
   settleGlassMotion,
 } from './engine';
 
+const MOTION_INTERVAL = 1000 / 30;
 export const MAP_BACKDROP_SETTLE_DELAYS = [180, 450] as const;
 
 /**
- * Coordinate backdrop refreshes with the E0 motion-freeze window:
- * - While a sheet or map is moving (`move`), keep the WebGL2 glass engine paused instead of
- *   re-drawing at 30 Hz. Sheet motion (`settleDelays.length === 0 && !sceneChanged`) also
- *   enables Level-2 canvas degradation so moving hosts avoid GPU canvas compositing overhead.
- * - On `settle`, release the motion window cleanly and perform the post-settle refresh(es).
+ * Coordinate backdrop refreshes during map and sheet motion:
+ * - When `sceneChanged === true` (map pan/zoom/rotate), throttle live glass backdrop updates
+ *   to 30 Hz (including the trailing frame) so sharedScene glass refracts the map smoothly
+ *   in real time without freezing the WebGL2 engine.
+ * - When `sceneChanged === false` (sheet drag/settle), arm sheet motion degradation for
+ *   large CSS frost layers while keeping sharedScene WebGL2 glass alive, and settle cleanly
+ *   once the sheet comes to rest.
  */
 export function createGlassBackdropRefresh(settleDelays: readonly number[] = [], sceneChanged = false) {
+  let lastMotion = -Infinity;
+  let motionTimer: number | undefined;
   const settleTimers = new Set<number>();
   const isSheetMotion = settleDelays.length === 0 && !sceneChanged;
 
@@ -22,23 +27,46 @@ export function createGlassBackdropRefresh(settleDelays: readonly number[] = [],
     settleTimers.clear();
   };
   const cancel = () => {
+    window.clearTimeout(motionTimer);
+    motionTimer = undefined;
+    lastMotion = -Infinity;
     cancelSettled();
+  };
+  const repaintMoving = () => {
+    motionTimer = undefined;
+    lastMotion = performance.now();
+    notifyGlassBackdropChanged({ sceneChanged });
   };
   const repaintSettled = () => notifyGlassBackdropChanged({ includeAround: true, sceneChanged });
 
   return {
     move: () => {
       cancelSettled();
-      notifyGlassMotion({ degradeCanvas: isSheetMotion, sceneChanged });
+      if (sceneChanged) {
+        const wait = MOTION_INTERVAL - (performance.now() - lastMotion);
+        if (wait <= 0) {
+          window.clearTimeout(motionTimer);
+          motionTimer = undefined;
+          repaintMoving();
+        } else if (motionTimer === undefined) {
+          motionTimer = window.setTimeout(repaintMoving, Math.ceil(wait));
+        }
+        return;
+      }
+      notifyGlassMotion({ degradeCanvas: isSheetMotion, sceneChanged: false });
     },
     settle: () => {
       cancel();
-      const handledByMotionRelease = settleGlassMotion({
-        sceneChanged,
-        includeAround: true,
-      });
-      if (!handledByMotionRelease) {
+      if (sceneChanged) {
         repaintSettled();
+      } else {
+        const handledByMotionRelease = settleGlassMotion({
+          sceneChanged,
+          includeAround: true,
+        });
+        if (!handledByMotionRelease) {
+          repaintSettled();
+        }
       }
       for (const delay of settleDelays) {
         const timer = window.setTimeout(() => {

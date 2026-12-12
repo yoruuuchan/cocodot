@@ -592,31 +592,25 @@
   }
 }
 
-/* Motion budget for the moving sheet (data-glass-motion is set by the glass engine from the
-   first moving frame until the spring has settled).
-   The sheet slides by `transform`, so its full-screen frost would ask the compositor to blur a
-   new backdrop region on every frame while the clip-path grows with the pull. That is the whole
-   cost of the drag. While it moves, the frost leaves the paint path and the sheet's own clipped
-   fill carries a slightly more opaque solid colour: same shape, one cheap layer, no blur.
-   Everything returns the moment the sheet is at rest, so the three rest states keep their glass. */
+/* Motion budget for the moving sheet (data-glass-motion is set by the glass engine during
+   active sheet drag and spring settle).
+   The sheet slides by `transform`, so its full-screen CSS frost would ask the compositor to blur
+   a new backdrop region on every frame while the clip-path grows with the pull. While it moves,
+   hide the large CSS frost layer and non-host backdrop-filters (the sheet fill uses `--am-sheet-solid`
+   below), while keeping live WebGL2 sharedScene glass (such as `.am-search-pill`) visible and
+   continuously refracting. */
 [data-glass-motion='true'] .am-home-sheet .am-sheet-frost {
   visibility: hidden;
 }
 
-[data-glass-motion='true'] .am-home-sheet {
-  --am-home-fill: rgba(var(--am-sheet-rgb), calc(var(--am-sheet-alpha) + 0.62));
-}
-
-/* Pseudo-element backdrops are not covered by the engine's host rule above. */
+/* Pseudo-element CSS backdrops on non-ready/subview headers are disabled during sheet motion. */
 [data-glass-motion='true'] .am-home-sheet .am-sheet-header-drag.is-subview::before,
-[data-glass-motion='true'] .am-home-sheet .am-search-pill::after {
+[data-glass-motion='true'] .am-home-sheet .am-search-pill:not([data-glass-ready])::after {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
 
-/* Any other blurred surface inside the moving sheet (they all sit under a glass host or paint
-   themselves): a flat translucent fill reads the same in motion and composites like the matte
-   floor. `[data-glass-host]` is excluded because the engine already repaints those. */
+/* Any other blurred surface inside the moving sheet (non-host CSS backdrop-filters). */
 [data-glass-motion='true'] .am-home-sheet :not([data-glass-host]) {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
@@ -5539,6 +5533,11 @@
   .settings-scroll {
     padding: 14px 16px calc(24px + env(safe-area-inset-bottom));
     gap: 18px;
+    scrollbar-width: none;
+  }
+
+  .settings-scroll::-webkit-scrollbar {
+    display: none;
   }
 
   .settings-block-title {
@@ -7527,16 +7526,24 @@
   box-shadow: inset 0 0 0 1px var(--am-card-border);
 }
 
-:is([data-glass-enabled='false'],[data-glass-motion='true']) .am-search-pill::after,
-:is([data-glass-enabled='false'],[data-glass-motion='true']) .am-map-fab-stack,
-:is([data-glass-enabled='false'],[data-glass-motion='true']) .am-glass-action-pill,
+/* Glass-off matte pills + motion-time matte fallback only for non-WebGL CSS-frosted surfaces
+   (keep live `[data-glass-ready]` WebGL2 hosts like `.am-search-pill` and `.am-map-fab-stack`
+   transparent so their real-time glass canvases never flash solid white during sheet drags). */
+[data-glass-enabled='false'] .am-search-pill::after,
+[data-glass-enabled='false'] .am-map-fab-stack,
+[data-glass-enabled='false'] .am-glass-action-pill,
+[data-glass-enabled='false'] .am-detail-sheet.is-pill-glass .am-detail-top,
+[data-glass-enabled='false'] .am-route-top,
+[data-glass-motion='true'] .am-search-pill:not([data-glass-ready])::after,
+[data-glass-motion='true'] .am-map-fab-stack:not([data-glass-ready]),
+[data-glass-motion='true'] .am-glass-action-pill:not([data-glass-ready]),
+[data-glass-motion='true'] .am-detail-sheet.is-pill-glass .am-detail-top:not([data-glass-ready]),
+[data-glass-motion='true'] .am-route-top:not([data-glass-ready]),
 :is([data-glass-enabled='false'],[data-glass-motion='true']) .am-traffic-notice,
 :is([data-glass-enabled='false'],[data-glass-motion='true']) .am-edit-header-pill,
 :is([data-glass-enabled='false'],[data-glass-motion='true']) .am-circle-close,
 :is([data-glass-enabled='false'],[data-glass-motion='true']) .glass-menu,
 :is([data-glass-enabled='false'],[data-glass-motion='true']) .am-glass-dialog,
-:is([data-glass-enabled='false'],[data-glass-motion='true']) .am-detail-sheet.is-pill-glass .am-detail-top,
-:is([data-glass-enabled='false'],[data-glass-motion='true']) .am-route-top,
 :is([data-glass-enabled='false'],[data-glass-motion='true']) .am-detail-header-bar.is-scrolled,
 :is([data-glass-enabled='false'],[data-glass-motion='true']) .am-route-header-bar.is-scrolled {
   background: var(--am-card-bg) !important;
@@ -7558,7 +7565,7 @@
 }
 
 :is([data-glass-enabled='false'],[data-glass-motion='true']) .glass-menu::after,
-:is([data-glass-enabled='false'],[data-glass-motion='true']) .am-search-pill::after,
+[data-glass-enabled='false'] .am-search-pill::after,
 :is([data-glass-enabled='false'],[data-glass-motion='true']) .am-detail-top::after,
 :is([data-glass-enabled='false'],[data-glass-motion='true']) .am-route-top::after,
 :is([data-glass-enabled='false'],[data-glass-motion='true']) .am-map-fab-stack::after,
@@ -7568,7 +7575,7 @@
   backdrop-filter: none !important;
 }
 
-:is([data-glass-enabled='false'],[data-glass-motion='true']) .am-home-sheet.is-collapsed .am-search-pill::after {
+[data-glass-enabled='false'] .am-home-sheet.is-collapsed .am-search-pill::after {
   background: var(--am-input-bg) !important;
   border-color: transparent !important;
   box-shadow: none !important;
