@@ -5,7 +5,7 @@
 ## 手机端已完成
 
 - 原版源码 `d013c02` 未改动。`npm ci`、`npm run cap:sync` 和 `:app:assembleDebug` 均成功，APK 中的前端资源与 `dist` 一致，Android 15（API 35）验签通过。
-- Debug 包：`dev.yoruandakari.urbexroute`，版本 `1.1.0`（`versionCode=2`）。手机暂存副本：`Download/CocoDot/CocoDot-baseline-d013c02-debug.apk`，42,638,320 字节，SHA-256：`b3f2696fa88efa29db032631f314f8954bc65544ca362418c6543461c3153285`。APK 和手机专用构建工具没有入库。
+- 基线 Debug 版本为 `1.1.0`（`versionCode=2`），应用 ID 为 `dev.yoruandakari.urbexroute`。可用下文的命令从源码重建并验签。
 - 本轮新包**未安装，也没有真机测量结果**。旧版和用户数据原样保留。用户已报告 ADB 在运行，接手时请从电脑确认目标手机出现在 `adb devices -l` 中，状态为 `device`。
 
 ## 电脑端接手

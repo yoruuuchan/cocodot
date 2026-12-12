@@ -1,7 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MotionConfig } from 'motion/react';
-import './styles/misans.css';
 import './styles/tokens.css';
 import './styles/global.css';
 import './styles/app.css';

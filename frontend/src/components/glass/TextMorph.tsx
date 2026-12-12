@@ -1,3 +1,9 @@
+// Ported from the GLASS design system (MIT), adapted from ibelick/motion-primitives (MIT).
+// https://github.com/ibelick/motion-primitives/blob/main/LICENCE.md
+// Copyright (c) 2024 ibelick
+// Copyright (c) 2026 Yoru
+// MIT terms and upstream notices: THIRD_PARTY_NOTICES.md and licenses/MIT.txt.
+
 import type { ElementType } from 'react';
 import { useId, useMemo } from 'react';
 import { AnimatePresence, motion, type Transition } from 'motion/react';
@@ -12,7 +18,6 @@ export interface TextMorphProps {
 
 /**
  * Character-level layoutId spring morphing for short status/label transitions.
- * Ported from D:\DESIGN\GLASS Design System\web\TextMorph.tsx (MIT).
  */
 export function TextMorph({
   children,

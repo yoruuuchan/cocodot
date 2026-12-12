@@ -1,3 +1,8 @@
+// Inspired by / adapted from tweeedlex/react-magic-ui (MIT).
+// https://github.com/tweeedlex/react-magic-ui
+// Copyright (c) 2025 tweeedlex
+// MIT terms and upstream notices: THIRD_PARTY_NOTICES.md and licenses/MIT.txt.
+
 import { GLASS_TIERS, type GlassTier } from './glassOptics';
 
 const INTERACTIVE_SELECTOR = [

@@ -1,4 +1,12 @@
-// Liquid Glass engine â one shared WebGL2 context that draws every glass surface on the
+// Modified from bilalgursen/liquid-glass (MIT).
+// https://github.com/bilalgursen/liquid-glass/tree/785f3d1c4f44
+// Copyright (c) 2026 Bilal Abdullah Gürşen (MIT) — Modified by CocoDot
+// Bezel refraction from 0kzh/glisse. Copyright (c) 2026 Kelvin Zhang (MIT).
+// LIGHT / PULL springs from Glass-HQ/liquid-glass. Copyright (c) 2026 Glass HQ (MIT).
+// SDF fusion inspired by iyinchao/liquid-glass-studio. Copyright (c) 2024 Charles Yin (MIT).
+// MIT terms and upstream notices: THIRD_PARTY_NOTICES.md and licenses/MIT.txt.
+
+// Liquid Glass engine — one shared WebGL2 context that draws every glass surface on the
 // page and copies each result into the surface's own 2D <canvas>, so a page full of
 // glass never hits the browser's WebGL context limit.
 //
@@ -13,8 +21,6 @@
 // `prefers-reduced-motion` freezes every spring at its target.
 // If WebGL2 is missing or the context is lost, every surface falls back to plain CSS.
 //
-// COPY THIS FILE VERBATIM. Do not rewrite or "simplify" the shader: the look comes
-// from the exact constants below. MIT â https://github.com/bilalgursen/liquid-glass
 
 export type Rgb = [number, number, number]
 export type Rgba = [number, number, number, number]

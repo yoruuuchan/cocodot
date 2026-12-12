@@ -58,6 +58,13 @@ FastAPI 找到 `frontend/dist/index.html` 时，会在 `http://127.0.0.1:8000/` 
 
 日常开发可以从 `frontend/` 运行 `npm run dev` 联调 Mock，或运行 `npm run dev:live` 联调本机真实后端。
 
+详细流程见 [构建说明](BUILDING.md)。v1.2.0 的 HEIC / HEIF 解码为后端可选能力。如需在本机开启，从仓库根目录执行以下任一命令。
+
+```sh
+uv sync --extra heif
+pip install ".[heif]"
+```
+
 ## 验证与更新接口契约
 
 ```powershell
@@ -70,3 +77,15 @@ npm run generate --prefix contracts
 ```
 
 后两条命令只用于生成 TypeScript 类型，需要 Node.js 和 npm。原始契约由 FastAPI 模型与路由生成。 [OpenAPI 3.1](contracts/openapi.json) · [TypeScript 类型](contracts/api.d.ts) · [请求和响应样例](contracts/examples.json)
+
+## 开源许可与对应源码
+
+CocoDot 原创代码采用 GNU Affero General Public License v3.0 only（AGPL-3.0-only）。Android 便利版包含专有 Google Play Services 客户端库，其链接与分发额外权限依 AGPL §7 单列。第三方库、字体、贴图与品牌资产适用各自的条款。 [GNU AGPL v3.0](LICENSE) · [GMS 额外权限](ADDITIONAL_PERMISSION.md) · [第三方声明](THIRD_PARTY_NOTICES.md) · [资产许可](ASSET_LICENSE.md) · [商标](TRADEMARKS.md)
+
+官方发行版的对应源码和构建脚本随版本在仓库提供。通过网络部署修改版时，按 AGPL §13 向该实例的用户提供正在运行的修改版对应源码。 [源码仓库](https://github.com/yoruuuchan/urbex-route) · [发行版本](https://github.com/yoruuuchan/urbex-route/releases) · [参与贡献](CONTRIBUTING.md)
+
+开发过程使用了 AI 编码助手，包括 OpenAI Codex 和 Google Antigravity。引用和移植的第三方源码按 [第三方声明](THIRD_PARTY_NOTICES.md) 保留出处和许可。
+
+## 第三方服务与隐私
+
+v1.2.0 公开演示默认使用带署名的开放底图。访客也可在当前设备填入自己的高德 Key 切换地图。高德与可选商业图源遵循各自服务条款及地图署名要求。CocoDot 与高德、Esri、Apple、DJI 无隶属、赞助或背书关系。 [隐私说明](PRIVACY.md)

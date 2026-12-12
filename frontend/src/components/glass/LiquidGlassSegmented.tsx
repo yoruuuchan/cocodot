@@ -1,3 +1,8 @@
+// Adapted from 9und30/glassy-liquid (MIT).
+// https://github.com/9und30/glassy-liquid
+// Copyright (c) 2026 thirtynine (MIT) — Adapted by CocoDot
+// MIT terms and upstream notices: THIRD_PARTY_NOTICES.md and licenses/MIT.txt.
+
 import {
   useEffect,
   useId,
