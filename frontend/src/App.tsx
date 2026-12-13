@@ -67,6 +67,11 @@ import {
 import { SettingsModal } from './components/SettingsModal';
 import { ToastStack, type ToastMessage } from './components/ToastStack';
 import { useKeyboardViewportSync } from './hooks/useKeyboardInset';
+import {
+  buildDraftPrefillFromIncomingShare,
+  useIncomingShare,
+  type NormalizedIncomingShare,
+} from './hooks/useIncomingShare';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { useAppPreferences } from './utils/appPreferences';
 import { formatNowHHMM, wgs84ToGcj02Display } from './utils/format';
@@ -103,6 +108,7 @@ import {
   loadPinnedPlaceIds,
   removePinnedPlaceIds,
   savePinnedPlaceIds,
+  useUserProfile,
 } from './utils/userProfile';
 
 const EMPTY_FILTERS: ActiveFilters = {
@@ -137,6 +143,8 @@ export function App() {
   const isMobile = useMediaQuery('(max-width: 859px)');
   useKeyboardViewportSync(isMobile);
   const { prefs, resolvedTheme: theme } = useAppPreferences();
+  const { pinnedIds } = useUserProfile();
+  const pinnedPlaceIds = useMemo(() => new Set(pinnedIds), [pinnedIds]);
   const autoLocatedOnStartRef = useRef(false);
 
   // Auth state — local-first & Android APK boot straight to the map with zero password wall
@@ -228,6 +236,7 @@ export function App() {
     }
   }, [mobileHomeVisual]);
   const [mobileAddOpen, setMobileAddOpen] = useState(false);
+  const [incomingShare, setIncomingShare] = useState<NormalizedIncomingShare | null>(null);
   const [createPrefill, setCreatePrefill] = useState<MobileAddDraftPrefill | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
@@ -372,6 +381,30 @@ export function App() {
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  useIncomingShare({
+    enabled: authState === 'authenticated',
+    onShare: (share) => {
+      setFilterOpen(false);
+      if (isMobile) {
+        setIncomingShare(share);
+        setMobileAddOpen(true);
+        return;
+      }
+      const prefill = buildDraftPrefillFromIncomingShare(share);
+      setRelocatingPlace(null);
+      setPickedFormCoord(null);
+      if (prefill.amapDisplay) {
+        setDraftPin(prefill.amapDisplay);
+        mapRef.current?.flyTo(prefill.amapDisplay.lng, prefill.amapDisplay.lat, 15.5);
+      } else {
+        setDraftPin(null);
+      }
+      setCreatePrefill(prefill);
+      setSurface({ kind: 'create' });
+    },
+    onError: (err) => pushToast(err.message, { tone: 'error' }),
+  });
 
   const pushLocationFeedbackToast = useCallback(
     (msg: string, tone: 'info' | 'error' = 'info', openSettings = false) => {
@@ -1568,6 +1601,7 @@ export function App() {
       isActivelyPicking ||
       filterOpen ||
       mobileAddOpen ||
+      incomingShare !== null ||
       settingsOpen ||
       feedbackOpen ||
       keyGuideOpen ||
@@ -1637,6 +1671,7 @@ export function App() {
         places={filteredPlaces}
         selectedPlaceId={selectedPlaceId}
         basketIds={basketIds}
+        pinnedPlaceIds={pinnedPlaceIds}
         pickMode={isActivelyPicking}
         pickBannerText={
           mapPickLabel ?? (relocatingPlace
@@ -1796,6 +1831,15 @@ export function App() {
           onShareSavedRoute={handleShareSavedRoute}
           onShareMyLocationImage={handleShareMyLocationImage}
           onCopyMyLocationName={handleCopyMyLocationName}
+          onImportDemo={
+            isLocalFirstMode()
+              ? async () => {
+                  resetDemoRecentSeedFlag();
+                  await api.resetDemoData();
+                  await handleRestored();
+                }
+              : undefined
+          }
           onOpenFeedback={() => {
             setFeedbackContext('移动端主页');
             setFeedbackOpen(true);
@@ -1892,7 +1936,7 @@ export function App() {
           key={
             surface.kind === 'edit'
               ? `edit-${surface.place.id}`
-              : `create-place-${createPrefill?.providerId || createPrefill?.linkUrl || createPrefill?.name || 'blank'}`
+              : `create-place-${createPrefill?.providerId || createPrefill?.linkUrl || createPrefill?.name || (createPrefill?.coordinate ? `${createPrefill.coordinate.lng},${createPrefill.coordinate.lat}` : '') || createPrefill?.sourceRawText || 'blank'}`
           }
           mode={surface.kind}
           editingPlace={surface.kind === 'edit' ? surface.place : null}
@@ -1900,6 +1944,7 @@ export function App() {
           isMobile={isMobile}
           mapConfig={mapConfig}
           availableCategories={filterOptions.categories}
+          availableTags={filterOptions.tags}
           pickedCoordinate={pickedFormCoord}
           pickMode={pickMode}
           onStartPickMode={() => setPickMode(true)}
@@ -1931,6 +1976,16 @@ export function App() {
           basket={basket}
           onSelectPlace={(id) => openPlaceDetail(id)}
           onRemovePlace={(id) => void handleToggleBasket(id)}
+          onClearBasket={async () => {
+            for (const item of basket.items) {
+              await api.removeFromBasket(item.id);
+            }
+            setBasket(await api.getBasket());
+            pushToast('已清空待规划', { tone: 'ok' });
+          }}
+          onCollectionSaved={(c) =>
+            setCollections((cur) => [c, ...cur.filter((x) => x.id !== c.id)])
+          }
           onPlan={() => setSurface({ kind: 'routes', initialView: 'edit' })}
           onSavedRoutes={() => setSurface({ kind: 'routes', initialView: 'saved' })}
           onClose={() => setSurface({ kind: 'none' })}
@@ -1970,6 +2025,9 @@ export function App() {
           onSavedRouteDeleted={(id) =>
             setSavedRoutes((current) => current.filter((route) => route.id !== id))
           }
+          onCollectionSaved={(c) =>
+            setCollections((cur) => [c, ...cur.filter((x) => x.id !== c.id)])
+          }
           registerBackHandler={(handler) => {
             routeBackHandlerRef.current = handler;
           }}
@@ -1996,6 +2054,12 @@ export function App() {
           }}
           onBrowseCollection={browseCollection}
           onPlanCollection={(collection) => void handlePlanFromCollection(collection)}
+          onAddCollectionToBasket={async (ids) => {
+            for (const id of ids) {
+              await api.addToBasket(id);
+            }
+            setBasket(await api.getBasket());
+          }}
           onFocusCoordinate={focusCoordinate}
           onPickOnMap={(onPicked) => startMapPick('点击地图选择常用出发点', onPicked)}
           onNotify={(msg, tone) => pushToast(msg, { tone: tone ?? 'ok' })}
@@ -2010,6 +2074,7 @@ export function App() {
       {settingsOpen && (
         <SettingsModal
           mapConfig={mapConfig}
+          placeCount={allPlaces.length}
           onRestored={handleRestored}
           onOpenLibrary={
             !isMobile
@@ -2057,11 +2122,22 @@ export function App() {
       <MobileAddPlaceSheet
         open={mobileAddOpen}
         canSearchPoi={Boolean(mapConfig?.placeSearchAvailable)}
+        incomingShare={incomingShare}
+        onConsumeIncomingShare={() => setIncomingShare(null)}
+        onQuickSaved={(saved, opts) =>
+          void handleFormSaved(saved, { isNew: true, imageSummary: opts?.imageSummary })
+        }
+        onNotify={(text, tone) => pushToast(text, { tone })}
         onClose={() => setMobileAddOpen(false)}
         onProceedToForm={(prefill) => {
           setRelocatingPlace(null);
           setPickedFormCoord(null);
-          setDraftPin(null);
+          if (prefill?.amapDisplay) {
+            setDraftPin(prefill.amapDisplay);
+            mapRef.current?.flyTo(prefill.amapDisplay.lng, prefill.amapDisplay.lat, 15.5);
+          } else {
+            setDraftPin(null);
+          }
           setCreatePrefill(prefill ?? null);
           setSurface({ kind: 'create' });
         }}
