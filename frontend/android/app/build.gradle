@@ -10,6 +10,9 @@ def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 android {
     namespace = "dev.yoruandakari.urbexroute"
     compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures {
+        buildConfig = true
+    }
     defaultConfig {
         applicationId "dev.yoruandakari.urbexroute"
         minSdkVersion rootProject.ext.minSdkVersion
@@ -21,6 +24,17 @@ android {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    flavorDimensions "distribution"
+    productFlavors {
+        gms {
+            dimension "distribution"
+            buildConfigField "String", "DISTRIBUTION_FLAVOR", '"gms"'
+        }
+        foss {
+            dimension "distribution"
+            buildConfigField "String", "DISTRIBUTION_FLAVOR", '"foss"'
         }
     }
     buildTypes {
@@ -54,11 +68,44 @@ dependencies {
 
 apply from: 'capacitor.build.gradle'
 
-try {
-    def servicesJSON = file('google-services.json')
-    if (servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
+// Capacitor sync writes this dependency back into implementation. Move it after every sync.
+def geolocation = configurations.implementation.dependencies.withType(ProjectDependency).find {
+    it.path == ':capacitor-geolocation'
+}
+if (geolocation != null) {
+    configurations.implementation.dependencies.remove(geolocation)
+    dependencies.add('gmsImplementation', geolocation)
+}
+configurations.matching { it.name.startsWith('foss') }.configureEach {
+    exclude group: 'com.google.android.gms'
+}
+
+// Capacitor's loader aborts the whole registry if any listed class is missing.
+// Overlay only the generated registry for FOSS, leaving all other plugins in place.
+abstract class GenerateFossPluginRegistry extends DefaultTask {
+    @InputFiles
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract ConfigurableFileCollection getRegistryFiles()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDirectory()
+
+    @TaskAction
+    void generate() {
+        def registry = registryFiles.files.find()
+        def plugins = registry == null ? [] : new groovy.json.JsonSlurper().parse(registry, 'UTF-8')
+        def fossPlugins = plugins.findAll { it.pkg != '@capacitor/geolocation' }
+        def output = outputDirectory.file('capacitor.plugins.json').get().asFile
+        output.parentFile.mkdirs()
+        output.setText(groovy.json.JsonOutput.toJson(fossPlugins), 'UTF-8')
     }
-} catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}
+
+androidComponents {
+    onVariants(selector().withFlavor('distribution', 'foss')) { variant ->
+        def registryTask = tasks.register("generate${variant.name.capitalize()}PluginRegistry", GenerateFossPluginRegistry) {
+            registryFiles.from(fileTree('src/main/assets') { include 'capacitor.plugins.json' })
+        }
+        variant.sources.assets.addGeneratedSourceDirectory(registryTask) { it.outputDirectory }
+    }
 }

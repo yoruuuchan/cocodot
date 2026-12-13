@@ -154,6 +154,26 @@ public class CocoDotNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getDistributionFlavor(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("flavor", BuildConfig.DISTRIBUTION_FLAVOR);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void openLocationSettings(PluginCall call) {
+        Intent intent = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivitySafe(getContext(), intent);
+            JSObject result = new JSObject();
+            result.put("opened", true);
+            call.resolve(result);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            call.reject("无法打开系统定位设置，请在手机设置中打开位置信息", e);
+        }
+    }
+
+    @PluginMethod
     public void openAppSettings(PluginCall call) {
         Context context = getContext();
         if (context == null) {

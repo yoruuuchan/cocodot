@@ -1,6 +1,7 @@
-import { registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Clipboard } from '@capacitor/clipboard';
 import { Directory, Filesystem } from '@capacitor/filesystem';
+import type { PermissionStatus, Position, PositionOptions } from '@capacitor/geolocation';
 import { Share } from '@capacitor/share';
 import { isNativeApp } from '../local/amapKeys';
 import { MAX_EXTERNAL_URL_LENGTH, sanitizeExternalUrl } from '../local/urlSafety';
@@ -10,17 +11,42 @@ export interface GallerySaveResult {
   savedToGallery: boolean;
 }
 
+export type DistributionFlavor = 'foss' | 'gms' | 'web';
+export type AospPosition = Pick<Position, 'timestamp'> & {
+  coords: Pick<Position['coords'], 'latitude' | 'longitude' | 'accuracy'>;
+};
+
+interface AospLocationPlugin {
+  checkPermissions(): Promise<PermissionStatus>;
+  requestPermissions(): Promise<PermissionStatus>;
+  getCurrentPosition(options?: PositionOptions): Promise<AospPosition>;
+}
+
 interface CocoDotNativePlugin {
   saveImageToGallery(options: {
     base64: string;
     filename: string;
     mimeType: string;
   }): Promise<GallerySaveResult>;
+  getDistributionFlavor(): Promise<{ flavor: Exclude<DistributionFlavor, 'web'> }>;
   openAppSettings(): Promise<{ opened: boolean }>;
+  openLocationSettings(): Promise<{ opened: boolean }>;
   openExternalUrl(options: { url: string }): Promise<void>;
 }
 
 const CocoDotNative = registerPlugin<CocoDotNativePlugin>('CocoDotNative');
+export const AospLocation = registerPlugin<AospLocationPlugin>('AospLocation');
+
+export async function getDistributionFlavor(): Promise<DistributionFlavor> {
+  if (Capacitor.getPlatform() !== 'android') return 'web';
+  try {
+    const { flavor } = await CocoDotNative.getDistributionFlavor();
+    return flavor;
+  } catch {
+    // The Android bridge before product flavors shipped with Capacitor Geolocation.
+    return 'gms';
+  }
+}
 
 const SHARE_CACHE_SUBDIR = 'share';
 const SHARE_CACHE_TTL_MS = 60 * 60 * 1000;
@@ -285,6 +311,16 @@ export async function openAppSettings(): Promise<boolean> {
     }
   }
   return false;
+}
+
+export async function openSystemLocationSettings(): Promise<boolean> {
+  if (Capacitor.getPlatform() !== 'android') return false;
+  try {
+    const { opened } = await CocoDotNative.openLocationSettings();
+    return opened;
+  } catch {
+    return false;
+  }
 }
 
 export async function openExternalUrl(url: string): Promise<void> {

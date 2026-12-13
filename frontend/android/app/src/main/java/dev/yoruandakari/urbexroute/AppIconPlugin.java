@@ -4,21 +4,20 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.os.Build;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.Arrays;
 
 /**
  * Dynamic Android launcher icon switcher backed by manifest <activity-alias> entries.
  *
- * <p>Disabling the alias a running task was started through finishes that task, and the launcher
- * only re-reads the package state as it resumes. So a switch is recorded at once and committed in
- * {@link #handleOnStop()}: by the time the old alias is disabled the task is already leaving, the
- * app is not killed, and the launcher redraws its entry with the new icon as it comes back. No app
- * data is touched.
+ * <p>The aliases enter through LauncherActivity, so switching either alias leaves the main task
+ * available for incoming shares. Apply a switch in {@link #handleOnStop()} as the launcher resumes.
  */
 @CapacitorPlugin(name = "AppIcon")
 public class AppIconPlugin extends Plugin {
@@ -73,9 +72,7 @@ public class AppIconPlugin extends Plugin {
             return;
         }
 
-        // Recorded now, committed as the app leaves the foreground: disabling the alias this task
-        // was started through would finish it, and the launcher only re-reads the package state
-        // when it resumes — which is exactly when onStop() runs.
+        // Commit the selection as the app leaves the foreground and the launcher updates its entries.
         pendingIcon = requested;
         remember(context, requested);
         result.put("applied", false);
@@ -91,29 +88,31 @@ public class AppIconPlugin extends Plugin {
             return;
         }
         pendingIcon = null;
-        if (setAlias(context, icon, true)) {
-            setAlias(context, icon, false);
-        }
+        applyAlias(context, icon);
     }
 
-    /**
-     * Turns the alias for {@code requested} on, or the other one off. The caller orders the two so
-     * a launcher entry always exists.
-     */
-    private boolean setAlias(Context context, String requested, boolean enableWanted) {
+    private void applyAlias(Context context, String requested) {
         PackageManager pm = context.getPackageManager();
         String pkg = context.getPackageName();
-        String wanted = ICON_FLAT.equals(requested) ? ALIAS_FLAT : ALIAS_GLASS;
-        String other = ICON_FLAT.equals(requested) ? ALIAS_GLASS : ALIAS_FLAT;
-        String target = enableWanted ? wanted : other;
-        int state = enableWanted
-            ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-            : PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+        boolean flat = ICON_FLAT.equals(requested);
+        ComponentName wanted = new ComponentName(pkg, pkg + (flat ? ALIAS_FLAT : ALIAS_GLASS));
+        ComponentName other = new ComponentName(pkg, pkg + (flat ? ALIAS_GLASS : ALIAS_FLAT));
+        int enabled = PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+        int disabled = PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+        int flags = PackageManager.DONT_KILL_APP;
         try {
-            pm.setComponentEnabledSetting(new ComponentName(pkg, pkg + target), state, PackageManager.DONT_KILL_APP);
-            return true;
-        } catch (Throwable ignored) {
-            return false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.setComponentEnabledSettings(Arrays.asList(
+                    new PackageManager.ComponentEnabledSetting(wanted, enabled, flags),
+                    new PackageManager.ComponentEnabledSetting(other, disabled, flags)
+                ));
+            } else {
+                // Enable the new alias first so older launchers always have an entry.
+                pm.setComponentEnabledSetting(wanted, enabled, flags);
+                pm.setComponentEnabledSetting(other, disabled, flags);
+            }
+        } catch (RuntimeException ignored) {
+            // PackageManager can reject component state changes.
         }
     }
 
