@@ -646,6 +646,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
         !hideMobileControls && !droneHudActive && (
           <motion.div
             className="am-map-fab-stack"
+            data-tour="map-controls"
             data-glass-host=""
             data-follows-home-sheet={mobileHomeControls ? '' : undefined}
             data-home-translate={mobileHomeControls?.transform ? '' : undefined}
@@ -686,7 +687,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
         )
       ) : !droneHudActive ? (
         /* Desktop: bottom-left floating controls */
-        <div className="map-controls desktop">
+        <div className="map-controls desktop" data-tour="map-controls">
           <Magnetic>
             <button
               type="button"
