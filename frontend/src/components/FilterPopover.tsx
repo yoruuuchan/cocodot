@@ -18,6 +18,23 @@ import { formatCoordPair } from '../utils/format';
 import { glassHaptics } from '../utils/glassHaptics';
 import { GLASS_SPRING } from '../utils/glassOptics';
 import { getPreciseLocation } from '../utils/location';
+import { PRESET_SCENE_TAGS } from './PlaceFormSheet';
+import '../styles/v13-intake.css';
+
+export function mergeFilterTags(
+  libraryTags: readonly string[],
+  selectedTags: readonly string[] = [],
+): string[] {
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  for (const raw of [...libraryTags, ...PRESET_SCENE_TAGS, ...selectedTags]) {
+    const clean = raw.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    merged.push(clean);
+  }
+  return merged;
+}
 
 export interface ActiveFilters {
   status: PlaceStatus[];
@@ -103,6 +120,7 @@ export function FilterPopover({
   const districts = [
     ...new Set((filters.areas ?? []).flatMap((area) => (area.district ? [area.district] : []))),
   ];
+  const filterTags = mergeFilterTags(filters.tags ?? [], value.tag);
 
   const selectFilterChange = (next: ActiveFilters) => {
     glassHaptics.selection();
@@ -140,7 +158,7 @@ export function FilterPopover({
     onReset();
   };
 
-  // ==================== MOBILE FULL-HEIGHT APPLE MAPS FILTER SHEET (图3 / 图4) ====================
+  // ==================== MOBILE FULL-HEIGHT FILTER SHEET ====================
   if (isMobile) {
     const hasRegionOrCollection = collections.length > 0 || cities.length > 0 || districts.length > 0;
     return (
@@ -228,7 +246,7 @@ export function FilterPopover({
               </div>
             </div>
 
-            {/* Group 2: Categories */}
+            {/* Group 2: Categories & Scene Tags */}
             <div className="am-filter-section-wrap">
               <div className="am-card am-filter-card">
                 <div className="am-filter-block">
@@ -247,6 +265,25 @@ export function FilterPopover({
                     ))}
                   </div>
                 </div>
+
+                {filterTags.length > 0 && (
+                  <div className="am-filter-block">
+                    <div className="am-filter-block-title">场景标签</div>
+                    <div className="am-chip-flow" role="group" aria-label="场景标签筛选">
+                      {filterTags.map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          aria-pressed={value.tag.includes(tag)}
+                          className={`am-chip ${value.tag.includes(tag) ? 'selected' : ''}`}
+                          onClick={() => selectFilterChange({ ...value, tag: toggleItem(value.tag, tag) })}
+                        >
+                          {tag}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -523,6 +560,25 @@ export function FilterPopover({
             ))}
           </div>
         </section>
+
+        {filterTags.length > 0 && (
+          <section className="filter-group">
+            <div className="filter-group-label">场景标签</div>
+            <div className="filter-chips" role="group" aria-label="场景标签筛选">
+              {filterTags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  aria-pressed={value.tag.includes(tag)}
+                  className={`ya-chip ${value.tag.includes(tag) ? 'selected' : ''}`}
+                  onClick={() => selectFilterChange({ ...value, tag: toggleItem(value.tag, tag) })}
+                >
+                  {tag}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         <div className="filter-divider" />
 

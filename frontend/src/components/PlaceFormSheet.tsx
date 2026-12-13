@@ -1,16 +1,23 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Check,
+  ChevronDown,
   ChevronLeft,
+  ChevronUp,
+  Compass,
   Crosshair,
+  GitMerge,
   ImagePlus,
+  Info,
   Link2,
   MapPin,
   Plus,
   RefreshCw,
   Search,
   Sparkles,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -32,12 +39,265 @@ import {
   type PlaceStatus,
   type Poi,
 } from '../api/types';
+import { buildPhotoExifNotice, inspectPhotoExif } from '../hooks/useIncomingShare';
+import {
+  parseCoordinateText,
+  type CoordinateInputSystem,
+  type ParsedCoordinateFormat,
+} from '../local/coordInputParser';
 import { sanitizeExternalUrl } from '../local/urlSafety';
-import { formatCoordPair, formatDistance } from '../utils/format';
+import { formatCoordPair, formatDistance, wgs84ToGcj02Display } from '../utils/format';
 import { glassHaptics } from '../utils/glassHaptics';
 import { GlassConfirmDialog } from './glass/GlassConfirmDialog';
 import { supportsChromiumBackdropSvg } from './glass/liquidGlassOptics';
 import type { MobileAddDraftPrefill } from './mobile/MobileAddPlaceSheet';
+import '../styles/v13-intake.css';
+
+export const PRESET_SCENE_TAGS = [
+  '雨天',
+  '夜景',
+  '日落',
+  '室内',
+  '废墟',
+  '航拍',
+  '高机位',
+  '需徒步',
+  '日出',
+  '人少',
+] as const;
+
+export const MAX_PLACE_IMAGES = 5;
+export const MAX_PLACE_TAGS = 50;
+export const MAX_TAG_LENGTH = 64;
+const MAX_PLACE_LINKS = 50;
+const MAX_NOTE_LENGTH = 10_000;
+
+const COORD_FORMAT_LABELS: Record<ParsedCoordinateFormat, string> = {
+  dms: '度分秒',
+  dm: '度分',
+  degrees: '度数',
+  decimal: '十进制度',
+};
+
+export function normalizeTagList(tags: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of tags) {
+    const clean = raw.trim().slice(0, MAX_TAG_LENGTH);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= MAX_PLACE_TAGS) break;
+  }
+  return out;
+}
+
+export function toggleSceneTag(current: readonly string[], tag: string): string[] {
+  const clean = tag.trim().slice(0, MAX_TAG_LENGTH);
+  if (!clean) return [...current];
+  if (current.includes(clean)) {
+    return current.filter((item) => item !== clean);
+  }
+  if (current.length >= MAX_PLACE_TAGS) return [...current];
+  return [...current, clean];
+}
+
+export function parseCustomTagsInput(raw: string): string[] {
+  return normalizeTagList(raw.split(/[,，、;；\n]+/));
+}
+
+export function addCustomTags(current: readonly string[], raw: string): string[] {
+  return normalizeTagList([...current, ...parseCustomTagsInput(raw)]);
+}
+
+export function applyPhotoDateToDraft(input: {
+  accessStatus: AccessStatus;
+  accessInfoDate: string;
+  note: string;
+  capturedAt: string | null | undefined;
+}): { accessInfoDate: string; note: string } {
+  const date = input.capturedAt?.trim();
+  if (!date) {
+    return { accessInfoDate: input.accessInfoDate, note: input.note };
+  }
+  if (input.accessStatus !== 'unknown' && !input.accessInfoDate.trim()) {
+    return { accessInfoDate: date, note: input.note };
+  }
+  const existingNote = input.note.trim();
+  if (existingNote.includes(date)) {
+    return { accessInfoDate: input.accessInfoDate, note: input.note };
+  }
+  const stamped = `拍摄日期：${date}`;
+  const nextNote = existingNote ? `${existingNote}\n${stamped}` : stamped;
+  return { accessInfoDate: input.accessInfoDate, note: nextNote };
+}
+
+export interface DuplicateMergeDraft {
+  note: string;
+  transportNote?: string;
+  links: readonly LinkItem[];
+  tags: readonly string[];
+}
+
+export interface DuplicateMergePatchResult {
+  patch: PlacePatchPayload;
+  hasChanges: boolean;
+  appendedNote: boolean;
+  appendedTransportNote: boolean;
+  addedLinks: number;
+  addedTags: number;
+}
+
+function appendNoteNonDestructive(existing: string | null | undefined, incoming: string): string | null {
+  const base = (existing ?? '').trim();
+  const addition = incoming.trim();
+  if (!addition) return base || null;
+  if (!base) return addition.slice(0, MAX_NOTE_LENGTH);
+  if (base === addition || base.includes(addition)) return base;
+  const combined = `${base}\n\n${addition}`;
+  return combined.length > MAX_NOTE_LENGTH ? combined.slice(0, MAX_NOTE_LENGTH) : combined;
+}
+
+/**
+ * Build a strictly additive PATCH payload for LOOP-01 duplicate merge.
+ * Never overwrites existing notes, links, or tags.
+ */
+export function buildDuplicateMergePatch(
+  existing: Pick<PlaceDetail, 'note' | 'transportNote' | 'links' | 'tags'>,
+  draft: DuplicateMergeDraft,
+): DuplicateMergePatchResult {
+  const patch: PlacePatchPayload = {};
+  let hasChanges = false;
+
+  const mergedNote = appendNoteNonDestructive(existing.note, draft.note);
+  const appendedNote = mergedNote !== ((existing.note ?? '').trim() || null);
+  if (appendedNote) {
+    patch.note = mergedNote;
+    hasChanges = true;
+  }
+
+  const mergedTransport = appendNoteNonDestructive(
+    existing.transportNote,
+    draft.transportNote ?? '',
+  );
+  const appendedTransportNote = mergedTransport !== ((existing.transportNote ?? '').trim() || null);
+  if (appendedTransportNote) {
+    patch.transportNote = mergedTransport;
+    hasChanges = true;
+  }
+
+  const existingLinks = existing.links ?? [];
+  const seenUrls = new Set(existingLinks.map((lk) => lk.url.trim()));
+  const mergedLinks: LinkItem[] = [...existingLinks];
+  let addedLinks = 0;
+  for (const candidate of draft.links) {
+    if (mergedLinks.length >= MAX_PLACE_LINKS) break;
+    const safeUrl = sanitizeExternalUrl(candidate.url);
+    if (!safeUrl || seenUrls.has(safeUrl)) continue;
+    seenUrls.add(safeUrl);
+    mergedLinks.push({
+      url: safeUrl,
+      title: candidate.title?.trim() || null,
+    });
+    addedLinks += 1;
+  }
+  if (addedLinks > 0) {
+    patch.links = mergedLinks;
+    hasChanges = true;
+  }
+
+  const existingTags = normalizeTagList(existing.tags ?? []);
+  const existingTagSet = new Set(existingTags);
+  const mergedTags = [...existingTags];
+  let addedTags = 0;
+  for (const tag of normalizeTagList(draft.tags)) {
+    if (mergedTags.length >= MAX_PLACE_TAGS) break;
+    if (existingTagSet.has(tag)) continue;
+    existingTagSet.add(tag);
+    mergedTags.push(tag);
+    addedTags += 1;
+  }
+  if (addedTags > 0) {
+    patch.tags = mergedTags;
+    hasChanges = true;
+  }
+
+  return {
+    patch,
+    hasChanges,
+    appendedNote,
+    appendedTransportNote,
+    addedLinks,
+    addedTags,
+  };
+}
+
+export interface DuplicateMergeExecutionResult {
+  place: PlaceDetail;
+  summary: string;
+  uploadedCount: number;
+  failedCount: number;
+  overflowCount: number;
+  hasTextChanges: boolean;
+}
+
+export async function mergeDraftIntoExistingPlace(
+  targetPlaceId: string,
+  draft: DuplicateMergeDraft,
+  files: readonly File[],
+  client: Pick<typeof api, 'getPlace' | 'updatePlace' | 'uploadPlaceImage'> = api,
+): Promise<DuplicateMergeExecutionResult> {
+  const existing = await client.getPlace(targetPlaceId);
+  const { patch, hasChanges } = buildDuplicateMergePatch(existing, draft);
+
+  if (hasChanges) {
+    await client.updatePlace(existing.id, patch);
+  }
+
+  const existingImages = existing.images?.length ?? 0;
+  const remainingSlots = Math.max(0, MAX_PLACE_IMAGES - existingImages);
+  const toUpload = files.slice(0, remainingSlots);
+  const overflowCount = Math.max(0, files.length - toUpload.length);
+
+  let uploadedCount = 0;
+  let failedCount = 0;
+  for (const file of toUpload) {
+    try {
+      await client.uploadPlaceImage(existing.id, file);
+      uploadedCount += 1;
+    } catch {
+      failedCount += 1;
+    }
+  }
+
+  const refreshed = await client.getPlace(existing.id);
+
+  let summary: string;
+  if (files.length === 0) {
+    summary = hasChanges
+      ? `已将补充内容合并到「${refreshed.name}」`
+      : `「${refreshed.name}」已包含相同信息，未作改动`;
+  } else if (failedCount > 0 && overflowCount > 0) {
+    summary = `已合并补充到「${refreshed.name}」；图片成功 ${uploadedCount} 张、失败 ${failedCount} 张，另有 ${overflowCount} 张因已达 ${MAX_PLACE_IMAGES} 张上限未上传`;
+  } else if (failedCount > 0) {
+    summary = `已合并补充到「${refreshed.name}」；图片成功 ${uploadedCount} 张，失败 ${failedCount} 张`;
+  } else if (overflowCount > 0 && uploadedCount > 0) {
+    summary = `已合并补充到「${refreshed.name}」；追加上传 ${uploadedCount} 张参考图，另有 ${overflowCount} 张因每地最多 ${MAX_PLACE_IMAGES} 张上限未上传`;
+  } else if (overflowCount > 0) {
+    summary = `已合并补充到「${refreshed.name}」；该地点已有 ${MAX_PLACE_IMAGES} 张参考图，${overflowCount} 张新图片未上传`;
+  } else {
+    summary = `已合并补充到「${refreshed.name}」，并追加 ${uploadedCount} 张参考图`;
+  }
+
+  return {
+    place: refreshed,
+    summary,
+    uploadedCount,
+    failedCount,
+    overflowCount,
+    hasTextChanges: hasChanges,
+  };
+}
 
 function isValidAccessInfoDate(value: string): boolean {
   const match = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(value);
@@ -68,6 +328,10 @@ function getCurrentMonthString(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
+function arraysEqual(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((item, idx) => item === right[idx]);
+}
+
 export interface PlaceFormInitialCoord {
   coordinate: CoordinateInput;
   amapDisplay?: { lng: number; lat: number };
@@ -88,6 +352,7 @@ interface PlaceFormSheetProps {
   isMobile: boolean;
   mapConfig: MapConfig | null;
   availableCategories: string[];
+  availableTags?: string[];
   pickedCoordinate: PlaceFormInitialCoord | null;
   initialPrefill?: MobileAddDraftPrefill | null;
   pickMode: boolean;
@@ -165,6 +430,7 @@ export function PlaceFormSheet({
   isMobile,
   mapConfig,
   availableCategories,
+  availableTags = [],
   pickedCoordinate,
   initialPrefill,
   pickMode,
@@ -177,17 +443,39 @@ export function PlaceFormSheet({
   onClose,
 }: PlaceFormSheetProps) {
   const canSearchPoi = Boolean(mapConfig?.placeSearchAvailable);
+  const initialHasCoord = Boolean(
+    editingPlace || pickedCoordinate || initialPrefill?.coordinate,
+  );
   const [locateTab, setLocateTab] = useState<'poi' | 'pin'>(
-    mode === 'edit' || pickedCoordinate || !canSearchPoi ? 'pin' : 'poi',
+    mode === 'edit' || initialHasCoord || !canSearchPoi ? 'pin' : 'poi',
   );
   const effectiveLocateTab: 'poi' | 'pin' = canSearchPoi ? locateTab : 'pin';
+
+  const initialAccessStatus: AccessStatus = editingPlace?.accessStatus ?? 'unknown';
+  const initialDateMerged = useMemo(
+    () =>
+      mode === 'create'
+        ? applyPhotoDateToDraft({
+            accessStatus: initialAccessStatus,
+            accessInfoDate: '',
+            note: initialPrefill?.note ?? '',
+            capturedAt: initialPrefill?.capturedDate,
+          })
+        : {
+            accessInfoDate: editingPlace?.accessInfoDate ?? '',
+            note: editingPlace?.note ?? '',
+          },
+    // Run once for initial defaults on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   // Core fields
   const [name, setName] = useState(editingPlace?.name ?? initialPrefill?.name ?? '');
   const [coordinate, setCoordinate] = useState<CoordinateInput | null>(
     editingPlace
       ? editingPlace.coordinate
-      : pickedCoordinate?.coordinate ?? null,
+      : pickedCoordinate?.coordinate ?? initialPrefill?.coordinate ?? null,
   );
   const [address, setAddress] = useState(editingPlace?.address ?? initialPrefill?.address ?? '');
   const [province, setProvince] = useState<string | null>(
@@ -204,12 +492,20 @@ export function PlaceFormSheet({
   );
   const [category, setCategory] = useState(editingPlace?.category ?? initialPrefill?.category ?? '');
   const [customCategoryMode, setCustomCategoryMode] = useState(false);
-  const [status, setStatus] = useState<PlaceStatus>(editingPlace?.status ?? 'want_to_go');
-  const [accessStatus, setAccessStatus] = useState<AccessStatus>(
-    editingPlace?.accessStatus ?? 'unknown',
+  const [tags, setTags] = useState<string[]>(() =>
+    normalizeTagList(editingPlace?.tags ?? initialPrefill?.tags ?? []),
   );
-  const [accessInfoDate, setAccessInfoDate] = useState(editingPlace?.accessInfoDate ?? '');
-  const [note, setNote] = useState(editingPlace?.note ?? initialPrefill?.note ?? '');
+  const [tagsExpanded, setTagsExpanded] = useState<boolean>(() =>
+    Boolean((editingPlace?.tags?.length ?? 0) > 0 || (initialPrefill?.tags?.length ?? 0) > 0),
+  );
+  const [customTagInput, setCustomTagInput] = useState('');
+  const [status, setStatus] = useState<PlaceStatus>(editingPlace?.status ?? 'want_to_go');
+  const [accessStatus, setAccessStatus] = useState<AccessStatus>(initialAccessStatus);
+  const [accessInfoDate, setAccessInfoDate] = useState(initialDateMerged.accessInfoDate);
+  const [capturedPhotoDate, setCapturedPhotoDate] = useState<string | null>(
+    mode === 'create' ? initialPrefill?.capturedDate ?? null : null,
+  );
+  const [note, setNote] = useState(initialDateMerged.note);
   const [transportNote, setTransportNote] = useState(editingPlace?.transportNote ?? '');
   const [links, setLinks] = useState<LinkItem[]>(
     editingPlace?.links ??
@@ -218,8 +514,37 @@ export function PlaceFormSheet({
         : []),
   );
 
-  // Share text extraction
-  const [shareText, setShareText] = useState('');
+  // Pure-local coordinate & photo EXIF intake (NEED-01)
+  const [coordInputText, setCoordInputText] = useState('');
+  const [coordSystem, setCoordSystem] = useState<CoordinateInputSystem>('WGS84');
+  const [coordSwap, setCoordSwap] = useState(false);
+  const [readingExifPhoto, setReadingExifPhoto] = useState(false);
+  const [photoIntakeNotice, setPhotoIntakeNotice] = useState<{
+    text: string;
+    tone: 'ok' | 'info' | 'warn';
+  } | null>(() =>
+    mode === 'create' && initialPrefill?.photoNotice
+      ? {
+          text: initialPrefill.photoNotice,
+          tone: initialPrefill.coordinate ? 'ok' : 'info',
+        }
+      : null,
+  );
+  const exifPhotoInputRef = useRef<HTMLInputElement | null>(null);
+
+  const parsedCoordInput = useMemo(() => {
+    const raw = coordInputText.trim();
+    if (!raw) return null;
+    return parseCoordinateText(raw, { sourceSystem: coordSystem, swap: coordSwap });
+  }, [coordInputText, coordSystem, coordSwap]);
+
+  // Share text extraction (strictly explicit user click, never auto-fetch)
+  const [shareText, setShareText] = useState(
+    mode === 'create' ? initialPrefill?.sourceRawText ?? '' : '',
+  );
+  const [highlightLinkExtract, setHighlightLinkExtract] = useState(
+    Boolean(mode === 'create' && initialPrefill?.highlightOnlineParse),
+  );
   const [extracting, setExtracting] = useState(false);
   const [extractFallback, setExtractFallback] = useState<string | null>(null);
   const [extractMessage, setExtractMessage] = useState<string | null>(null);
@@ -245,16 +570,26 @@ export function PlaceFormSheet({
   const [regeoMessage, setRegeoMessage] = useState<string | null>(null);
   const regeoAbortRef = useRef<AbortController | null>(null);
 
-  // Duplicates check state
+  // Duplicates check & LOOP-01 merge state
   const [duplicates, setDuplicates] = useState<NearbyPlace[]>([]);
   const [duplicatesRadius, setDuplicatesRadius] = useState<number>(
     mapConfig?.duplicateRadiusMeters ?? 250,
   );
   const [duplicatesDismissed, setDuplicatesDismissed] = useState(false);
+  const [mergingTargetId, setMergingTargetId] = useState<string | null>(null);
+  const [mergeError, setMergeError] = useState<string | null>(null);
   const dupAbortRef = useRef<AbortController | null>(null);
 
   // Queued images for create mode (uploaded independently after place is saved)
-  const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
+  const [pendingImages, setPendingImages] = useState<PendingImage[]>(() => {
+    if (mode !== 'create' || !initialPrefill?.initialFiles?.length) return [];
+    return initialPrefill.initialFiles.slice(0, MAX_PLACE_IMAGES).map((file, idx) => ({
+      id: `prefill-${Date.now()}-${idx}`,
+      file,
+      previewUrl: URL.createObjectURL(file),
+      status: 'queued',
+    }));
+  });
   const pendingImagesRef = useRef<PendingImage[]>(pendingImages);
   pendingImagesRef.current = pendingImages;
   const uploadingIdsRef = useRef<Set<string>>(new Set());
@@ -324,6 +659,7 @@ export function PlaceFormSheet({
     const controller = new AbortController();
     dupAbortRef.current = controller;
     setDuplicatesDismissed(false);
+    setMergeError(null);
     try {
       const res = await api.findDuplicates(coord, { limit: 5 }, controller.signal);
       if (controller.signal.aborted) return;
@@ -333,6 +669,47 @@ export function PlaceFormSheet({
       // Duplicate preview failure never blocks creation
     }
   };
+
+  const applyCoordinateToForm = (
+    nextCoord: CoordinateInput,
+    options: {
+      amapDisplay?: { lng: number; lat: number };
+      triggerReverseGeocode?: boolean;
+    } = {},
+  ) => {
+    setCoordinate(nextCoord);
+    setFormError(null);
+    setSelectedPoiId(null);
+    setLocateTab('pin');
+    const display =
+      options.amapDisplay ??
+      (nextCoord.coordinateSystem === 'WGS84'
+        ? (() => {
+            const [lng, lat] = wgs84ToGcj02Display(nextCoord.lng, nextCoord.lat);
+            return { lng, lat };
+          })()
+        : { lng: nextCoord.lng, lat: nextCoord.lat });
+    onPreviewPoiCoord(display.lng, display.lat);
+    if (options.triggerReverseGeocode !== false) {
+      void runReverseGeocode(nextCoord);
+    }
+    if (mode === 'create') {
+      void runDuplicatesCheck(nextCoord);
+    }
+  };
+
+  // Trigger map preview, reverse geocode, and duplicate check when mounted with prefilled coordinate.
+  const prefillCoordAppliedRef = useRef(false);
+  useEffect(() => {
+    if (prefillCoordAppliedRef.current) return;
+    if (mode !== 'create' || pickedCoordinate || !initialPrefill?.coordinate) return;
+    prefillCoordAppliedRef.current = true;
+    applyCoordinateToForm(initialPrefill.coordinate, {
+      amapDisplay: initialPrefill.amapDisplay,
+      triggerReverseGeocode: initialPrefill.triggerReverseGeocode !== false,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Sync external map pin picks into form
   const lastPickedRef = useRef<PlaceFormInitialCoord | null>(null);
@@ -351,6 +728,73 @@ export function PlaceFormSheet({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pickedCoordinate, mode]);
+
+  const handleApplyParsedCoord = () => {
+    if (!parsedCoordInput) return;
+    const coord: CoordinateInput = {
+      lng: parsedCoordInput.lng,
+      lat: parsedCoordInput.lat,
+      coordinateSystem: 'WGS84',
+    };
+    glassHaptics.confirm();
+    applyCoordinateToForm(coord, { triggerReverseGeocode: true });
+    setCoordInputText('');
+    setCoordSystem('WGS84');
+    setCoordSwap(false);
+  };
+
+  const handleLocateFromPhoto = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setReadingExifPhoto(true);
+    try {
+      // Inspect raw original bytes BEFORE any compression or canvas resize.
+      const exif = await inspectPhotoExif(file);
+      const noticeText = buildPhotoExifNotice(exif);
+
+      if (exif?.capturedAt) {
+        setCapturedPhotoDate(exif.capturedAt);
+        const applied = applyPhotoDateToDraft({
+          accessStatus,
+          accessInfoDate,
+          note,
+          capturedAt: exif.capturedAt,
+        });
+        setAccessInfoDate(applied.accessInfoDate);
+        setNote(applied.note);
+      }
+
+      let coverLimitNote = '';
+      if (mode === 'create') {
+        if (pendingImagesRef.current.length < MAX_PLACE_IMAGES) {
+          const coverItem: PendingImage = {
+            id: `exif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            file,
+            previewUrl: URL.createObjectURL(file),
+            status: 'queued',
+          };
+          // Prepend so the chosen photo becomes the cover image.
+          setPendingImages((prev) =>
+            prev.length < MAX_PLACE_IMAGES ? [coverItem, ...prev] : prev,
+          );
+        } else {
+          coverLimitNote = `（待上传列表已满 ${MAX_PLACE_IMAGES} 张，未重复添加封面）`;
+        }
+      }
+
+      if (exif?.gps) {
+        glassHaptics.confirm();
+        applyCoordinateToForm(exif.gps, { triggerReverseGeocode: true });
+        setPhotoIntakeNotice({ text: `${noticeText}${coverLimitNote}`, tone: 'ok' });
+      } else {
+        glassHaptics.selection();
+        setPhotoIntakeNotice({ text: `${noticeText}${coverLimitNote}`, tone: 'info' });
+      }
+    } finally {
+      setReadingExifPhoto(false);
+    }
+  };
 
   // POI search executor
   const handlePoiSearch = async (nextPage = 1) => {
@@ -403,12 +847,43 @@ export function PlaceFormSheet({
     }
   };
 
+  const handleMergeIntoExisting = async (dup: NearbyPlace) => {
+    if (mergingTargetId || saving || confirmDelete) return;
+    setMergingTargetId(dup.id);
+    setMergeError(null);
+    setFormError(null);
+    try {
+      const queuedFiles = pendingImages
+        .filter((img) => img.status !== 'done')
+        .map((img) => img.file);
+      const result = await mergeDraftIntoExistingPlace(
+        dup.id,
+        {
+          note,
+          transportNote,
+          links,
+          tags,
+        },
+        queuedFiles,
+      );
+      glassHaptics.confirm();
+      onSaved(result.place, { isNew: false, imageSummary: result.summary });
+      onClose();
+    } catch (err) {
+      glassHaptics.reject();
+      setMergeError(getFriendlyErrorMessage(err, `合并到「${dup.name}」失败，请稍后重试`));
+    } finally {
+      setMergingTargetId(null);
+    }
+  };
+
   const handleExtractShareText = async () => {
     const trimmed = shareText.trim();
     if (!trimmed || extracting) return;
     setExtracting(true);
     setExtractFallback(null);
     setExtractMessage(null);
+    setHighlightLinkExtract(false);
     try {
       const res = await api.extractLink(trimmed);
       if (res.link) {
@@ -458,11 +933,18 @@ export function PlaceFormSheet({
     setExtractMessage(null);
   };
 
-  const handleQueueImages = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAddCustomTags = () => {
+    if (!customTagInput.trim()) return;
+    glassHaptics.selection();
+    setTags((prev) => addCustomTags(prev, customTagInput));
+    setCustomTagInput('');
+  };
+
+  const handleQueueImages = (e: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
     e.target.value = '';
     if (files.length === 0) return;
-    const slots = Math.max(0, 5 - pendingImages.length);
+    const slots = Math.max(0, MAX_PLACE_IMAGES - pendingImages.length);
     const chosen = files.slice(0, slots);
     const nextItems: PendingImage[] = chosen.map((file) => ({
       id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -503,7 +985,7 @@ export function PlaceFormSheet({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (saving || confirmDelete) return;
+    if (saving || confirmDelete || mergingTargetId) return;
 
     const trimmedName = name.trim();
     if (!trimmedName) {
@@ -533,6 +1015,8 @@ export function PlaceFormSheet({
     setFormError(null);
 
     try {
+      const normalizedTags = normalizeTagList(tags);
+
       if (mode === 'create') {
         // Step 1: Save place immediately (name + coordinate + optional fields)
         const payload: PlaceCreatePayload = {
@@ -545,7 +1029,7 @@ export function PlaceFormSheet({
           adcode: adcode || null,
           category: category.trim() || null,
           additionalCategories: [],
-          tags: [],
+          tags: normalizedTags,
           status,
           accessStatus,
           accessInfoDate: accessStatus === 'unknown' ? null : cleanDate || null,
@@ -608,6 +1092,9 @@ export function PlaceFormSheet({
         if (adcode !== editingPlace.adcode) patch.adcode = adcode;
         const nextCat = category.trim() || null;
         if (nextCat !== editingPlace.category) patch.category = nextCat;
+        if (!arraysEqual(normalizedTags, editingPlace.tags ?? [])) {
+          patch.tags = normalizedTags;
+        }
         if (status !== editingPlace.status) patch.status = status;
         if (accessStatus !== editingPlace.accessStatus) patch.accessStatus = accessStatus;
         const nextDate = accessStatus === 'unknown' ? null : cleanDate || null;
@@ -645,6 +1132,10 @@ export function PlaceFormSheet({
   const mergedCategories = Array.from(
     new Set([...DEFAULT_CATEGORIES, ...availableCategories]),
   );
+  const selectableTags = useMemo(
+    () => normalizeTagList([...PRESET_SCENE_TAGS, ...availableTags, ...tags]),
+    [availableTags, tags],
+  );
 
   // On mobile, minimize sheet while actively picking a pin on the map
   if (isMobile && pickMode) {
@@ -653,7 +1144,7 @@ export function PlaceFormSheet({
 
   const hasFadingHeader = isMobile && mode === 'edit';
   const hasSvgHeaderBlur = hasFadingHeader && supportsChromiumBackdropSvg();
-  const saveDisabled = saving || confirmDelete || Boolean(savedPlaceId);
+  const saveDisabled = saving || confirmDelete || Boolean(savedPlaceId) || Boolean(mergingTargetId);
   const mobileHeader = isMobile && (
     <>
       <div className="am-grabber-bar am-form-grabber" aria-hidden="true" />
@@ -849,6 +1340,123 @@ export function PlaceFormSheet({
               </div>
             )}
 
+            {/* Pure-local coordinate parser + Photo EXIF locator (NEED-01) */}
+            <div className="v13-form-intake-tools">
+              <div className="v13-form-coord-row">
+                <input
+                  type="text"
+                  className="ya-input"
+                  placeholder="粘贴坐标（如 29.5572, 106.5771 或度分秒）"
+                  aria-label="粘贴坐标文本"
+                  value={coordInputText}
+                  onChange={(e) => {
+                    setCoordInputText(e.target.value);
+                    setCoordSystem('WGS84');
+                    setCoordSwap(false);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="ya-btn ya-btn-secondary ya-btn-sm v13-form-photo-btn"
+                  disabled={readingExifPhoto}
+                  onClick={() => exifPhotoInputRef.current?.click()}
+                >
+                  {readingExifPhoto ? (
+                    <span className="ya-breathe" />
+                  ) : (
+                    <ImagePlus size={14} strokeWidth={1.85} />
+                  )}
+                  <span>从照片识别位置</span>
+                </button>
+                <input
+                  ref={exifPhotoInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif"
+                  aria-label="选择照片识别位置"
+                  hidden
+                  onChange={(e) => void handleLocateFromPhoto(e)}
+                />
+              </div>
+
+              {parsedCoordInput && (
+                <div className="v13-coord-card in-form" role="region" aria-label="本地坐标识别确认">
+                  <div className="v13-coord-head">
+                    <span className="v13-coord-badge">
+                      <Compass size={14} strokeWidth={2} />
+                      <span>本地识别到坐标</span>
+                    </span>
+                    <span className="v13-coord-format">
+                      {COORD_FORMAT_LABELS[parsedCoordInput.format]}
+                    </span>
+                  </div>
+                  <div className="v13-coord-value ya-mono">
+                    {formatCoordPair(parsedCoordInput.lng, parsedCoordInput.lat)} (WGS-84)
+                  </div>
+                  {parsedCoordInput.notes.length > 0 && (
+                    <p className="v13-coord-note">
+                      {parsedCoordInput.notes[parsedCoordInput.notes.length - 1]}
+                    </p>
+                  )}
+                  <div className="v13-coord-toggles">
+                    <button
+                      type="button"
+                      className={`v13-pill-toggle${coordSystem === 'WGS84' ? ' active' : ''}`}
+                      aria-pressed={coordSystem === 'WGS84'}
+                      onClick={() => {
+                        glassHaptics.selection();
+                        setCoordSystem('WGS84');
+                      }}
+                    >
+                      WGS-84 输入
+                    </button>
+                    <button
+                      type="button"
+                      className={`v13-pill-toggle${coordSystem === 'GCJ02' ? ' active' : ''}`}
+                      aria-pressed={coordSystem === 'GCJ02'}
+                      onClick={() => {
+                        glassHaptics.selection();
+                        setCoordSystem('GCJ02');
+                      }}
+                    >
+                      GCJ-02 输入
+                    </button>
+                    <button
+                      type="button"
+                      className={`v13-pill-toggle${coordSwap ? ' active' : ''}`}
+                      aria-pressed={coordSwap}
+                      onClick={() => {
+                        glassHaptics.selection();
+                        setCoordSwap((prev) => !prev);
+                      }}
+                    >
+                      <ArrowLeftRight size={12} strokeWidth={2} />
+                      <span>对调经纬度</span>
+                    </button>
+                  </div>
+                  <div className="v13-coord-actions">
+                    <button
+                      type="button"
+                      className="ya-btn ya-btn-primary ya-btn-sm"
+                      onClick={handleApplyParsedCoord}
+                    >
+                      <MapPin size={14} strokeWidth={2} />
+                      <span>一键落针</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {photoIntakeNotice && (
+                <div
+                  className={`v13-photo-notice-banner ${photoIntakeNotice.tone}`}
+                  role="status"
+                >
+                  <Info size={15} strokeWidth={2} />
+                  <span>{photoIntakeNotice.text}</span>
+                </div>
+              )}
+            </div>
+
             {/* Selected coordinate & independent reverse-geocode feedback */}
             {coordinate && (regeoStatus !== 'idle' || mapConfig?.reverseGeocodeAvailable) && (
               <div className="regeo-bar">
@@ -874,7 +1482,7 @@ export function PlaceFormSheet({
               </div>
             )}
 
-            {/* Nearby duplicate warning (non-blocking per PRD §18) */}
+            {/* Nearby duplicate warning with LOOP-01 additive merge action */}
             {mode === 'create' && duplicates.length > 0 && !duplicatesDismissed && (
               <div className="dup-warning">
                 <div className="dup-head">
@@ -882,24 +1490,51 @@ export function PlaceFormSheet({
                   <span>附近 {duplicatesRadius} 米内已有收藏</span>
                 </div>
                 <div className="dup-list">
-                  {duplicates.map((dup) => (
-                    <div key={dup.id} className="dup-row">
-                      <span>
-                        {dup.name}（{formatDistance(dup.distanceMeters)}）
-                      </span>
-                      <button
-                        type="button"
-                        className="dup-link"
-                        onClick={() => onInspectExistingPlace(dup.id)}
-                      >
-                        查看已有地点
-                      </button>
-                    </div>
-                  ))}
+                  {duplicates.map((dup) => {
+                    const isMergingThis = mergingTargetId === dup.id;
+                    return (
+                      <div key={dup.id} className="v13-dup-row">
+                        <div className="v13-dup-row-info">
+                          <span>
+                            {dup.name}（{formatDistance(dup.distanceMeters)}）
+                          </span>
+                        </div>
+                        <div className="v13-dup-row-actions">
+                          <button
+                            type="button"
+                            className="v13-dup-merge-btn"
+                            disabled={Boolean(mergingTargetId) || saving}
+                            onClick={() => void handleMergeIntoExisting(dup)}
+                          >
+                            {isMergingThis ? (
+                              <span className="ya-breathe" />
+                            ) : (
+                              <GitMerge size={12} strokeWidth={2} />
+                            )}
+                            <span>{isMergingThis ? '合并中…' : '合并补充到已有地点'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="dup-link"
+                            disabled={Boolean(mergingTargetId)}
+                            onClick={() => onInspectExistingPlace(dup.id)}
+                          >
+                            查看已有地点
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
+                {mergeError && (
+                  <p className="v13-dup-feedback" role="alert">
+                    {mergeError}
+                  </p>
+                )}
                 <button
                   type="button"
                   className="ya-btn ya-btn-ghost ya-btn-sm"
+                  disabled={Boolean(mergingTargetId)}
                   onClick={() => setDuplicatesDismissed(true)}
                 >
                   仍然创建新地点
@@ -983,6 +1618,18 @@ export function PlaceFormSheet({
                     情报时间
                   </label>
                   <div className="access-date-quick-pills">
+                    {capturedPhotoDate && (
+                      <button
+                        type="button"
+                        className="access-date-pill"
+                        onClick={() => {
+                          setAccessInfoDate(capturedPhotoDate);
+                          if (formError) setFormError(null);
+                        }}
+                      >
+                        拍摄日 {capturedPhotoDate}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="access-date-pill"
@@ -1057,6 +1704,107 @@ export function PlaceFormSheet({
             )}
           </div>
 
+          {/* 4b. Collapsible lightweight scene tags (NEED-09) */}
+          <div className="form-section">
+            <div className="v13-tags-header">
+              <div className="v13-tags-title-group">
+                <span className="form-label" style={{ marginBottom: 0 }}>
+                  场景标签
+                </span>
+                {tags.length > 0 && (
+                  <span className="v13-tags-count ya-mono">已选 {tags.length}</span>
+                )}
+              </div>
+              <button
+                type="button"
+                className="text-act-btn"
+                aria-expanded={tagsExpanded}
+                onClick={() => setTagsExpanded((v) => !v)}
+              >
+                {tagsExpanded ? (
+                  <>
+                    <span>收起</span>
+                    <ChevronUp size={13} strokeWidth={2} style={{ marginLeft: 3, verticalAlign: -2 }} />
+                  </>
+                ) : (
+                  <>
+                    <span>展开选择</span>
+                    <ChevronDown size={13} strokeWidth={2} style={{ marginLeft: 3, verticalAlign: -2 }} />
+                  </>
+                )}
+              </button>
+            </div>
+
+            {!tagsExpanded && tags.length > 0 && (
+              <div className="v13-tags-collapsed-preview">
+                {tags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    className="v13-tag-pill-selected"
+                    onClick={() => {
+                      glassHaptics.selection();
+                      setTags((prev) => toggleSceneTag(prev, tag));
+                    }}
+                    title="点击移除标签"
+                  >
+                    <Tag size={11} strokeWidth={2} />
+                    <span>{tag}</span>
+                    <X size={11} strokeWidth={2.2} />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {tagsExpanded && (
+              <div className="v13-tags-panel">
+                <div className="chip-row" role="group" aria-label="预设场景标签">
+                  {selectableTags.map((tag) => {
+                    const active = tags.includes(tag);
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        aria-pressed={active}
+                        className={`ya-chip ${active ? 'selected' : ''}`}
+                        onClick={() => {
+                          glassHaptics.selection();
+                          setTags((prev) => toggleSceneTag(prev, tag));
+                        }}
+                      >
+                        {tag}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="v13-tag-custom-row">
+                  <input
+                    type="text"
+                    className="ya-input"
+                    placeholder="输入自定义标签（支持逗号分隔，回车添加）"
+                    maxLength={MAX_TAG_LENGTH * 2}
+                    value={customTagInput}
+                    onChange={(e) => setCustomTagInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        handleAddCustomTags();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="ya-btn ya-btn-secondary ya-btn-sm"
+                    disabled={!customTagInput.trim() || tags.length >= MAX_PLACE_TAGS}
+                    onClick={handleAddCustomTags}
+                  >
+                    添加
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* 5. Notes (Place note + Transport note) */}
           <div className="form-section">
             <label className="form-label" htmlFor="place-note">
@@ -1108,12 +1856,13 @@ export function PlaceFormSheet({
                   setShareText(e.target.value);
                   setExtractFallback(null);
                   setExtractMessage(null);
+                  setHighlightLinkExtract(false);
                 }}
               />
               <div className="share-extract-actions">
                 <button
                   type="button"
-                  className="ya-btn ya-btn-secondary ya-btn-sm"
+                  className={`ya-btn ya-btn-secondary ya-btn-sm${highlightLinkExtract ? ' v13-online-highlight' : ''}`}
                   onClick={() => void handleExtractShareText()}
                   disabled={extracting || !shareText.trim()}
                 >
@@ -1134,6 +1883,11 @@ export function PlaceFormSheet({
                   </button>
                 )}
               </div>
+              {highlightLinkExtract && (
+                <div className="field-feedback">
+                  已填入分享文案，点击「识别链接」后才会提取链接
+                </div>
+              )}
               {extractMessage && (
                 <div className={`field-feedback ${extractFallback ? 'warn' : 'ok'}`}>
                   {extractMessage}
@@ -1195,7 +1949,9 @@ export function PlaceFormSheet({
             <div className="form-section">
               <div className="form-label-row">
                 <span className="form-label">参考图</span>
-                <span className="form-count ya-mono">{pendingImages.length} / 5</span>
+                <span className="form-count ya-mono">
+                  {pendingImages.length} / {MAX_PLACE_IMAGES}
+                </span>
               </div>
               <div className="pending-images-grid">
                 {pendingImages.map((img) => (
@@ -1235,7 +1991,7 @@ export function PlaceFormSheet({
                   </div>
                 ))}
 
-                {pendingImages.length < 5 && (
+                {pendingImages.length < MAX_PLACE_IMAGES && (
                   <button
                     type="button"
                     className="pending-img-add ya-sunken"
@@ -1305,7 +2061,7 @@ export function PlaceFormSheet({
               <button
                 type="submit"
                 className="ya-btn ya-btn-primary form-submit-btn"
-                disabled={saving || Boolean(savedPlaceId)}
+                disabled={saveDisabled}
               >
                 {saving ? (
                   <>

@@ -4,8 +4,10 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
+  type ChangeEvent,
   type CSSProperties,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -13,6 +15,7 @@ import { Share } from '@capacitor/share';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
+  Archive,
   BookOpen,
   Check,
   CheckCircle2,
@@ -49,10 +52,31 @@ import {
   GITHUB_RELEASES_API,
   GITHUB_REPO_URL,
   type BackupSummary,
+  type GeoJsonImportResult,
+  type LinkItem,
   type MapConfig,
   type RouteMode,
 } from '../api/types';
-import { isNativeApp } from '../local/amapKeys';
+import { isNativeApp, resolveGatewayBaseUrl } from '../local/amapKeys';
+import {
+  exportPlacesToGpx,
+  exportPlacesToKml,
+  extractPointsFromGeoDocument,
+  GeoParseError,
+  parseGeoDocument,
+  readGeoFile,
+  type GeoExportPoint,
+  type ParsedGeoDocument,
+} from '../local/geoParsers';
+import {
+  ensurePersistentStorage,
+  evaluateBackupReminder,
+  markBackupExportedNow,
+  readPersistentStorageStatus,
+  type BackupReminderState,
+  type PersistentStorageStatus,
+} from '../local/storagePersist';
+import { sanitizeExternalUrl } from '../local/urlSafety';
 import {
   APP_ICON_OPTIONS,
   getActiveAppIcon,
@@ -66,10 +90,14 @@ import {
   type NavAppPreference,
   type ThemePreference,
 } from '../utils/appPreferences';
-import { formatTimestamp } from '../utils/format';
+import { formatByteSize, formatTimestamp } from '../utils/format';
 import { glassHaptics, useGlassHapticsEnabled } from '../utils/glassHaptics';
 import { GLASS_SPRING } from '../utils/glassOptics';
-import { openExternalUrl } from '../utils/nativeBridge';
+import {
+  getDistributionFlavor,
+  openExternalUrl,
+  type DistributionFlavor,
+} from '../utils/nativeBridge';
 import { generateQrCode } from '../utils/qrCode';
 import { NAV_APP_LABELS } from '../utils/routes';
 import { canNativeShareText, copyTextToClipboard, shareOrDownloadBlob } from '../utils/sharing';
@@ -80,9 +108,11 @@ import { LiquidGlassSwitch, type LiquidGlassSwitchHandle } from './glass/LiquidG
 import { LegalMarkdown, type BuiltInLegalDocumentFile } from './LegalMarkdown';
 import type { LibrarySection } from './LibraryPanel';
 import '../styles/v12-settings-share.css';
+import '../styles/v13-intake.css';
 
 interface SettingsModalProps {
   mapConfig: MapConfig | null;
+  placeCount?: number;
   onRestored: () => Promise<void>;
   onOpenLibrary?: (section: LibrarySection) => void;
   onGeoJsonImported: () => Promise<void>;
@@ -97,6 +127,7 @@ interface SettingsModalProps {
 }
 
 type SettingsPage = 'root' | 'data' | 'map' | 'about' | 'recommend';
+type RecommendTarget = 'download' | 'release';
 
 const PAGE_TITLES: Record<SettingsPage, string> = {
   root: '设置',
@@ -142,6 +173,241 @@ const LEGAL_DOCUMENTS: ReadonlyArray<{ file: BuiltInLegalDocumentFile; title: st
 const RELEASES_URL = `${GITHUB_REPO_URL}/releases`;
 
 const NUMERIC_IDENTIFIER = /^\d+$/;
+
+export function formatDistributionFlavorLabel(flavor: DistributionFlavor): string {
+  if (flavor === 'foss') return 'FOSS 纯净开源版';
+  if (flavor === 'gms') return 'GMS 便利版';
+  return 'Web';
+}
+
+export function resolveDownloadPageUrl(): string {
+  const gateway = resolveGatewayBaseUrl().replace(/\/+$/, '');
+  if (gateway) {
+    return `${gateway}/download/`;
+  }
+  if (typeof window !== 'undefined' && /^https?:$/i.test(window.location.protocol)) {
+    const base = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+    return `${window.location.origin}${base}/download/`;
+  }
+  return '/download/';
+}
+
+export interface KmlGpxImportSummary {
+  format: 'kml' | 'gpx';
+  totalPoints: number;
+  created: number;
+  skippedDuplicates: number;
+  skippedNetworkLinks: number;
+  skippedInvalidPoints: number;
+  warnings: string[];
+  message: string;
+}
+
+export function formatKmlGpxImportMessage(
+  summary: Omit<KmlGpxImportSummary, 'message'>,
+): string {
+  const extras: string[] = [];
+  if (summary.skippedNetworkLinks > 0) {
+    extras.push(`已安全忽略 ${summary.skippedNetworkLinks} 个 <NetworkLink>`);
+  }
+  if (summary.skippedInvalidPoints > 0) {
+    extras.push(`忽略 ${summary.skippedInvalidPoints} 处越界或无效点`);
+  }
+  const suffix = extras.length > 0 ? `；${extras.join('，')}` : '';
+
+  if (summary.totalPoints === 0) {
+    return `文件中未找到可导入的点位${suffix}`;
+  }
+  return `共解析 ${summary.totalPoints} 个点位：导入 ${summary.created} 个，跳过重名同位 ${summary.skippedDuplicates} 个${suffix}`;
+}
+
+function isRawGeoTextInput(
+  input: File | { text: string; fileName?: string },
+): input is { text: string; fileName?: string } {
+  return typeof (input as { text?: unknown }).text === 'string';
+}
+
+export async function importKmlOrGpxDocument(
+  input: File | { text: string; fileName?: string },
+  importer: (body: unknown) => Promise<GeoJsonImportResult> = api.importGeoJson,
+  options: { includeGeometryCentroids?: boolean } = {},
+): Promise<KmlGpxImportSummary> {
+  const doc: ParsedGeoDocument = isRawGeoTextInput(input)
+    ? parseGeoDocument(input.text, { fileName: input.fileName })
+    : await readGeoFile(input);
+
+  if (doc.format !== 'kml' && doc.format !== 'gpx') {
+    throw new GeoParseError('UNSUPPORTED_FORMAT', '仅支持导入 .kml 或 .gpx 点位文件');
+  }
+
+  const points = extractPointsFromGeoDocument(doc, {
+    includeGeometryCentroids: Boolean(options.includeGeometryCentroids),
+  });
+  const skippedNetworkLinks = doc.skippedNetworkLinks;
+  const skippedInvalidPoints = doc.skippedVertexCount + doc.skippedFeatureCount;
+
+  if (points.length === 0) {
+    const base = {
+      format: doc.format,
+      totalPoints: 0,
+      created: 0,
+      skippedDuplicates: 0,
+      skippedNetworkLinks,
+      skippedInvalidPoints,
+      warnings: doc.warnings,
+    };
+    return { ...base, message: formatKmlGpxImportMessage(base) };
+  }
+
+  const featureCollection = {
+    type: 'FeatureCollection',
+    features: points.map((pt) => ({
+      type: 'Feature',
+      geometry: {
+        type: 'Point',
+        coordinates: [pt.lng, pt.lat],
+      },
+      properties: {
+        name: pt.name.trim().slice(0, 160) || '导入点位',
+        note: pt.description ? pt.description.slice(0, 10_000) : null,
+        links: pt.links,
+      },
+    })),
+  };
+
+  const result = await importer(featureCollection);
+  const base = {
+    format: doc.format,
+    totalPoints: points.length,
+    created: result.created,
+    skippedDuplicates: result.skipped,
+    skippedNetworkLinks,
+    skippedInvalidPoints,
+    warnings: doc.warnings,
+  };
+  return { ...base, message: formatKmlGpxImportMessage(base) };
+}
+
+export function extractGeoExportPointsFromGeoJson(raw: unknown): GeoExportPoint[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const collection = raw as { type?: unknown; features?: unknown };
+  if (collection.type !== 'FeatureCollection' || !Array.isArray(collection.features)) {
+    return [];
+  }
+
+  const points: GeoExportPoint[] = [];
+  for (const item of collection.features) {
+    if (!item || typeof item !== 'object') continue;
+    const feat = item as {
+      geometry?: { type?: unknown; coordinates?: unknown };
+      properties?: Record<string, unknown>;
+    };
+    if (
+      feat.geometry?.type !== 'Point' ||
+      !Array.isArray(feat.geometry.coordinates) ||
+      feat.geometry.coordinates.length < 2
+    ) {
+      continue;
+    }
+    const lng = feat.geometry.coordinates[0];
+    const lat = feat.geometry.coordinates[1];
+    if (
+      typeof lng !== 'number' ||
+      typeof lat !== 'number' ||
+      !Number.isFinite(lng) ||
+      !Number.isFinite(lat) ||
+      lng < -180 ||
+      lng > 180 ||
+      lat < -90 ||
+      lat > 90
+    ) {
+      continue;
+    }
+
+    const props = feat.properties && typeof feat.properties === 'object' ? feat.properties : {};
+    const name =
+      typeof props.name === 'string' && props.name.trim() ? props.name.trim() : '未命名地点';
+
+    const descParts: string[] = [];
+    if (typeof props.address === 'string' && props.address.trim()) {
+      descParts.push(`地址：${props.address.trim()}`);
+    }
+    if (typeof props.note === 'string' && props.note.trim()) {
+      descParts.push(props.note.trim());
+    }
+    if (typeof props.transportNote === 'string' && props.transportNote.trim()) {
+      descParts.push(`交通：${props.transportNote.trim()}`);
+    }
+
+    const links: LinkItem[] = [];
+    if (Array.isArray(props.links)) {
+      for (const rawLink of props.links) {
+        if (!rawLink || typeof rawLink !== 'object') continue;
+        const candidate = rawLink as { url?: unknown; title?: unknown };
+        const safeUrl = sanitizeExternalUrl(candidate.url);
+        if (!safeUrl) continue;
+        links.push({
+          url: safeUrl,
+          title: typeof candidate.title === 'string' && candidate.title.trim()
+            ? candidate.title.trim()
+            : null,
+        });
+      }
+    }
+
+    points.push({
+      name,
+      lng,
+      lat,
+      description: descParts.length > 0 ? descParts.join('\n') : null,
+      links,
+    });
+  }
+  return points;
+}
+
+export async function buildPlacesGeoExportBlob(
+  format: 'kml' | 'gpx',
+  fetchGeoJson: () => Promise<Blob> = api.exportGeoJson,
+): Promise<{ blob: Blob; fileName: string; count: number; mimeType: string }> {
+  const geoJsonBlob = await fetchGeoJson();
+  const parsed: unknown = JSON.parse(await geoJsonBlob.text());
+  const points = extractGeoExportPointsFromGeoJson(parsed);
+  if (points.length === 0) {
+    throw new Error('当前资料库还没有可导出的地点');
+  }
+  const xml =
+    format === 'kml'
+      ? exportPlacesToKml(points, 'CocoDot 地点')
+      : exportPlacesToGpx(points, 'CocoDot 地点');
+  const mimeType =
+    format === 'kml'
+      ? 'application/vnd.google-earth.kml+xml;charset=utf-8'
+      : 'application/gpx+xml;charset=utf-8';
+  return {
+    blob: new Blob([xml], { type: mimeType }),
+    fileName: format === 'kml' ? 'cocodot-places.kml' : 'cocodot-places.gpx',
+    count: points.length,
+    mimeType,
+  };
+}
+
+export function formatBackupReminderCopy(state: BackupReminderState): {
+  title: string;
+  body: string;
+} {
+  if (state.reason === 'never_exported') {
+    return {
+      title: '建议顺手留一份本地备份',
+      body: `资料库已有 ${state.placeCount} 个地点，尚未导出过完整备份。有空时存一份 ZIP 到网盘或电脑，换机更安心。`,
+    };
+  }
+  const days = state.daysSinceExport ?? state.thresholdDays;
+  return {
+    title: '可以更新一份完整备份了',
+    body: `距上次导出完整备份已过 ${days} 天（当前共 ${state.placeCount} 个地点），有空时导出最新 ZIP 留档更稳妥。`,
+  };
+}
 
 function parseVersion(version: string) {
   const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([\da-z-]+(?:\.[\da-z-]+)*))?(?:\+[\da-z-]+(?:\.[\da-z-]+)*)?$/i.exec(version);
@@ -479,38 +745,48 @@ function LegalText({
   );
 }
 
-function ReleaseQrCode() {
-  const [{ path, width }] = useState(() => {
-    const qr = generateQrCode(RELEASES_URL);
-    const path = qr.flatMap((row, y) => row.flatMap((dark, x) => dark ? [`M${x} ${y}h1v1h-1z`] : [])).join('');
-    return { path, width: qr.length + 8 };
-  });
+function ReleaseQrCode({ url, label }: { url: string; label: string }) {
+  const qrData = useMemo(() => {
+    try {
+      const qr = generateQrCode(url);
+      const path = qr.flatMap((row, y) => row.flatMap((dark, x) => dark ? [`M${x} ${y}h1v1h-1z`] : [])).join('');
+      return { path, width: qr.length + 8 };
+    } catch {
+      return null;
+    }
+  }, [url]);
+
+  if (!qrData) return null;
+
   return (
     <svg
       className="v12-release-qr"
       role="img"
-      aria-label="CocoDot GitHub 发布页二维码"
-      viewBox={`-4 -4 ${width} ${width}`}
-      width={width * 4}
-      height={width * 4}
+      aria-label={label}
+      viewBox={`-4 -4 ${qrData.width} ${qrData.width}`}
+      width={qrData.width * 4}
+      height={qrData.width * 4}
       shapeRendering="crispEdges"
     >
-      <rect x={-4} y={-4} width={width} height={width} fill="white" />
-      <path d={path} fill="black" />
+      <rect x={-4} y={-4} width={qrData.width} height={qrData.width} fill="white" />
+      <path d={qrData.path} fill="black" />
     </svg>
   );
 }
 
-function SettingsRecommend() {
+function SettingsRecommend({ onNotify }: { onNotify?: SettingsModalProps['onNotify'] }) {
+  const [target, setTarget] = useState<RecommendTarget>('download');
   const [statusMessage, setStatusMessage] = useState('');
   const [sharing, setSharing] = useState(false);
   const canShareLink = isNativeApp() || canNativeShareText();
+  const downloadPageUrl = useMemo(() => resolveDownloadPageUrl(), []);
+  const activeUrl = target === 'download' ? downloadPageUrl : RELEASES_URL;
 
   const handleCopyLink = async () => {
-    const copied = await copyTextToClipboard(RELEASES_URL);
+    const copied = await copyTextToClipboard(activeUrl);
     if (copied) {
       glassHaptics.confirm();
-      setStatusMessage('已复制发布页链接');
+      setStatusMessage(target === 'download' ? '已复制国内直连下载页链接' : '已复制发布页链接');
     } else {
       glassHaptics.reject();
       setStatusMessage('可长按下方链接手动复制');
@@ -526,7 +802,7 @@ function SettingsRecommend() {
         await Share.share({
           title: APP_NAME,
           text: shareText,
-          url: RELEASES_URL,
+          url: activeUrl,
           dialogTitle: `分享 ${APP_NAME}`,
         });
         glassHaptics.confirm();
@@ -536,7 +812,7 @@ function SettingsRecommend() {
         await navigator.share({
           title: APP_NAME,
           text: shareText,
-          url: RELEASES_URL,
+          url: activeUrl,
         });
         glassHaptics.confirm();
         return;
@@ -548,10 +824,18 @@ function SettingsRecommend() {
       ) {
         return;
       }
-      const copied = await copyTextToClipboard(RELEASES_URL);
-      setStatusMessage(copied ? '已复制发布页链接' : '可长按下方链接手动复制');
+      const copied = await copyTextToClipboard(activeUrl);
+      setStatusMessage(copied ? '已复制链接' : '可长按下方链接手动复制');
     } finally {
       setSharing(false);
+    }
+  };
+
+  const handleOpenDownloadPage = async () => {
+    try {
+      await openExternalUrl(downloadPageUrl);
+    } catch {
+      onNotify?.('无法打开下载页，请复制链接在浏览器中打开', 'error');
     }
   };
 
@@ -562,11 +846,40 @@ function SettingsRecommend() {
           <strong>{APP_NAME}</strong>
           <span className="ya-mono">v{APP_VERSION}</span>
         </div>
+
+        <div className="v13-recommend-switch">
+          <LiquidGlassSegmented<RecommendTarget>
+            className="compact"
+            ariaLabel="分享链接来源"
+            svgRefraction={false}
+            value={target}
+            onChange={(next) => {
+              setTarget(next);
+              setStatusMessage('');
+            }}
+            options={[
+              { value: 'download', label: '国内直连下载页' },
+              { value: 'release', label: 'GitHub 发布页' },
+            ]}
+          />
+        </div>
+
         <div className="v12-recommend-qr-frame">
-          <ReleaseQrCode />
+          <ReleaseQrCode
+            url={activeUrl}
+            label={
+              target === 'download'
+                ? 'CocoDot 国内直连静态下载页二维码'
+                : 'CocoDot GitHub 发布页二维码'
+            }
+          />
         </div>
         <div className="v12-release-card-content">
-          <p className="v12-recommend-caption">扫码打开 GitHub 发布页，分享给一起探索的朋友</p>
+          <p className="v12-recommend-caption">
+            {target === 'download'
+              ? '国内可直连打开，含 FOSS 纯净版与 GMS 便利版安装包说明及校验值'
+              : '扫码打开 GitHub 发布页，分享给一起探索的朋友'}
+          </p>
           <div className="v12-recommend-actions">
             <button
               type="button"
@@ -574,7 +887,7 @@ function SettingsRecommend() {
               onClick={() => void handleCopyLink()}
             >
               <Copy size={14} strokeWidth={1.85} />
-              <span>复制 Release 链接</span>
+              <span>{target === 'download' ? '复制直连下载页链接' : '复制 Release 链接'}</span>
             </button>
             {canShareLink && (
               <button
@@ -588,9 +901,19 @@ function SettingsRecommend() {
               </button>
             )}
           </div>
+          {target === 'download' && (
+            <button
+              type="button"
+              className="ya-btn ya-btn-ghost ya-btn-sm v13-recommend-direct-link"
+              onClick={() => void handleOpenDownloadPage()}
+            >
+              <ExternalLink size={13} strokeWidth={1.85} />
+              <span>在浏览器打开静态下载页</span>
+            </button>
+          )}
           {statusMessage && <p className="backup-row-sub" role="status">{statusMessage}</p>}
           {statusMessage === '可长按下方链接手动复制' && (
-            <p className="v12-release-url ya-mono">{RELEASES_URL}</p>
+            <p className="v12-release-url ya-mono">{activeUrl}</p>
           )}
         </div>
       </div>
@@ -608,13 +931,30 @@ function SettingsAbout({
   const updateRequest = useRef<AbortController | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [releaseTag, setReleaseTag] = useState<string | null>(null);
+  const [flavor, setFlavor] = useState<DistributionFlavor | null>(null);
   const [openDocs, setOpenDocs] = useState<Partial<Record<BuiltInLegalDocumentFile, boolean>>>({});
   const docRefs = useRef<Partial<Record<BuiltInLegalDocumentFile, HTMLDetailsElement | null>>>({});
+  const downloadPageUrl = useMemo(() => resolveDownloadPageUrl(), []);
+
   useEffect(() => () => updateRequest.current?.abort(), []);
   useLayoutEffect(() => {
     onDialogActiveChange?.(releaseTag !== null);
   }, [releaseTag, onDialogActiveChange]);
   useEffect(() => () => onDialogActiveChange?.(false), [onDialogActiveChange]);
+
+  useEffect(() => {
+    let alive = true;
+    void getDistributionFlavor()
+      .then((resolved) => {
+        if (alive) setFlavor(resolved);
+      })
+      .catch(() => {
+        if (alive) setFlavor('web');
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const openBuiltInDocument = useCallback((file: BuiltInLegalDocumentFile) => {
     setOpenDocs((prev) => ({ ...prev, [file]: true }));
@@ -670,8 +1010,23 @@ function SettingsAbout({
         <div className="v12-about-version">
           <strong>{APP_NAME}</strong>
           <span className="ya-mono">v{APP_VERSION}</span>
+          {flavor && (
+            <span className="v13-flavor-badge">{formatDistributionFlavorLabel(flavor)}</span>
+          )}
         </div>
         <div className="backup-well ya-sunken settings-nav-list v12-about-list">
+          <button
+            type="button"
+            className="settings-nav-row"
+            onClick={() => void openLink(downloadPageUrl)}
+          >
+            <div className="route-grow">
+              <div className="backup-row-title">国内直连下载页</div>
+              <div className="backup-row-sub">Android 安装包、风味说明与 SHA-256 校验</div>
+            </div>
+            <ExternalLink size={15} strokeWidth={1.75} className="route-row-chev" />
+          </button>
+          <div className="settings-nav-divider" />
           <button type="button" className="settings-nav-row" onClick={() => void openLink(GITHUB_REPO_URL)}>
             <span className="backup-row-title route-grow">源码仓库</span>
             <ExternalLink size={15} strokeWidth={1.75} className="route-row-chev" />
@@ -733,6 +1088,7 @@ function SettingsAbout({
 
 export function SettingsModal({
   mapConfig,
+  placeCount,
   onRestored,
   onOpenLibrary,
   onGeoJsonImported,
@@ -762,11 +1118,29 @@ export function SettingsModal({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const geoJsonInputRef = useRef<HTMLInputElement | null>(null);
+  const kmlGpxInputRef = useRef<HTMLInputElement | null>(null);
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportingZip, setExportingZip] = useState(false);
   const [resettingDemo, setResettingDemo] = useState(false);
   const [geoJsonFeedback, setGeoJsonFeedback] = useState<{ message: string; error: boolean } | null>(null);
+
+  // KML / GPX import & export state (NEED-06)
+  const [importingKmlGpx, setImportingKmlGpx] = useState(false);
+  const [exportingGeoFormat, setExportingGeoFormat] = useState<'kml' | 'gpx' | null>(null);
+  const [includeCentroids, setIncludeCentroids] = useState(false);
+  const [kmlGpxFeedback, setKmlGpxFeedback] = useState<{ message: string; error: boolean } | null>(null);
+
+  // Persistent storage & gentle 14-day backup reminder state (NEW-08)
+  const [storageStatus, setStorageStatus] = useState<PersistentStorageStatus | null>(null);
+  const [requestingPersist, setRequestingPersist] = useState(false);
+  const [libraryPlaceCount, setLibraryPlaceCount] = useState<number>(
+    typeof placeCount === 'number' ? placeCount : 0,
+  );
+  const [backupReminder, setBackupReminder] = useState<BackupReminderState | null>(() =>
+    localFirst && typeof placeCount === 'number' ? evaluateBackupReminder({ placeCount }) : null,
+  );
+
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [validating, setValidating] = useState(false);
   const [validation, setValidation] = useState<BackupSummary | null>(null);
@@ -782,6 +1156,60 @@ export function SettingsModal({
   const selectedNavApp = navAppOptions.some(({ value, disabled }) => value === prefs.navApp && !disabled)
     ? prefs.navApp
     : 'amap';
+
+  const refreshStorageAndReminder = useCallback(
+    async (options: { requestPersist?: boolean; explicitCount?: number } = {}) => {
+      if (!localFirst) return;
+      const status = options.requestPersist
+        ? await ensurePersistentStorage()
+        : await readPersistentStorageStatus();
+      setStorageStatus(status);
+
+      let count =
+        typeof options.explicitCount === 'number'
+          ? options.explicitCount
+          : typeof placeCount === 'number'
+            ? placeCount
+            : null;
+      if (count === null) {
+        try {
+          const list = await api.listPlaces({});
+          count = list.items.length;
+        } catch {
+          count = 0;
+        }
+      }
+      setLibraryPlaceCount(count);
+      setBackupReminder(evaluateBackupReminder({ placeCount: count }));
+    },
+    [localFirst, placeCount],
+  );
+
+  useEffect(() => {
+    if (!localFirst) return;
+    let alive = true;
+    void (async () => {
+      const status = await ensurePersistentStorage();
+      if (!alive) return;
+      setStorageStatus(status);
+
+      let count = typeof placeCount === 'number' ? placeCount : null;
+      if (count === null) {
+        try {
+          const list = await api.listPlaces({});
+          count = list.items.length;
+        } catch {
+          count = 0;
+        }
+      }
+      if (!alive) return;
+      setLibraryPlaceCount(count);
+      setBackupReminder(evaluateBackupReminder({ placeCount: count }));
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [localFirst, placeCount]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
@@ -834,7 +1262,7 @@ export function SettingsModal({
     }
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -869,6 +1297,7 @@ export function SettingsModal({
       setValidation(null);
       setSelectedFile(null);
       setConfirmOverwrite(false);
+      await refreshStorageAndReminder({ explicitCount: result.places });
     } catch (err) {
       glassHaptics.reject();
       setBackupError(getFriendlyErrorMessage(err, '恢复备份失败'));
@@ -898,6 +1327,59 @@ export function SettingsModal({
     }
   };
 
+  const handleKmlGpxExport = async (format: 'kml' | 'gpx') => {
+    if (exportingGeoFormat || importingKmlGpx || restoring) return;
+    setExportingGeoFormat(format);
+    setKmlGpxFeedback(null);
+    try {
+      const { blob, fileName, count } = await buildPlacesGeoExportBlob(format);
+      const label = format === 'kml' ? 'KML' : 'GPX';
+      const msg = await shareOrDownloadBlob(blob, fileName, `导出 ${label} 地点文件`);
+      if (msg) {
+        glassHaptics.confirm();
+        setKmlGpxFeedback({ message: `${msg}（共 ${count} 个地点，${label}）`, error: false });
+      }
+    } catch (err) {
+      glassHaptics.reject();
+      setKmlGpxFeedback({
+        message: getFriendlyErrorMessage(err, `导出 ${format.toUpperCase()} 失败`),
+        error: true,
+      });
+    } finally {
+      setExportingGeoFormat(null);
+    }
+  };
+
+  const handleKmlGpxImport = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setKmlGpxFeedback(null);
+    setImportingKmlGpx(true);
+    try {
+      const summary = await importKmlOrGpxDocument(file, api.importGeoJson, {
+        includeGeometryCentroids: includeCentroids,
+      });
+      if (summary.created > 0) {
+        await onGeoJsonImported();
+        await refreshStorageAndReminder();
+      }
+      glassHaptics.confirm();
+      setKmlGpxFeedback({ message: summary.message, error: false });
+    } catch (err) {
+      glassHaptics.reject();
+      setKmlGpxFeedback({
+        message:
+          err instanceof GeoParseError
+            ? err.message
+            : getFriendlyErrorMessage(err, 'KML / GPX 导入失败'),
+        error: true,
+      });
+    } finally {
+      setImportingKmlGpx(false);
+    }
+  };
+
   const handleZipExport = async () => {
     if (exportingZip) return;
     setExportingZip(true);
@@ -906,6 +1388,8 @@ export function SettingsModal({
       const blob = await api.exportBackupBlob();
       const msg = await shareOrDownloadBlob(blob, 'urbex-backup.zip', '导出完整数据备份 ZIP');
       if (msg) {
+        markBackupExportedNow();
+        setBackupReminder(evaluateBackupReminder({ placeCount: libraryPlaceCount }));
         glassHaptics.confirm();
         setRestoreSuccess(msg);
       }
@@ -914,6 +1398,23 @@ export function SettingsModal({
       setBackupError(getFriendlyErrorMessage(err, '导出 ZIP 备份失败'));
     } finally {
       setExportingZip(false);
+    }
+  };
+
+  const handleRequestPersist = async () => {
+    if (requestingPersist) return;
+    setRequestingPersist(true);
+    try {
+      const next = await ensurePersistentStorage();
+      setStorageStatus(next);
+      if (next.granted) {
+        glassHaptics.confirm();
+        onNotify?.('已开启本机持久存储保护', 'ok');
+      } else {
+        onNotify?.('当前环境暂未授予持久存储，建议定期导出 ZIP 备份', 'info');
+      }
+    } finally {
+      setRequestingPersist(false);
     }
   };
 
@@ -926,6 +1427,7 @@ export function SettingsModal({
       setRestoreSuccess(
         runtimeMode === 'web_demo' ? '已重置为初始演示数据' : '已导入示例地点数据',
       );
+      await refreshStorageAndReminder();
     } catch (err) {
       glassHaptics.reject();
       setBackupError(getFriendlyErrorMessage(err, '操作失败'));
@@ -934,7 +1436,7 @@ export function SettingsModal({
     }
   };
 
-  const handleGeoJsonImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleGeoJsonImport = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -952,6 +1454,7 @@ export function SettingsModal({
       glassHaptics.confirm();
       setGeoJsonFeedback({ message: `已导入 ${result.created} 个地点，跳过 ${result.skipped} 个重复地点`, error: false });
       await onGeoJsonImported();
+      await refreshStorageAndReminder();
     } catch (err) {
       glassHaptics.reject();
       setGeoJsonFeedback({
@@ -964,6 +1467,10 @@ export function SettingsModal({
   };
 
   const mapEngineShort = mapConfig?.sdk ? '高德地图' : '默认地图';
+  const showBackupReminder = Boolean(localFirst && backupReminder?.shouldRemind);
+  const reminderCopy = backupReminder?.shouldRemind
+    ? formatBackupReminderCopy(backupReminder)
+    : null;
 
   return (
     <div className="modal-scrim center" onClick={onClose}>
@@ -1228,6 +1735,9 @@ export function SettingsModal({
                     <div className="route-grow">
                       <div className="backup-row-title">数据与备份</div>
                     </div>
+                    {showBackupReminder && (
+                      <span className="v13-reminder-pill">建议备份</span>
+                    )}
                     <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" />
                   </button>
 
@@ -1276,7 +1786,7 @@ export function SettingsModal({
                     <div className="route-grow">
                       <div className="backup-row-title">推荐 CocoDot</div>
                     </div>
-                    <span className="settings-nav-val">扫码分享</span>
+                    <span className="settings-nav-val">直连下载 / 扫码</span>
                     <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" />
                   </button>
                   {onOpenFeedback && (
@@ -1329,10 +1839,119 @@ export function SettingsModal({
             />
           )}
 
-          {page === 'recommend' && <SettingsRecommend />}
+          {page === 'recommend' && <SettingsRecommend onNotify={onNotify} />}
 
           {page === 'data' && (
             <>
+              {/* Calm 14-day local ZIP backup reminder card (NEW-08, zero anxious red styling) */}
+              {showBackupReminder && reminderCopy && (
+                <section className="settings-block">
+                  <div className="v13-backup-reminder-card" role="status">
+                    <div className="v13-backup-reminder-head">
+                      <Archive size={17} strokeWidth={1.85} className="v13-backup-reminder-ico" />
+                      <div className="v13-backup-reminder-copy">
+                        <div className="v13-backup-reminder-title">{reminderCopy.title}</div>
+                        <p className="v13-backup-reminder-text">{reminderCopy.body}</p>
+                      </div>
+                    </div>
+                    <div className="v13-backup-reminder-actions">
+                      <button
+                        type="button"
+                        className="ya-btn ya-btn-primary ya-btn-sm"
+                        disabled={exportingZip || restoring}
+                        onClick={() => void handleZipExport()}
+                      >
+                        {exportingZip ? (
+                          <span className="ya-breathe" />
+                        ) : (
+                          <Download size={14} strokeWidth={1.85} />
+                        )}
+                        <span>{exportingZip ? '打包中…' : '立即导出 ZIP'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {/* KML / GPX bidirectional migration (NEED-06) */}
+              <section className="settings-block">
+                <div className="settings-block-title">KML / GPX 点位</div>
+                <div className="backup-well ya-sunken">
+                  <div className="backup-row">
+                    <div>
+                      <div className="backup-row-sub">
+                        离线解析 · 自动跳过重名同位点，安全忽略外部 NetworkLink
+                      </div>
+                    </div>
+                  </div>
+                  <div className="route-toolbar">
+                    <button
+                      type="button"
+                      className="ya-btn ya-btn-secondary ya-btn-sm"
+                      disabled={importingKmlGpx || Boolean(exportingGeoFormat) || restoring}
+                      onClick={() => kmlGpxInputRef.current?.click()}
+                    >
+                      {importingKmlGpx ? (
+                        <span className="ya-breathe" />
+                      ) : (
+                        <Upload size={14} strokeWidth={1.85} />
+                      )}
+                      <span>{importingKmlGpx ? '导入中…' : '导入 KML / GPX'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ya-btn ya-btn-secondary ya-btn-sm"
+                      disabled={Boolean(exportingGeoFormat) || importingKmlGpx || restoring}
+                      onClick={() => void handleKmlGpxExport('kml')}
+                    >
+                      {exportingGeoFormat === 'kml' ? (
+                        <span className="ya-breathe" />
+                      ) : (
+                        <Download size={14} strokeWidth={1.85} />
+                      )}
+                      <span>{exportingGeoFormat === 'kml' ? '导出中…' : '导出 KML'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ya-btn ya-btn-secondary ya-btn-sm"
+                      disabled={Boolean(exportingGeoFormat) || importingKmlGpx || restoring}
+                      onClick={() => void handleKmlGpxExport('gpx')}
+                    >
+                      {exportingGeoFormat === 'gpx' ? (
+                        <span className="ya-breathe" />
+                      ) : (
+                        <Download size={14} strokeWidth={1.85} />
+                      )}
+                      <span>{exportingGeoFormat === 'gpx' ? '导出中…' : '导出 GPX'}</span>
+                    </button>
+                    <input
+                      ref={kmlGpxInputRef}
+                      type="file"
+                      accept=".kml,.gpx,application/vnd.google-earth.kml+xml,application/gpx+xml,application/xml,text/xml"
+                      aria-label="选择 KML 或 GPX 文件"
+                      hidden
+                      onChange={(e) => void handleKmlGpxImport(e)}
+                    />
+                  </div>
+                  <label className="v13-geo-centroid-opt">
+                    <input
+                      type="checkbox"
+                      checked={includeCentroids}
+                      onChange={(e) => setIncludeCentroids(e.target.checked)}
+                    />
+                    <span>导入时同时将轨迹或区域的中心点记为地点</span>
+                  </label>
+                  {kmlGpxFeedback && (
+                    <div
+                      role="status"
+                      className={`backup-feedback ${kmlGpxFeedback.error ? 'error' : 'ok'}`}
+                    >
+                      {kmlGpxFeedback.message}
+                    </div>
+                  )}
+                </div>
+              </section>
+
               <section className="settings-block">
                 <div className="settings-block-title">GeoJSON</div>
                 <div className="backup-well ya-sunken">
@@ -1510,6 +2129,69 @@ export function SettingsModal({
                   )}
                 </div>
               </section>
+
+              {/* Restrained local persistent storage status (NEW-08) */}
+              {localFirst && (
+                <section className="settings-block">
+                  <div className="settings-block-title">本机存储状态</div>
+                  <div className="status-well ya-sunken v13-storage-status-list">
+                    <div className="v13-storage-kv">
+                      <span>持久保护</span>
+                      <span className="v13-storage-kv-val">
+                        <span
+                          className={`ya-dot ${
+                            storageStatus?.persisted
+                              ? 'success'
+                              : storageStatus?.supported
+                                ? 'frost'
+                                : 'neutral'
+                          }`}
+                        />
+                        <span>
+                          {!storageStatus
+                            ? '检测中…'
+                            : !storageStatus.supported
+                              ? '当前环境未开放接口'
+                              : storageStatus.persisted
+                                ? '已开启持久存储'
+                                : '标准存储（空间紧时可能清理）'}
+                        </span>
+                      </span>
+                    </div>
+                    {storageStatus?.usageBytes !== null &&
+                      storageStatus?.quotaBytes !== null &&
+                      storageStatus && (
+                        <div className="v13-storage-kv">
+                          <span>本机占用</span>
+                          <span className="v13-storage-kv-val ya-mono">
+                            {formatByteSize(storageStatus.usageBytes)} /{' '}
+                            {formatByteSize(storageStatus.quotaBytes)}
+                          </span>
+                        </div>
+                      )}
+                    <div className="v13-storage-kv">
+                      <span>上次完整备份</span>
+                      <span className="v13-storage-kv-val ya-mono">
+                        {backupReminder?.lastExportedAt
+                          ? formatTimestamp(backupReminder.lastExportedAt)
+                          : '尚未导出'}
+                      </span>
+                    </div>
+                    {storageStatus?.supported && !storageStatus.persisted && (
+                      <div className="v13-backup-reminder-actions">
+                        <button
+                          type="button"
+                          className="ya-btn ya-btn-ghost ya-btn-sm"
+                          disabled={requestingPersist}
+                          onClick={() => void handleRequestPersist()}
+                        >
+                          {requestingPersist ? '申请中…' : '重新申请持久存储'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </section>
+              )}
 
               {localFirst && onResetDemo && (
                 <section className="settings-block">
