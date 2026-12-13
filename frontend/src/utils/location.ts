@@ -1,13 +1,66 @@
-import { Geolocation } from '@capacitor/geolocation';
+import { Capacitor } from '@capacitor/core';
+import { Geolocation, type PermissionStatus, type PositionOptions } from '@capacitor/geolocation';
 import type { Wgs84 } from '../api/types';
 import { isNativeApp } from '../local/amapKeys';
+import { AospLocation, getDistributionFlavor, type AospPosition } from './nativeBridge';
 
 const USABLE_ACCURACY_METERS = 150;
 const LOCATION_TIMEOUT_MS = 10000;
+const ANDROID_LOCATION_FALLBACK_ERRORS = new Set([
+  'UNAVAILABLE',
+  'UNIMPLEMENTED',
+  'OS-PLUG-GLOC-0014', // Google Play Services error, resolvable
+  'OS-PLUG-GLOC-0015', // Google Play Services error
+  'OS-PLUG-GLOC-0016', // Provider settings unavailable
+  'OS-PLUG-GLOC-0017', // Network location unavailable
+]);
 
 export interface DeviceLocation {
   coordinate: Wgs84;
   accuracy: number;
+}
+
+function hasLocationPermission(permissions: PermissionStatus): boolean {
+  return permissions.location === 'granted' || permissions.coarseLocation === 'granted';
+}
+
+async function getNativePosition(
+  options: PositionOptions & { timeout: number },
+  requestPermission: boolean,
+): Promise<AospPosition> {
+  const flavor = await getDistributionFlavor();
+  const hasAosp = Capacitor.isPluginAvailable('AospLocation');
+  const driver =
+    flavor === 'foss' || (hasAosp && !Capacitor.isPluginAvailable('Geolocation'))
+      ? AospLocation
+      : Geolocation;
+
+  let permissions = await driver.checkPermissions();
+  if (requestPermission && !hasLocationPermission(permissions)) {
+    permissions = await driver.requestPermissions();
+  }
+  if (!hasLocationPermission(permissions)) {
+    throw new Error('定位权限未授予，请在系统应用权限中开启位置权限，或在地图上选点');
+  }
+
+  const started = performance.now();
+  try {
+    return await driver.getCurrentPosition(options);
+  } catch (error) {
+    const code = (error as { code?: string } | null)?.code;
+    const remaining = Math.floor(options.timeout - (performance.now() - started));
+    if (driver === Geolocation && hasAosp && code && ANDROID_LOCATION_FALLBACK_ERRORS.has(code) && remaining > 0) {
+      return AospLocation.getCurrentPosition({ ...options, timeout: remaining });
+    }
+    throw error;
+  }
+}
+
+function nativeCoordinate({ longitude, latitude }: AospPosition['coords']): Wgs84 {
+  if (!Number.isFinite(longitude) || Math.abs(longitude) > 180 || !Number.isFinite(latitude) || Math.abs(latitude) > 90) {
+    throw new Error('设备返回的坐标无效，请重试或在地图上选点');
+  }
+  return { lng: longitude, lat: latitude, coordinateSystem: 'WGS84' };
 }
 
 /**
@@ -17,16 +70,11 @@ export interface DeviceLocation {
 export async function getQuickLocationSilent(timeoutMs = 1100): Promise<Wgs84 | null> {
   if (isNativeApp()) {
     try {
-      const perms = await Geolocation.checkPermissions();
-      if (perms.location !== 'granted' && perms.coarseLocation !== 'granted') return null;
-      const pos = await Geolocation.getCurrentPosition({
-        enableHighAccuracy: false,
-        timeout: timeoutMs,
-        maximumAge: 60_000,
-      });
-      const { longitude, latitude } = pos.coords;
-      if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) return null;
-      return { lng: longitude, lat: latitude, coordinateSystem: 'WGS84' };
+      const { coords } = await getNativePosition(
+        { enableHighAccuracy: false, timeout: timeoutMs, maximumAge: 60_000 },
+        false,
+      );
+      return nativeCoordinate(coords);
     } catch {
       return null;
     }
@@ -81,22 +129,13 @@ export async function getQuickLocationSilent(timeoutMs = 1100): Promise<Wgs84 | 
 export async function getPreciseLocation(): Promise<DeviceLocation> {
   if (isNativeApp()) {
     try {
-      const perms = await Geolocation.checkPermissions();
-      if (perms.location !== 'granted' && perms.coarseLocation !== 'granted') {
-        const req = await Geolocation.requestPermissions();
-        if (req.location !== 'granted' && req.coarseLocation !== 'granted') {
-          throw new Error('定位权限未授予，请在系统应用权限中开启位置权限，或在地图上选点');
-        }
-      }
-      const pos = await Geolocation.getCurrentPosition({
-        enableHighAccuracy: true,
-        timeout: LOCATION_TIMEOUT_MS,
-        maximumAge: 3000,
-      });
-      const { longitude, latitude, accuracy } = pos.coords;
+      const { coords } = await getNativePosition(
+        { enableHighAccuracy: true, timeout: LOCATION_TIMEOUT_MS, maximumAge: 3000 },
+        true,
+      );
       return {
-        coordinate: { lng: longitude, lat: latitude, coordinateSystem: 'WGS84' },
-        accuracy: Number.isFinite(accuracy) && accuracy > 0 ? accuracy : 25,
+        coordinate: nativeCoordinate(coords),
+        accuracy: Number.isFinite(coords.accuracy) && coords.accuracy > 0 ? coords.accuracy : 25,
       };
     } catch (err) {
       if (err instanceof Error && err.message) {
