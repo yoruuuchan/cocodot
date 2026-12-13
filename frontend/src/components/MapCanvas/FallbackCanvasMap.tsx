@@ -52,6 +52,8 @@ export interface MapRoutePoint {
 export interface MapRouteOverlay {
   points: MapRoutePoint[];
   mode: RouteMode;
+  /** Ephemeral in-memory route geometry (GCJ-02 [lng, lat][]) for live map rendering only; never persisted or exported. */
+  ephemeralPathGcj02?: ReadonlyArray<readonly [number, number]>;
 }
 
 export interface MapDistanceOverlay {
