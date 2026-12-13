@@ -3,7 +3,7 @@ import * as maplibregl from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { MapLayerMode, PlaceSummary } from '../../api/types';
-import { gcj02ToWgs84, isValidWgs84, wgs84ToGcj02 } from '../../local/coords';
+import { isValidWgs84, wgs84ToGcj02 } from '../../local/coords';
 import { glassHaptics } from '../../utils/glassHaptics';
 import {
   createGlassBackdropRefresh,
@@ -12,7 +12,10 @@ import {
 import { setGlassSharedSceneCanvas } from '../liquid-glass/engine';
 import { getAmapWebglOptions } from './amapPerfFlags';
 import type { MapCameraHandle, MapCanvasCommonProps } from './FallbackCanvasMap';
-import { buildMarkerSvgHtml, getMarkerVisual } from './markerStyle';
+import { MapSourceAttribution } from './MapSourceAttribution';
+import { gcjToSafeWgs84, resolveRoutePath } from './mapToolGeometry';
+import { buildPlacePinElement } from './markerStyle';
+import { createOpenMapToolLayers } from './openMapToolLayers';
 import { fitCameraToPoints, validWgsPoints } from './safeCamera';
 
 /**
@@ -27,7 +30,6 @@ maplibregl.setWorkerUrl(maplibreWorkerUrl);
 
 const OPENFREEMAP_LIGHT_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const OPENFREEMAP_DARK_STYLE = 'https://tiles.openfreemap.org/styles/dark';
-const OPENFREEMAP_ATTRIBUTION = '© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors';
 
 /** How long the base vector tiles may stay missing after the style loaded before we say so. */
 const BASE_TILE_TIMEOUT_MS = 15000;
@@ -56,23 +58,6 @@ interface OpenMapViewProps extends MapCanvasCommonProps {
 
 function getStyleUrl(theme: 'akari' | 'yoru', droneHudActive: boolean): string {
   return theme === 'yoru' || droneHudActive ? OPENFREEMAP_DARK_STYLE : OPENFREEMAP_LIGHT_STYLE;
-}
-
-/**
- * Convert the app's GCJ-02 display coordinate to a WGS-84 point MapLibre accepts.
- * Legacy rows can hold anything (`lng: 181, lat: 91`), and `fitBounds`/`easeTo` throw on them.
- */
-function gcjToSafeWgs84(lng: number, lat: number): { lng: number; lat: number } | null {
-  const wgs = gcj02ToWgs84(lng, lat);
-  return isValidWgs84(wgs.lng, wgs.lat) ? { lng: wgs.lng, lat: wgs.lat } : null;
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }
 
 function computeScale(map: maplibregl.Map): string {
@@ -150,33 +135,6 @@ function emptyFeatureCollection(): { type: 'FeatureCollection'; features: [] } {
   return { type: 'FeatureCollection', features: [] };
 }
 
-function buildPlacePinElement(
-  place: PlaceSummary,
-  selected: boolean,
-  inBasket: boolean,
-): HTMLDivElement {
-  const visual = getMarkerVisual(place.category, place.status);
-  const bg = selected ? 'var(--ember-500)' : visual.color;
-  const svg = buildMarkerSvgHtml(visual.iconKey, selected ? 16 : 14);
-  const pulse = selected ? `<span class="map-pin-pulse" style="background:${visual.color}"></span>` : '';
-  const basketPip = inBasket ? '<span class="map-pin-basket-pip"></span>' : '';
-  const labelHtml = selected
-    ? `<span class="map-pin-label selected">${escapeHtml(place.name)}</span>`
-    : `<span class="map-pin-label amap-hover-label">${escapeHtml(place.name)}</span>`;
-  const wrap = document.createElement('div');
-  wrap.className = `amap-pin-wrap ${selected ? 'selected' : ''} ${inBasket ? 'in-basket' : ''}`;
-  wrap.innerHTML = `
-    ${pulse}
-    <span class="map-pin-head" style="background:${bg}">
-      ${svg}
-      ${basketPip}
-    </span>
-    <span class="map-pin-tip" style="border-top-color:${bg}"></span>
-    ${labelHtml}
-  `;
-  return wrap;
-}
-
 /**
  * True open-source vector map powered by MapLibre GL JS + OpenFreeMap (OpenMapTiles / OpenStreetMap).
  * Operates natively in WGS-84 with zero API keys and explicit open attribution.
@@ -191,11 +149,16 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     places,
     selectedPlaceId,
     basketIds,
+    pinnedPlaceIds,
     pickMode,
     draftPin,
     userLocation,
     routeOverlay,
     distanceOverlay,
+    vectorOverlays,
+    rasterOverlays,
+    overlayAttributions,
+    sunOverlay,
     theme,
     isMobile,
     rightInsetPx,
@@ -205,6 +168,8 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     onMapPick,
     onScaleChange,
     onCameraChange,
+    onViewportChange,
+    onTileError,
     onLoadError,
     onOpenKeyGuide,
   },
@@ -212,6 +177,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
 ) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const toolLayersRef = useRef<ReturnType<typeof createOpenMapToolLayers> | null>(null);
   const styleLoadedRef = useRef(false);
   const activeStyleUrlRef = useRef<string>(getStyleUrl(theme, droneHudActive));
   const placeMarkersRef = useRef<maplibregl.Marker[]>([]);
@@ -234,12 +200,16 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
   droneHudRef.current = droneHudActive;
   const overlayStateRef = useRef({ distanceOverlay, userLocation, routeOverlay, theme });
   overlayStateRef.current = { distanceOverlay, userLocation, routeOverlay, theme };
+  const toolStateRef = useRef({ vectorOverlays, rasterOverlays, sunOverlay });
+  toolStateRef.current = { vectorOverlays, rasterOverlays, sunOverlay };
   const callbacksRef = useRef({
     onSelectPlace,
     onClearSelection,
     onMapPick,
     onScaleChange,
     onCameraChange,
+    onViewportChange,
+    onTileError,
     onLoadError,
   });
   callbacksRef.current = {
@@ -248,12 +218,14 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     onMapPick,
     onScaleChange,
     onCameraChange,
+    onViewportChange,
+    onTileError,
     onLoadError,
   };
 
   const syncGeoJsonOverlays = useMemo(
     () => (map: maplibregl.Map) => {
-      if (!map.isStyleLoaded()) return;
+      if (!styleLoadedRef.current) return;
       const {
         distanceOverlay: dist,
         userLocation: uLoc,
@@ -320,12 +292,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
         });
       }
 
-      const routeCoordinateList = route
-        ? route.points
-            .map((pt) => gcjToSafeWgs84(pt.lng, pt.lat))
-            .filter((pt): pt is { lng: number; lat: number } => pt !== null)
-            .map((pt) => [pt.lng, pt.lat] as [number, number])
-        : [];
+      const routeCoordinateList = resolveRoutePath(route, 'WGS84');
       const routeData: GeoJsonLineFeatureCollection =
         route && routeCoordinateList.length >= 2
           ? {
@@ -410,16 +377,18 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       zoom: safeStartCenter?.zoom ?? 11.5,
       minZoom: 2,
       maxZoom: 19,
-      attributionControl: {
-        compact: false,
-        customAttribution: OPENFREEMAP_ATTRIBUTION,
-      },
+      // One explicit credit block combines the base style and active reference overlays.
+      attributionControl: false,
       canvasContextAttributes: {
         antialias: true,
         preserveDrawingBuffer: webglOpts.preserveDrawingBuffer,
       },
     });
     mapRef.current = map;
+    const toolLayers = createOpenMapToolLayers(map, (id, message) =>
+      callbacksRef.current.onTileError?.(id, message),
+    );
+    toolLayersRef.current = toolLayers;
 
     const registerCanvas = () => {
       try {
@@ -454,6 +423,22 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       setZoomLevel(map.getZoom());
       callbacksRef.current.onScaleChange?.(computeScale(map));
       emitCamera();
+      const notifyViewport = callbacksRef.current.onViewportChange;
+      if (!notifyViewport) return;
+      const center = map.getCenter();
+      const wrapped = center.wrap();
+      const shift = center.lng - wrapped.lng;
+      const bounds = map.getBounds();
+      notifyViewport({
+        center: { lng: wrapped.lng, lat: wrapped.lat },
+        zoom: map.getZoom(),
+        bounds: {
+          west: bounds.getWest() - shift,
+          south: bounds.getSouth(),
+          east: bounds.getEast() - shift,
+          north: bounds.getNorth(),
+        },
+      });
     };
     const updateMotion = () => {
       emitCamera();
@@ -511,6 +496,9 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       styleLoadedRef.current = true;
       clearLoadError();
       syncGeoJsonOverlays(map);
+      const tools = toolStateRef.current;
+      toolLayers.syncOverlays(tools.rasterOverlays ?? [], tools.vectorOverlays ?? []);
+      toolLayers.syncSun(tools.sunOverlay);
       registerCanvas();
       backdropRefresh.settle();
       watchBaseTiles();
@@ -526,7 +514,8 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       watchBaseTiles();
     };
 
-    const handleError = (event: { error?: { message?: string } }) => {
+    const handleError = (event: { error?: { message?: string }; sourceId?: string }) => {
+      if (event.sourceId?.startsWith('cocodot-raster-')) return;
       const msg = event?.error?.message || '';
       if (!styleLoadedRef.current) {
         const offlineHint =
@@ -550,6 +539,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     map.on('zoom', updateMotion);
     map.on('moveend', finishMotion);
     map.on('zoomend', finishMotion);
+    map.on('resize', updateScale);
     map.on('movestart', backdropRefresh.cancel);
     map.on('zoomstart', backdropRefresh.cancel);
     map.on('dragstart', backdropRefresh.cancel);
@@ -671,6 +661,8 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       userMarkerRef.current = null;
       draftMarkerRef.current?.remove();
       draftMarkerRef.current = null;
+      toolLayers.dispose();
+      toolLayersRef.current = null;
       mapRef.current = null;
       styleLoadedRef.current = false;
       try {
@@ -692,11 +684,19 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     activeStyleUrlRef.current = desiredStyle;
     styleLoadedRef.current = false;
     try {
-      map.setStyle(desiredStyle);
+      map.setStyle(desiredStyle, { diff: false });
     } catch {
       // ignore if map is tearing down
     }
   }, [theme, droneHudActive, reloadNonce]);
+
+  useEffect(() => {
+    if (styleLoadedRef.current) toolLayersRef.current?.syncOverlays(rasterOverlays ?? [], vectorOverlays ?? []);
+  }, [rasterOverlays, vectorOverlays]);
+
+  useEffect(() => {
+    if (styleLoadedRef.current) toolLayersRef.current?.syncSun(sunOverlay);
+  }, [sunOverlay]);
 
   // Camera imperative handle (incoming lng/lat from App are GCJ-02 display coords -> convert to WGS-84)
   useImperativeHandle(ref, () => ({
@@ -837,7 +837,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     for (const group of clusters) {
       if (group.places.length === 1) {
         const p = group.places[0];
-        const el = buildPlacePinElement(p, false, basketIds.has(p.id));
+        const el = buildPlacePinElement(p, false, basketIds.has(p.id), pinnedPlaceIds?.has(p.id));
         el.addEventListener('click', (evt) => {
           evt.stopPropagation();
           glassHaptics.selection();
@@ -872,7 +872,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     if (selectedPlaceId) {
       const sel = placeablePlaces.find((p) => p.id === selectedPlaceId);
       if (sel) {
-        const el = buildPlacePinElement(sel, true, basketIds.has(sel.id));
+        const el = buildPlacePinElement(sel, true, basketIds.has(sel.id), pinnedPlaceIds?.has(sel.id));
         el.style.zIndex = '50';
         el.addEventListener('click', (evt) => {
           evt.stopPropagation();
@@ -885,7 +885,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
         placeMarkersRef.current.push(marker);
       }
     }
-  }, [places, selectedPlaceId, basketIds, zoomLevel, glassEnabled]);
+  }, [places, selectedPlaceId, basketIds, pinnedPlaceIds, zoomLevel, glassEnabled]);
 
   // Render vector overlays (distance circle, user accuracy circle, route polyline) + DOM markers
   useEffect(() => {
@@ -1020,6 +1020,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
   return (
     <div className={`open-map-host ${pickMode ? 'picking' : ''}`}>
       <div ref={containerRef} className="open-map-canvas" aria-label="OpenFreeMap 开源矢量底图" />
+      <MapSourceAttribution engine="open" extra={overlayAttributions} />
       {layerNoticeText && (
         <div className="am-traffic-notice ya-glass-strong" data-glass-tier="veil">
           <span>{layerNoticeText}</span>

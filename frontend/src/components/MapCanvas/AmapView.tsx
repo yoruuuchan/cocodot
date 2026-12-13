@@ -9,8 +9,11 @@ import {
 } from '../liquid-glass/backdrop-refresh';
 import { setGlassSharedSceneCanvas } from '../liquid-glass/engine';
 import { getAmapWebglOptions } from './amapPerfFlags';
+import { createAmapToolLayers } from './amapToolLayers';
 import type { MapCamera3dOptions, MapCameraHandle, MapCanvasCommonProps } from './FallbackCanvasMap';
-import { buildMarkerSvgHtml, getMarkerVisual } from './markerStyle';
+import { MapSourceAttribution } from './MapSourceAttribution';
+import { resolveRoutePath } from './mapToolGeometry';
+import { buildPlacePinElement } from './markerStyle';
 
 interface AmapViewProps extends MapCanvasCommonProps {
   sdk: AmapSdk;
@@ -56,11 +59,16 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     places,
     selectedPlaceId,
     basketIds,
+    pinnedPlaceIds,
     pickMode,
     draftPin,
     userLocation,
     routeOverlay,
     distanceOverlay,
+    vectorOverlays,
+    rasterOverlays,
+    overlayAttributions,
+    sunOverlay,
     theme,
     isMobile,
     rightInsetPx,
@@ -70,6 +78,8 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     onMapPick,
     onScaleChange,
     onCameraChange,
+    onViewportChange,
+    onTileError,
     onSdkError,
   },
   ref,
@@ -77,6 +87,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
   const { key: sdkKey, version: sdkVersion, securityProxyPath } = sdk;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [map, setMap] = useState<any>(null);
+  const toolLayersRef = useRef<ReturnType<typeof createAmapToolLayers> | null>(null);
   const clusterRef = useRef<any>(null);
   const selectedMarkerRef = useRef<any>(null);
   const draftMarkerRef = useRef<any>(null);
@@ -100,6 +111,8 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     onMapPick,
     onScaleChange,
     onCameraChange,
+    onViewportChange,
+    onTileError,
   });
   callbacksRef.current = {
     onSelectPlace,
@@ -107,6 +120,8 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     onMapPick,
     onScaleChange,
     onCameraChange,
+    onViewportChange,
+    onTileError,
   };
 
   useImperativeHandle(ref, () => ({
@@ -236,6 +251,9 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
           WebGLParams: getAmapWebglOptions(glassEnabled),
         });
         instance = map;
+        toolLayersRef.current = createAmapToolLayers(AMap, map, (id, message) =>
+          callbacksRef.current.onTileError?.(id, message),
+        );
         setMap(map);
 
         const emitCamera = () => {
@@ -255,6 +273,20 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
         const updateScale = () => {
           callbacksRef.current.onScaleChange?.(computeScaleFromMap(map));
           emitCamera();
+          const notifyViewport = callbacksRef.current.onViewportChange;
+          if (!notifyViewport) return;
+          const bounds = map.getBounds();
+          const center = map.getCenter();
+          if (!bounds || !center) return;
+          const sw = bounds.getSouthWest();
+          const ne = bounds.getNorthEast();
+          const lower = gcj02ToWgs84(sw.getLng(), sw.getLat());
+          const upper = gcj02ToWgs84(ne.getLng(), ne.getLat());
+          notifyViewport({
+            center: gcj02ToWgs84(center.getLng(), center.getLat()),
+            zoom: map.getZoom(),
+            bounds: { west: lower.lng, south: lower.lat, east: upper.lng, north: upper.lat },
+          });
         };
         updateScale();
         registerSharedCanvas();
@@ -270,7 +302,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
         };
         const complete = () => {
           registerSharedCanvas();
-          emitCamera();
+          updateScale();
           backdropRefresh.settle();
           if (coldSettleTimer === null) {
             coldSettleTimer = window.setTimeout(() => {
@@ -288,6 +320,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
           ['pitchchange', updateMotion],
           ['zoomend', finishMotion],
           ['moveend', finishMotion],
+          ['resize', updateScale],
           ['movestart', () => { cancelColdSettle(); backdropRefresh.cancel(); }],
           ['dragstart', () => { cancelColdSettle(); backdropRefresh.cancel(); }],
           ['zoomstart', () => { cancelColdSettle(); backdropRefresh.cancel(); }],
@@ -399,6 +432,8 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
       sharedCanvas = null;
       setGlassSharedSceneCanvas(null);
       if (pressTimer !== null) window.clearTimeout(pressTimer);
+      toolLayersRef.current?.dispose();
+      toolLayersRef.current = null;
       clusterRef.current?.setMap(null);
       clusterRef.current = null;
       selectedMarkerRef.current = null;
@@ -425,6 +460,14 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
       }
     };
   }, [sdkKey, sdkVersion, securityProxyPath, glassEnabled, onSdkError, backdropRefresh]);
+
+  useEffect(() => {
+    if (map) toolLayersRef.current?.syncOverlays(rasterOverlays ?? [], vectorOverlays ?? []);
+  }, [map, rasterOverlays, vectorOverlays]);
+
+  useEffect(() => {
+    if (map) toolLayersRef.current?.syncSun(sunOverlay);
+  }, [map, sunOverlay]);
 
   // Sync map style with akari / yoru theme (crisp charcoal dark style during FPV 3D buildings view for clear 3D wall contrast)
   useEffect(() => {
@@ -536,11 +579,11 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
       map.remove(routeOverlaysRef.current);
       routeOverlaysRef.current = [];
     }
-    if (!routeOverlay || routeOverlay.points.length === 0) return;
+    if (!routeOverlay) return;
 
     const overlays: any[] = [];
-    if (routeOverlay.points.length >= 2 && AMap.Polyline) {
-      const path = routeOverlay.points.map((pt) => [pt.lng, pt.lat]);
+    const path = resolveRoutePath(routeOverlay, 'GCJ02');
+    if (path.length >= 2 && AMap.Polyline) {
       const casing = new AMap.Polyline({
         path,
         strokeColor: theme === 'yoru' ? '#0b1020' : '#ffffff',
@@ -595,7 +638,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     }
 
     routeOverlaysRef.current = overlays;
-    map.add(overlays);
+    if (overlays.length > 0) map.add(overlays);
   }, [map, routeOverlay, theme]);
 
   // Toggle 3-mode map layers: vector (标准) / traffic (路况) / satellite (卫星)
@@ -677,18 +720,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
         renderMarker: (context: any) => {
           const place: PlaceSummary | undefined = context.data?.[0]?.place;
           if (!place) return;
-          const visual = getMarkerVisual(place.category, place.status);
-          const inBasket = basketIds.has(place.id);
-          const el = document.createElement('div');
-          el.className = `amap-pin-wrap ${inBasket ? 'in-basket' : ''}`;
-          el.innerHTML = `
-            <span class="map-pin-head" style="background:${visual.color}">
-              ${buildMarkerSvgHtml(visual.iconKey, 14)}
-              ${inBasket ? '<span class="map-pin-basket-pip"></span>' : ''}
-            </span>
-            <span class="map-pin-tip" style="border-top-color:${visual.color}"></span>
-            <span class="map-pin-label amap-hover-label">${escapeHtml(place.name)}</span>
-          `;
+          const el = buildPlacePinElement(place, false, basketIds.has(place.id), pinnedPlaceIds?.has(place.id));
           context.marker.setOffset(new AMap.Pixel(-16, -38));
           context.marker.setContent(el);
           context.marker.on('click', () => {
@@ -700,19 +732,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     }
 
     if (selected) {
-      const visual = getMarkerVisual(selected.category, selected.status);
-      const inBasket = basketIds.has(selected.id);
-      const el = document.createElement('div');
-      el.className = 'amap-pin-wrap selected';
-      el.innerHTML = `
-        <span class="map-pin-pulse" style="background:${visual.color}"></span>
-        <span class="map-pin-head" style="background:var(--ember-500)">
-          ${buildMarkerSvgHtml(visual.iconKey, 16)}
-          ${inBasket ? '<span class="map-pin-basket-pip"></span>' : ''}
-        </span>
-        <span class="map-pin-tip" style="border-top-color:var(--ember-500)"></span>
-        <span class="map-pin-label selected">${escapeHtml(selected.name)}</span>
-      `;
+      const el = buildPlacePinElement(selected, true, basketIds.has(selected.id), pinnedPlaceIds?.has(selected.id));
       selectedMarkerRef.current = new AMap.Marker({
         position: [selected.amapCoordinate.lng, selected.amapCoordinate.lat],
         offset: new AMap.Pixel(-18, -42),
@@ -741,7 +761,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
         map.setBounds(bounds, false, [90, 90, 90, 90]);
       }
     }
-  }, [map, places, selectedPlaceId, basketIds]);
+  }, [map, places, selectedPlaceId, basketIds, pinnedPlaceIds]);
 
   // Sync draggable draft pin
   useEffect(() => {
@@ -804,9 +824,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
         className={`map-surface ${pickMode ? 'pick-cursor' : ''}`}
         aria-label="高德交互地图"
       />
-      <div className="amap-source-attribution" aria-label="地图数据来源">
-        地图数据来源于高德地图
-      </div>
+      <MapSourceAttribution engine="amap" extra={overlayAttributions} />
     </div>
   );
 });

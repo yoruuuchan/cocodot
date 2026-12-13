@@ -187,7 +187,7 @@ export function MapModeSheet({
               </span>
               <span className="map-airspace-copy">
                 <span className="map-airspace-title">飞行空域参考</span>
-                <span className="map-airspace-sub">WGS-84 坐标与 UOM / DJI GEO 入口</span>
+                <span className="map-airspace-sub">官方核验、本地文件与瓦片叠层</span>
               </span>
               <ChevronRight size={16} strokeWidth={2} className="am-muted-chevron" />
             </button>
