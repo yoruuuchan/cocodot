@@ -1,10 +1,15 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Download, ExternalLink, Share2 } from 'lucide-react';
 import {
   buildLocationCardFileName,
+  buildPlaceNameCardFileName,
+  composePlaceNameCardModel,
   getLocationCardTitle,
   renderLocationCardBlob,
+  renderPlaceNameCardBlob,
   type LocationCardData,
+  type PlaceNameCardData,
 } from '../utils/locationCardCanvas';
 import {
   getActiveCardTheme,
@@ -17,16 +22,27 @@ import { openExternalUrl } from '../utils/nativeBridge';
 import { LiquidGlassSwitch } from './glass/LiquidGlassSwitch';
 import { ShareCardImageOptions, ShareCardSheet } from './ShareCardSheet';
 import '../styles/v12-settings-share.css';
+import '../styles/v13-cards-polish.css';
 
 interface LocationShareSheetProps {
   isMobile: boolean;
+  /** Live-device location card payload. */
   data: LocationCardData | null;
+  /**
+   * Saved-place payload. When present the sheet renders the portrait single-place
+   * name card instead of the live-location card.
+   */
+  place?: PlaceNameCardData | null;
   onNotify?: (message: string, tone?: 'ok' | 'info' | 'error') => void;
   onClose: () => void;
 }
 
+type CardPayload =
+  | { kind: 'location'; data: LocationCardData }
+  | { kind: 'place'; data: PlaceNameCardData };
+
 interface RenderRequest {
-  data: LocationCardData;
+  payload: CardPayload;
   format: RouteCardFormat;
   theme: RouteCardTheme;
   hideExactCoordinates: boolean;
@@ -40,48 +56,75 @@ interface ImagePreview {
 export function LocationShareSheet({
   isMobile,
   data,
+  place = null,
   onNotify,
   onClose,
 }: LocationShareSheetProps) {
+  // Memoised so the payload identity only changes when the open card really changes.
+  const payload = useMemo<CardPayload | null>(
+    () => (place ? { kind: 'place', data: place } : data ? { kind: 'location', data } : null),
+    [place, data],
+  );
+  const isPlaceCard = payload?.kind === 'place';
+
   return (
     <ShareCardSheet
-      open={data !== null}
+      open={payload !== null}
       isMobile={isMobile}
-      title="分享位置图片"
-      closeLabel="关闭位置卡片预览"
+      title={isPlaceCard ? '分享地点名片卡' : '分享位置图片'}
+      closeLabel={isPlaceCard ? '关闭地点名片卡预览' : '关闭位置卡片预览'}
       onClose={onClose}
     >
-      {data && <LocationShareContent data={data} onNotify={onNotify} />}
+      {payload && <LocationShareContent payload={payload} onNotify={onNotify} />}
     </ShareCardSheet>
   );
 }
 
-function LocationShareContent({ data, onNotify }: {
-  data: LocationCardData;
-  onNotify: LocationShareSheetProps['onNotify'];
+function LocationShareContent({
+  payload,
+  onNotify,
+}: {
+  payload: CardPayload;
+  onNotify?: LocationShareSheetProps['onNotify'];
 }) {
   const [format, setFormat] = useState<RouteCardFormat>('png');
   const [cardTheme, setCardTheme] = useState<RouteCardTheme>(getActiveCardTheme);
-  const [revealedLocation, setRevealedLocation] = useState<LocationCardData | null>(null);
+  const [revealed, setRevealed] = useState<CardPayload | null>(null);
   const [preview, setPreview] = useState<ImagePreview | null>(null);
   const [busyAction, setBusyAction] = useState(false);
   const privacyId = useId();
 
-  const hideExactCoordinates = revealedLocation !== data;
+  // Precise coordinates stay hidden until the switch is turned off (default on).
+  const hideExactCoordinates = revealed !== payload;
+  const isPlaceCard = payload.kind === 'place';
   const mimeType = format === 'jpg' ? 'image/jpeg' : 'image/png';
   const fileShareSupported = useMemo(() => canNativeShareFiles(mimeType), [mimeType]);
-  const request = useMemo(
-    () => ({ data, format, theme: cardTheme, hideExactCoordinates }),
-    [data, format, cardTheme, hideExactCoordinates],
+  const request = useMemo<RenderRequest>(
+    () => ({ payload, format, theme: cardTheme, hideExactCoordinates }),
+    [payload, format, cardTheme, hideExactCoordinates],
   );
   const currentPreview = preview?.request === request ? preview : null;
   const currentImage = currentPreview?.image;
-  const title = getLocationCardTitle(data, hideExactCoordinates);
+
+  const title = isPlaceCard
+    ? payload.data.name
+    : getLocationCardTitle(payload.data, hideExactCoordinates);
+  const placeModel = isPlaceCard
+    ? composePlaceNameCardModel(payload.data, hideExactCoordinates)
+    : null;
+  const mapUrl = hideExactCoordinates
+    ? null
+    : isPlaceCard
+      ? payload.data.amapUrl
+      : payload.data.amapUrl;
 
   useEffect(() => {
     let cancelled = false;
     let url: string | undefined;
-    renderLocationCardBlob(request.data, request)
+    const render = request.payload.kind === 'place'
+      ? renderPlaceNameCardBlob(request.payload.data, request)
+      : renderLocationCardBlob(request.payload.data, request);
+    render
       .then(({ blob }) => {
         if (cancelled) return;
         url = URL.createObjectURL(blob);
@@ -97,12 +140,16 @@ function LocationShareContent({ data, onNotify }: {
     };
   }, [request]);
 
+  const buildFileName = (): string =>
+    request.payload.kind === 'place'
+      ? buildPlaceNameCardFileName(request.payload.data, format)
+      : buildLocationCardFileName(request.payload.data, format, hideExactCoordinates);
+
   const handleSave = async () => {
     if (!currentImage || busyAction) return;
     setBusyAction(true);
     try {
-      const fileName = buildLocationCardFileName(data, format, hideExactCoordinates);
-      const { message, tone } = await saveImageFile(currentImage.blob, fileName);
+      const { message, tone } = await saveImageFile(currentImage.blob, buildFileName());
       if (tone === 'ok') glassHaptics.confirm();
       onNotify?.(message, tone);
     } catch {
@@ -117,8 +164,7 @@ function LocationShareContent({ data, onNotify }: {
     if (!currentImage || busyAction) return;
     setBusyAction(true);
     try {
-      const fileName = buildLocationCardFileName(data, format, hideExactCoordinates);
-      const msg = await shareImageFile(currentImage.blob, fileName, title);
+      const msg = await shareImageFile(currentImage.blob, buildFileName(), title);
       if (msg) {
         glassHaptics.confirm();
         onNotify?.(msg, 'ok');
@@ -143,11 +189,13 @@ function LocationShareContent({ data, onNotify }: {
         <div className="v12-share-privacy">
           <div>
             <span id={privacyId}>隐藏精确坐标（发公域）</span>
-            <p id={`${privacyId}-description`}>仅保留区县等区域信息</p>
+            <p id={`${privacyId}-description`}>
+              {isPlaceCard ? '只保留地点名、分类、区域与笔记' : '仅保留区县等区域信息'}
+            </p>
           </div>
           <LiquidGlassSwitch
             checked={hideExactCoordinates}
-            onChange={(hidden) => setRevealedLocation(hidden ? null : data)}
+            onChange={(hidden) => setRevealed(hidden ? null : payload)}
             size="mobile"
             svgRefraction={false}
             disabled={busyAction}
@@ -155,30 +203,39 @@ function LocationShareContent({ data, onNotify }: {
             ariaDescribedBy={`${privacyId}-description`}
           />
         </div>
-        {!hideExactCoordinates && (
+        {!hideExactCoordinates && mapUrl && (
           <button
             type="button"
             className="ya-btn ya-btn-secondary ya-btn-sm v12-share-open-map"
             onClick={() => {
-              void openExternalUrl(data.amapUrl).catch(() => onNotify?.('无法打开高德地图', 'error'));
+              void openExternalUrl(mapUrl).catch(() => onNotify?.('无法打开高德地图', 'error'));
             }}
           >
             <ExternalLink size={14} strokeWidth={1.9} />
             <span>在高德地图打开</span>
           </button>
         )}
-        <div className="am-share-card-preview">
+        <div className={`am-share-card-preview${isPlaceCard ? ' is-portrait' : ''}`}>
           {currentPreview && !currentImage ? (
-            <p className="form-error-banner" role="alert">位置卡片生成失败，请重试</p>
+            <p className="form-error-banner" role="alert">
+              {isPlaceCard ? '地点名片卡生成失败，请重试' : '位置卡片生成失败，请重试'}
+            </p>
           ) : currentImage ? (
-            <img src={currentImage.url} alt={`${title} 位置卡片预览`} className="am-share-card-image" />
+            <img
+              src={currentImage.url}
+              alt={`${title} ${isPlaceCard ? '地点名片卡' : '位置卡片'}预览`}
+              className="am-share-card-image"
+            />
           ) : (
             <div className="am-share-card-placeholder" role="status">
               <span className="ya-breathe" aria-hidden="true" />
-              <span>正在生成高清位置卡片…</span>
+              <span>{isPlaceCard ? '正在生成高清地点名片…' : '正在生成高清位置卡片…'}</span>
             </div>
           )}
         </div>
+        {placeModel?.redacted && (
+          <p className="v13-card-privacy-note">默认脱敏，不会写出经纬度或地图链接</p>
+        )}
       </div>
 
       <div className="am-share-card-actions">
@@ -189,7 +246,11 @@ function LocationShareContent({ data, onNotify }: {
           onClick={() => void handleSave()}
         >
           <Download size={16} strokeWidth={2.1} />
-          <span>{fileShareSupported ? '保存图片' : `保存位置卡片 (${format.toUpperCase()})`}</span>
+          <span>
+            {fileShareSupported
+              ? '保存图片'
+              : `保存${isPlaceCard ? '名片卡' : '位置卡片'} (${format.toUpperCase()})`}
+          </span>
         </button>
         {fileShareSupported && (
           <button

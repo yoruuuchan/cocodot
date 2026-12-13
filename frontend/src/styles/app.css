@@ -1778,8 +1778,43 @@
   position: absolute;
   top: 70px;
   left: 18px;
-  z-index: 38;
+  z-index: var(--z-popover, 45);
   width: min(440px, calc(100vw - 36px));
+  /* Never taller than the viewport: the panel scrolls inside instead of overflowing. */
+  max-height: calc(100dvh - 90px);
+  display: flex;
+  flex-direction: column;
+}
+
+.filter-popover-anchor > .filter-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+}
+
+.filter-popover-anchor .filter-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-gutter: stable;
+}
+
+.filter-popover-anchor .filter-mobile-footer,
+.filter-popover-anchor .filter-header {
+  flex-shrink: 0;
+}
+
+/* Short desktop windows: raise the panel and give it back the bottom margin. */
+@media (max-height: 760px) {
+  .filter-popover-anchor {
+    top: 58px;
+    max-height: calc(100dvh - 74px);
+  }
 }
 
 .filter-panel {

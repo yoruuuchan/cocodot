@@ -1,6 +1,9 @@
-import { APP_NAME } from '../api/types';
+// SPDX-License-Identifier: AGPL-3.0-only
+import { APP_NAME, PLACE_STATUS_LABELS, type PlaceDetail, type PlaceStatus } from '../api/types';
+import { resolvePlaceCategoryVisual } from '../components/MapCanvas/markerStyle';
 import type { RouteCardFormat, RouteCardTheme } from './routeCardCanvas';
 import { getActiveCardTheme, redactCoordinateText } from './routeCardCanvas';
+import { amapMarkerUrl } from './routeExport';
 
 export interface LocationCardData {
   title: string;
@@ -485,3 +488,341 @@ export async function renderLocationCardBlob(
 
   return { blob, width: canvas.width, height: canvas.height };
 }
+
+/* ==================== Single-place portrait name card (DIST-02) ==================== */
+
+/** Logical portrait size; rendered at 2x so the shared image is 1080 x 1520. */
+export const PLACE_CARD_WIDTH = 540;
+export const PLACE_CARD_HEIGHT = 760;
+const PLACE_CARD_SCALE = 2;
+
+/**
+ * Everything the portrait place card may show. `coordinate` and `amapUrl` are the
+ * only precise-location fields, and both stay hidden unless the switch is turned off.
+ */
+export interface PlaceNameCardData {
+  name: string;
+  category: string | null;
+  status: PlaceStatus | null;
+  /** City / district line, e.g. `重庆 · 南岸区`. */
+  region: string | null;
+  tags: string[];
+  note: string | null;
+  coverImageUrl: string | null;
+  /** GCJ-02 coordinate of the place, used only when exact coordinates are revealed. */
+  coordinate: { lng: number; lat: number } | null;
+  amapUrl: string | null;
+}
+
+export interface PlaceNameCardModel {
+  name: string;
+  categoryLabel: string;
+  categoryColor: string;
+  categorySoftBg: string;
+  statusLabel: string | null;
+  region: string | null;
+  tags: string[];
+  note: string | null;
+  /** Null whenever precise coordinates are hidden (the default). */
+  coordinateText: string | null;
+  /** Null whenever precise coordinates are hidden (the default). */
+  amapUrl: string | null;
+  coverImageUrl: string | null;
+  redacted: boolean;
+}
+
+/**
+ * Build the portrait card copy. Precise coordinates and map links are hidden by
+ * default, so the card is safe to post publicly without touching the switch.
+ */
+export function composePlaceNameCardModel(
+  data: PlaceNameCardData,
+  hideExactCoordinates = true,
+): PlaceNameCardModel {
+  const visual = resolvePlaceCategoryVisual(data.category, data.status ?? undefined);
+  const categoryLabel = (data.category ?? '').trim() || '未分类';
+  const region = hideExactCoordinates
+    ? redactCoordinateText(data.region ?? '') || null
+    : data.region;
+  return {
+    name: data.name,
+    categoryLabel,
+    categoryColor: visual.color,
+    categorySoftBg: visual.softBg,
+    statusLabel: data.status ? PLACE_STATUS_LABELS[data.status] : null,
+    region,
+    tags: data.tags.filter((tag) => tag.trim().length > 0).slice(0, 4),
+    note: (data.note ?? '').trim() || null,
+    coordinateText:
+      !hideExactCoordinates && data.coordinate
+        ? `${data.coordinate.lat.toFixed(6)}, ${data.coordinate.lng.toFixed(6)}`
+        : null,
+    amapUrl: hideExactCoordinates ? null : data.amapUrl,
+    coverImageUrl: data.coverImageUrl,
+    redacted: hideExactCoordinates,
+  };
+}
+
+/**
+ * Adapt a saved place into the portrait name card payload. The region line prefers
+ * city + district because those stay shareable while the exact address does not.
+ */
+export function placeNameCardDataFromPlace(place: PlaceDetail): PlaceNameCardData {
+  const region = [place.city, place.district].filter((part): part is string => Boolean(part));
+  return {
+    name: place.name,
+    category: place.category,
+    status: place.status,
+    region: region.length > 0 ? region.join(' · ') : place.address,
+    tags: place.tags,
+    note: place.note,
+    coverImageUrl: place.coverImageUrl ?? place.images[0]?.url ?? null,
+    coordinate: place.amapCoordinate
+      ? { lng: place.amapCoordinate.lng, lat: place.amapCoordinate.lat }
+      : null,
+    amapUrl: place.amapCoordinate ? amapMarkerUrl(place.name, place.amapCoordinate) : null,
+  };
+}
+
+export function buildPlaceNameCardFileName(
+  data: PlaceNameCardData,
+  ext: RouteCardFormat,
+): string {
+  const cleaned = data.name
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 32);
+  return `${cleaned || '地点'}-名片卡.${ext}`;
+}
+
+async function loadCardCover(url: string | null): Promise<HTMLImageElement | null> {
+  if (!url || typeof Image === 'undefined') return null;
+  return new Promise<HTMLImageElement | null>((resolve) => {
+    const image = new Image();
+    // Anonymous CORS keeps the canvas untainted; a failure just falls back to the wash.
+    image.crossOrigin = 'anonymous';
+    image.onload = () => resolve(image);
+    image.onerror = () => resolve(null);
+    image.src = url;
+  });
+}
+
+function drawCoverFit(
+  ctx: CanvasRenderingContext2D,
+  image: HTMLImageElement,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): void {
+  const scale = Math.max(w / image.width, h / image.height);
+  const drawW = image.width * scale;
+  const drawH = image.height * scale;
+  ctx.drawImage(image, x + (w - drawW) / 2, y + (h - drawH) / 2, drawW, drawH);
+}
+
+export async function renderPlaceNameCardBlob(
+  data: PlaceNameCardData,
+  options: {
+    format?: RouteCardFormat;
+    theme?: RouteCardTheme;
+    hideExactCoordinates?: boolean;
+  } = {},
+): Promise<{ blob: Blob; width: number; height: number }> {
+  const format = options?.format ?? 'png';
+  const theme = options?.theme ?? getActiveCardTheme();
+  const hideExactCoordinates = options?.hideExactCoordinates ?? true;
+  const model = composePlaceNameCardModel(data, hideExactCoordinates);
+  const p = PALETTES[theme];
+
+  const title = model.name || '未命名地点';
+  const cardWidth = PLACE_CARD_WIDTH;
+  const cardHeight = PLACE_CARD_HEIGHT;
+  const outerPad = 24;
+  const cardX = outerPad;
+  const cardY = outerPad;
+  const cardW = cardWidth - outerPad * 2;
+  const cardH = cardHeight - outerPad * 2;
+  const pad = 24;
+  const contentX = cardX + pad;
+  const contentW = cardW - pad * 2;
+
+  await ensureFonts(title, model.region ?? model.categoryLabel);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = cardWidth * PLACE_CARD_SCALE;
+  canvas.height = cardHeight * PLACE_CARD_SCALE;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D unavailable');
+  ctx.scale(PLACE_CARD_SCALE, PLACE_CARD_SCALE);
+  ctx.textBaseline = 'top';
+
+  // Base plane + washes shared with the route cards
+  ctx.fillStyle = p.bgBase;
+  ctx.fillRect(0, 0, cardWidth, cardHeight);
+  const wash = ctx.createRadialGradient(
+    cardWidth * 0.84,
+    cardHeight * 0.02,
+    0,
+    cardWidth * 0.84,
+    cardHeight * 0.02,
+    cardWidth * 0.9,
+  );
+  wash.addColorStop(0, model.categorySoftBg);
+  wash.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = wash;
+  ctx.fillRect(0, 0, cardWidth, cardHeight);
+
+  // Elevated card surface
+  ctx.save();
+  ctx.shadowColor = p.cardShadow;
+  ctx.shadowBlur = 32;
+  ctx.shadowOffsetY = 12;
+  roundedRectPath(ctx, cardX, cardY, cardW, cardH, 28);
+  ctx.fillStyle = p.bgCard;
+  ctx.fill();
+  ctx.restore();
+  roundedRectPath(ctx, cardX, cardY, cardW, cardH, 28);
+  ctx.strokeStyle = p.cardBorder;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  let cursor = cardY + pad;
+
+  // 1. Cover image with generous rounded padding, or a calm category wash fallback
+  const coverH = 292;
+  const cover = await loadCardCover(model.coverImageUrl);
+  ctx.save();
+  roundedRectPath(ctx, contentX, cursor, contentW, coverH, 22);
+  ctx.clip();
+  if (cover) {
+    drawCoverFit(ctx, cover, contentX, cursor, contentW, coverH);
+    const veil = ctx.createLinearGradient(contentX, cursor, contentX, cursor + coverH);
+    veil.addColorStop(0, 'rgba(8, 12, 24, 0)');
+    veil.addColorStop(1, 'rgba(8, 12, 24, 0.34)');
+    ctx.fillStyle = veil;
+    ctx.fillRect(contentX, cursor, contentW, coverH);
+  } else {
+    const coverGradient = ctx.createLinearGradient(
+      contentX,
+      cursor,
+      contentX + contentW,
+      cursor + coverH,
+    );
+    coverGradient.addColorStop(0, model.categorySoftBg);
+    coverGradient.addColorStop(1, p.mapBgTop);
+    ctx.fillStyle = coverGradient;
+    ctx.fillRect(contentX, cursor, contentW, coverH);
+    ctx.fillStyle = model.categoryColor;
+    ctx.beginPath();
+    ctx.arc(contentX + contentW / 2, cursor + coverH / 2 - 12, 38, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = `600 14px ${FONT_UI}`;
+    ctx.fillStyle = p.bgCard;
+    ctx.textAlign = 'center';
+    ctx.fillText(model.categoryLabel, contentX + contentW / 2, cursor + coverH / 2 - 4);
+    ctx.textAlign = 'left';
+  }
+  ctx.restore();
+  cursor += coverH + 20;
+
+  // 2. Title
+  ctx.font = `700 25px ${FONT_UI}`;
+  ctx.fillStyle = p.ink1;
+  const titleLines = wrapText(ctx, title, contentW, 2);
+  for (const line of titleLines) {
+    ctx.fillText(line, contentX, cursor);
+    cursor += 33;
+  }
+
+  // 3. Category badge + status pill row
+  cursor += 8;
+  const badgeH = 26;
+  ctx.font = `600 12.5px ${FONT_UI}`;
+  const categoryW = ctx.measureText(model.categoryLabel).width + 24;
+  roundedRectPath(ctx, contentX, cursor, categoryW, badgeH, badgeH / 2);
+  ctx.fillStyle = model.categorySoftBg;
+  ctx.fill();
+  ctx.fillStyle = model.categoryColor;
+  ctx.beginPath();
+  ctx.arc(contentX + 12, cursor + badgeH / 2, 3.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillText(model.categoryLabel, contentX + 21, cursor + 6.5);
+
+  let pillX = contentX + categoryW + 8;
+  const drawMetaPill = (label: string) => {
+    ctx.font = `500 12px ${FONT_UI}`;
+    const w = ctx.measureText(label).width + 22;
+    roundedRectPath(ctx, pillX, cursor, w, badgeH, badgeH / 2);
+    ctx.fillStyle = p.pillBg;
+    ctx.fill();
+    ctx.fillStyle = p.pillText;
+    ctx.fillText(label, pillX + 11, cursor + 7);
+    pillX += w + 8;
+  };
+  if (model.statusLabel) drawMetaPill(model.statusLabel);
+  for (const tag of model.tags) {
+    ctx.font = `500 12px ${FONT_UI}`;
+    if (pillX + ctx.measureText(tag).width + 22 > contentX + contentW) break;
+    drawMetaPill(tag);
+  }
+  cursor += badgeH + 12;
+
+  // 4. Region line
+  if (model.region) {
+    ctx.font = `400 13px ${FONT_UI}`;
+    ctx.fillStyle = p.ink2;
+    const regionLines = wrapText(ctx, model.region, contentW, 2);
+    for (const line of regionLines) {
+      ctx.fillText(line, contentX, cursor);
+      cursor += 20;
+    }
+  }
+
+  // 5. Short note excerpt, clamped to the space left above the footer
+  const footerY = cardY + cardH - pad - 14;
+  const noteTop = cursor + 8;
+  const noteSpace = footerY - 18 - noteTop;
+  if (model.note && noteSpace >= 54) {
+    const noteLines = wrapText(ctx, model.note, contentW - 28, Math.min(4, Math.floor((noteSpace - 24) / 19)));
+    const noteH = noteLines.length * 19 + 24;
+    roundedRectPath(ctx, contentX, noteTop, contentW, noteH, 16);
+    ctx.fillStyle = p.bgWell;
+    ctx.fill();
+    ctx.font = `400 13px ${FONT_UI}`;
+    ctx.fillStyle = p.ink2;
+    noteLines.forEach((line, index) => {
+      ctx.fillText(line, contentX + 14, noteTop + 12 + index * 19);
+    });
+  }
+
+  // 6. Footer: revealed coordinates on the left, quiet brand mark on the right
+  if (model.coordinateText) {
+    ctx.font = `500 11.5px ${FONT_MONO}`;
+    ctx.fillStyle = p.ink3;
+    ctx.fillText(model.coordinateText, contentX, footerY);
+  }
+  ctx.font = `400 11.5px ${FONT_UI}`;
+  ctx.fillStyle = p.ink3;
+  ctx.textAlign = 'right';
+  ctx.fillText(APP_NAME, contentX + contentW, footerY);
+  ctx.textAlign = 'left';
+
+  const mime = format === 'jpg' ? 'image/jpeg' : 'image/png';
+  const quality = format === 'jpg' ? 0.92 : undefined;
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (result) => {
+        if (result) resolve(result);
+        else reject(new Error('Failed to encode place name card image'));
+      },
+      mime,
+      quality,
+    );
+  });
+
+  return { blob, width: canvas.width, height: canvas.height };
+}
+

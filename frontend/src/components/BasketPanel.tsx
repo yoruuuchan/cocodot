@@ -1,5 +1,12 @@
-import { BookmarkCheck, Map as MapIcon, MapPin, Route, Trash2, X } from 'lucide-react';
-import { PLACE_STATUS_LABELS, type Basket } from '../api/types';
+// SPDX-License-Identifier: AGPL-3.0-only
+import { useState } from 'react';
+import { BookmarkCheck, FolderPlus, Map as MapIcon, MapPin, Route, Trash2, X } from 'lucide-react';
+import { api, getFriendlyErrorMessage } from '../api/client';
+import { PLACE_STATUS_LABELS, type Basket, type PlaceCollection } from '../api/types';
+import { glassHaptics } from '../utils/glassHaptics';
+import { GlassConfirmDialog } from './glass/GlassConfirmDialog';
+import { basketCollectionDraft } from './routes/routeFlow';
+import '../styles/v13-cards-polish.css';
 
 interface BasketPanelProps {
   isMobile: boolean;
@@ -8,6 +15,11 @@ interface BasketPanelProps {
   onRemovePlace: (placeId: string) => void;
   onPlan: () => void;
   onSavedRoutes: () => void;
+  /** Empties the pending queue; wired by the shell because it owns the basket state. */
+  onClearBasket?: () => Promise<void>;
+  /** Receives the collection created from the pending queue. */
+  onCollectionSaved?: (collection: PlaceCollection) => void;
+  onNotify?: (message: string, tone?: 'ok' | 'info' | 'error') => void;
   onClose: () => void;
 }
 
@@ -18,8 +30,52 @@ export function BasketPanel({
   onRemovePlace,
   onPlan,
   onSavedRoutes,
+  onClearBasket,
+  onCollectionSaved,
+  onNotify,
   onClose,
 }: BasketPanelProps) {
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [collectionOpen, setCollectionOpen] = useState(false);
+  const [collectionName, setCollectionName] = useState('');
+  const [savingCollection, setSavingCollection] = useState(false);
+
+  const handleClear = async () => {
+    if (clearing || basket.items.length === 0) return;
+    setClearing(true);
+    try {
+      if (onClearBasket) {
+        await onClearBasket();
+      } else {
+        // Fallback while the shell does not own a bulk clear yet.
+        for (const item of basket.items) onRemovePlace(item.id);
+      }
+      setConfirmClear(false);
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  const handleSaveCollection = async () => {
+    const name = collectionName.trim();
+    if (!name || savingCollection) return;
+    setSavingCollection(true);
+    try {
+      const saved = await api.saveCollection(basketCollectionDraft(name, basket));
+      onCollectionSaved?.(saved);
+      setCollectionOpen(false);
+      setCollectionName('');
+      glassHaptics.confirm();
+      onNotify?.(`已把待规划存成合集「${saved.name}」`, 'ok');
+    } catch (failure) {
+      glassHaptics.reject();
+      onNotify?.(getFriendlyErrorMessage(failure, '无法保存合集'), 'error');
+    } finally {
+      setSavingCollection(false);
+    }
+  };
+
   const inner = (
     <div className={`basket-panel ${isMobile ? 'mobile-sheet-body' : 'desktop-side-panel'}`}>
       {isMobile && <div className="sheet-handle" />}
@@ -84,21 +140,94 @@ export function BasketPanel({
         )}
       </div>
 
-      <div className="panel-footer-bar">
-        <button
-          type="button"
-          className="ya-btn ya-btn-primary panel-footer-main"
-          onClick={onPlan}
-          disabled={!basket.count}
-        >
-          <Route size={15} strokeWidth={1.85} />
-          <span>规划路线</span>
-        </button>
-        <button type="button" className="ya-btn ya-btn-secondary" onClick={onSavedRoutes}>
-          <BookmarkCheck size={15} strokeWidth={1.85} />
-          <span>已保存路线</span>
-        </button>
+      {collectionOpen && (
+        <div className="basket-collection-editor">
+          <input
+            className="am-flat-input"
+            value={collectionName}
+            maxLength={160}
+            autoFocus
+            aria-label="合集名称"
+            placeholder="合集名称，如：周末南岸线"
+            onChange={(event) => setCollectionName(event.target.value)}
+          />
+          <div className="basket-collection-editor-actions">
+            <button
+              type="button"
+              className="ya-btn ya-btn-secondary ya-btn-sm"
+              disabled={savingCollection}
+              onClick={() => setCollectionOpen(false)}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="ya-btn ya-btn-primary ya-btn-sm"
+              disabled={!collectionName.trim() || savingCollection}
+              onClick={() => void handleSaveCollection()}
+            >
+              {savingCollection ? '保存中…' : '保存合集'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="panel-footer-bar basket-footer">
+        <div className="basket-footer-actions">
+          <button
+            type="button"
+            className="ya-btn ya-btn-primary panel-footer-main"
+            onClick={onPlan}
+            disabled={!basket.count}
+          >
+            <Route size={15} strokeWidth={1.85} />
+            <span>规划路线</span>
+          </button>
+          <button type="button" className="ya-btn ya-btn-secondary" onClick={onSavedRoutes}>
+            <BookmarkCheck size={15} strokeWidth={1.85} />
+            <span>已保存路线</span>
+          </button>
+        </div>
+        <div className="basket-footer-quiet">
+          <button
+            type="button"
+            className="basket-quiet-btn"
+            disabled={!basket.count || collectionOpen}
+            onClick={() => {
+              glassHaptics.selection();
+              setCollectionName('');
+              setCollectionOpen(true);
+            }}
+          >
+            <FolderPlus size={14} strokeWidth={1.9} />
+            <span>存成合集</span>
+          </button>
+          {basket.items.length > 0 && (
+            <button
+              type="button"
+              className="basket-quiet-btn danger"
+              disabled={!basket.count}
+              onClick={() => setConfirmClear(true)}
+            >
+              <Trash2 size={14} strokeWidth={1.9} />
+              <span>清空队列</span>
+            </button>
+          )}
+        </div>
       </div>
+
+      <GlassConfirmDialog
+        open={confirmClear}
+        title="清空待规划队列？"
+        description="只清空队列本身，已收藏的地点和路线都不受影响。"
+        confirmLabel="确认清空"
+        tone="danger"
+        busy={clearing}
+        onConfirm={handleClear}
+        onCancel={() => {
+          if (!clearing) setConfirmClear(false);
+        }}
+      />
     </div>
   );
 

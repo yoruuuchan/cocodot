@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AnimatePresence,
@@ -19,6 +20,7 @@ import {
   ExternalLink,
   FileText,
   ImagePlus,
+  IdCard,
   Link2,
   MapPin,
   Navigation,
@@ -61,6 +63,7 @@ import { glassHaptics } from '../utils/glassHaptics';
 import { applyRubberBand, GLASS_SPRING } from '../utils/glassOptics';
 import { openExternalUrl } from '../utils/nativeBridge';
 import { buildExternalNavUrl, NAV_APP_LABELS } from '../utils/routes';
+import { placeNameCardDataFromPlace, type PlaceNameCardData } from '../utils/locationCardCanvas';
 import { copyTextToClipboard, sharePlace } from '../utils/sharing';
 import { useUserProfile } from '../utils/userProfile';
 import { CategoryBadge } from './CategoryBadge';
@@ -68,6 +71,7 @@ import { GlassConfirmDialog } from './glass/GlassConfirmDialog';
 import { GlassMenu } from './glass/GlassMenu';
 import { TextMorph } from './glass/TextMorph';
 import { LiquidGlassLayer } from './glass/LiquidGlassLayer';
+import { LocationShareSheet } from './LocationShareSheet';
 
 function isValidAccessInfoDate(value: string): boolean {
   const match = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(value);
@@ -237,6 +241,9 @@ export function PlaceDetailPanel({
   const [sheetSettling, setSheetSettling] = useState(false);
   const [isPillGlass, setIsPillGlass] = useState(() => mobileSnap === 'collapsed');
   const [mobileScrolled, setMobileScrolled] = useState(false);
+  // DIST-02: vertical name card preview target and its share menu trigger
+  const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  const [nameCard, setNameCard] = useState<PlaceNameCardData | null>(null);
   const { pinnedIds, togglePin } = useUserProfile();
   const { prefs } = useAppPreferences();
   const coordDatumLabel = prefs.coordFormat === 'wgs84' ? 'WGS-84' : 'GCJ-02';
@@ -1050,6 +1057,84 @@ export function PlaceDetailPanel({
     </>
   );
 
+  // DIST-02: one share trigger, two outputs — place link or portrait name card.
+  const shareTrigger = (options: {
+    className: string;
+    icon: 'share' | 'share2';
+    size: number;
+    strokeWidth: number;
+    surface: boolean;
+    alignRight?: boolean;
+  }) => {
+    const Icon = options.icon === 'share' ? Share : Share2;
+    return (
+      <div className={`pill-dropdown-wrap share-trigger-wrap${options.alignRight ? ' is-right' : ''}`}>
+        <button
+          type="button"
+          className={options.className}
+          disabled={!place}
+          aria-label="分享地点"
+          aria-haspopup="menu"
+          aria-expanded={shareMenuOpen}
+          title="分享地点"
+          onClick={(event) => {
+            event.stopPropagation();
+            setShareMenuOpen((open) => !open);
+          }}
+        >
+          {options.surface && (
+            <span className="am-detail-nav-surface" data-glass-tier="dew" aria-hidden="true" />
+          )}
+          <Icon size={options.size} strokeWidth={options.strokeWidth} />
+        </button>
+        <GlassMenu
+          open={shareMenuOpen && Boolean(place)}
+          className={`inline-menu share-trigger-menu${options.alignRight ? ' align-right' : ''}`}
+        >
+          <button
+            type="button"
+            className="inline-menu-item"
+            onClick={() => {
+              setShareMenuOpen(false);
+              if (!place) return;
+              void sharePlace(place).then((result) => {
+                if (!result) return;
+                glassHaptics.confirm();
+                onCopySuccess(result);
+              });
+            }}
+          >
+            <Link2 size={14} strokeWidth={2} />
+            <span>分享地点链接</span>
+          </button>
+          <button
+            type="button"
+            className="inline-menu-item"
+            onClick={() => {
+              setShareMenuOpen(false);
+              if (!place) return;
+              glassHaptics.selection();
+              setNameCard(placeNameCardDataFromPlace(place));
+            }}
+          >
+            <IdCard size={14} strokeWidth={2} />
+            <span>生成竖版名片卡</span>
+          </button>
+        </GlassMenu>
+      </div>
+    );
+  };
+
+  const nameCardSheet = (
+    <LocationShareSheet
+      isMobile={isMobile}
+      data={null}
+      place={nameCard}
+      onNotify={(message) => onCopySuccess(message)}
+      onClose={() => setNameCard(null)}
+    />
+  );
+
   // ---------------- MOBILE PLACE DETAIL BOTTOM SHEET ----------------
   if (isMobile) {
     const distanceFromUser =
@@ -1124,24 +1209,13 @@ export function PlaceDetailPanel({
             {isPillGlass && <LiquidGlassLayer tier="prism" sharedScene />}
             <div className="am-grabber-bar" aria-hidden="true" />
             <div className="am-detail-nav-bar">
-              <button
-                type="button"
-                className="am-detail-nav-btn"
-                disabled={!place}
-                aria-label="分享地点"
-                onClick={() => {
-                  if (!place) return;
-                  void sharePlace(place).then((result) => {
-                    if (result) {
-                      glassHaptics.confirm();
-                      onCopySuccess(result);
-                    }
-                  });
-                }}
-              >
-                <span className="am-detail-nav-surface" data-glass-tier="dew" aria-hidden="true" />
-                <Share size={17} strokeWidth={2} />
-              </button>
+              {shareTrigger({
+                className: 'am-detail-nav-btn',
+                icon: 'share',
+                size: 17,
+                strokeWidth: 2,
+                surface: true,
+              })}
 
               <div className="am-detail-title-center">
                 <h2>{place?.name || '载入中…'}</h2>
@@ -1693,6 +1767,7 @@ export function PlaceDetailPanel({
 
         </motion.aside>
         {deleteModal}
+        {nameCardSheet}
       </>
     );
   }
@@ -1705,24 +1780,15 @@ export function PlaceDetailPanel({
           <div className="detail-head-top">
             <h2 className="detail-name">{place?.name || '载入中…'}</h2>
             <div className="detail-head-actions">
-              {place && (
-                <button
-                  type="button"
-                  className="ya-icon-btn"
-                  aria-label="分享地点"
-                  title="分享地点"
-                  onClick={() => {
-                    void sharePlace(place).then((result) => {
-                      if (result) {
-                        glassHaptics.confirm();
-                        onCopySuccess(result);
-                      }
-                    });
-                  }}
-                >
-                  <Share2 size={16} strokeWidth={1.75} />
-                </button>
-              )}
+              {place &&
+                shareTrigger({
+                  className: 'ya-icon-btn',
+                  icon: 'share2',
+                  size: 16,
+                  strokeWidth: 1.75,
+                  surface: false,
+                  alignRight: true,
+                })}
               <button
                 type="button"
                 className="ya-icon-btn"
@@ -1775,6 +1841,7 @@ export function PlaceDetailPanel({
         )}
       </aside>
       {deleteModal}
+      {nameCardSheet}
     </>
   );
 }

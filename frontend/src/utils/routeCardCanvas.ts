@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { APP_NAME, type RouteMode } from '../api/types';
 import { formatRouteExportLeg, type RouteExportData, type RouteExportPoint } from './routeExport';
 
@@ -957,6 +958,268 @@ export async function renderRouteCardCanvas(
   ctx.fillText(footerRight, CONTENT_X + CONTENT_W - frW, layout.footerY);
 
   return canvas;
+}
+
+/* ==================== Completion memorial card (LOOP-03) ==================== */
+
+/** Logical finish-card size; rendered at 2x so the shared image is 1080 x 1620. */
+export const FINISH_CARD_WIDTH = 540;
+export const FINISH_CARD_HEIGHT = 810;
+const FINISH_CARD_SCALE = 2;
+
+/**
+ * Share-safe view model of a completed route. Composed without any canvas so the
+ * completion copy and its coordinate redaction can be verified in unit tests.
+ */
+export interface RouteFinishCardModel {
+  title: string;
+  modeLabel: string;
+  /** Completion date as `YYYY-MM-DD`. */
+  finishedOnLabel: string;
+  stopNames: string[];
+  stopCountLabel: string;
+  durationText: string | null;
+  distanceText: string | null;
+  /** True when precise coordinates and map links were removed from the copy. */
+  redacted: boolean;
+}
+
+export function formatFinishDate(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/**
+ * Build the completion card copy. Precise coordinates and map links are hidden by
+ * default, so the card is safe to post publicly without touching the switch.
+ */
+export function composeRouteFinishCardModel(
+  data: RouteExportData,
+  options: { hideExactCoordinates?: boolean; finishedAt?: Date } = {},
+): RouteFinishCardModel {
+  const hideExactCoordinates = options.hideExactCoordinates ?? true;
+  const shareData = hideExactCoordinates ? redactRouteShareData(data) : data;
+  const stopNames = shareData.stops.map((stop) => stop.name);
+  return {
+    title: shareData.title,
+    modeLabel: shareData.modeLabel,
+    finishedOnLabel: formatFinishDate(options.finishedAt ?? new Date()),
+    stopNames,
+    stopCountLabel: `${stopNames.length} 站`,
+    durationText: shareData.summary?.durationText ?? null,
+    distanceText: shareData.summary?.distanceText ?? null,
+    redacted: hideExactCoordinates,
+  };
+}
+
+function truncateToWidth(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let out = '';
+  for (const char of Array.from(text)) {
+    if (ctx.measureText(`${out}${char}…`).width > maxWidth) break;
+    out += char;
+  }
+  return out ? `${out}…` : '…';
+}
+
+function fitFontSize(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  sizes: number[],
+  family: 'ui' | 'mono' = 'ui',
+): number {
+  for (const size of sizes) {
+    setFont(ctx, 700, size, family);
+    if (ctx.measureText(text).width <= maxWidth) return size;
+  }
+  return sizes[sizes.length - 1];
+}
+
+export async function renderRouteFinishCardCanvas(
+  route: RouteExportData,
+  options: {
+    theme?: RouteCardTheme;
+    hideExactCoordinates?: boolean;
+    finishedAt?: Date;
+  } = {},
+): Promise<HTMLCanvasElement> {
+  const theme = options.theme ?? getActiveCardTheme();
+  const model = composeRouteFinishCardModel(route, options);
+  const shareData = options.hideExactCoordinates === false ? route : redactRouteShareData(route);
+  await ensureCardFontsLoaded(shareData);
+
+  const palette = PALETTES[theme];
+  const canvas = document.createElement('canvas');
+  canvas.width = FINISH_CARD_WIDTH * FINISH_CARD_SCALE;
+  canvas.height = FINISH_CARD_HEIGHT * FINISH_CARD_SCALE;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Unable to initialize finish card context');
+  ctx.scale(FINISH_CARD_SCALE, FINISH_CARD_SCALE);
+  ctx.textBaseline = 'top';
+
+  const outerPad = 24;
+  const cardW = FINISH_CARD_WIDTH - outerPad * 2;
+  const cardH = FINISH_CARD_HEIGHT - outerPad * 2;
+  const pad = 28;
+  const contentX = outerPad + pad;
+  const contentW = cardW - pad * 2;
+
+  // 1. Base plane + the same two soft washes the itinerary card uses
+  ctx.fillStyle = palette.bgBase;
+  ctx.fillRect(0, 0, FINISH_CARD_WIDTH, FINISH_CARD_HEIGHT);
+
+  const topRightWash = ctx.createRadialGradient(
+    FINISH_CARD_WIDTH * 0.86,
+    -FINISH_CARD_HEIGHT * 0.04,
+    0,
+    FINISH_CARD_WIDTH * 0.86,
+    -FINISH_CARD_HEIGHT * 0.04,
+    FINISH_CARD_WIDTH * 0.85,
+  );
+  topRightWash.addColorStop(0, palette.washPrimary);
+  topRightWash.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = topRightWash;
+  ctx.fillRect(0, 0, FINISH_CARD_WIDTH, FINISH_CARD_HEIGHT);
+
+  const bottomLeftWash = ctx.createRadialGradient(
+    FINISH_CARD_WIDTH * 0.05,
+    FINISH_CARD_HEIGHT * 1.02,
+    0,
+    FINISH_CARD_WIDTH * 0.05,
+    FINISH_CARD_HEIGHT * 1.02,
+    FINISH_CARD_WIDTH * 0.72,
+  );
+  bottomLeftWash.addColorStop(0, palette.washEmber);
+  bottomLeftWash.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = bottomLeftWash;
+  ctx.fillRect(0, 0, FINISH_CARD_WIDTH, FINISH_CARD_HEIGHT);
+
+  drawRaisedRect(ctx, outerPad, outerPad, cardW, cardH, 28, palette.bgSurface, palette);
+
+  let cursor = outerPad + pad;
+
+  // 2. Route title
+  setFont(ctx, 700, 26, 'ui');
+  const titleLines = wrapText(ctx, model.title, contentW).slice(0, 2);
+  ctx.fillStyle = palette.ink1;
+  for (const line of titleLines) {
+    ctx.fillText(line, contentX, cursor);
+    cursor += 34;
+  }
+
+  // 3. Mode + completion date
+  cursor += 8;
+  setFont(ctx, 500, 12.5, 'ui');
+  ctx.fillStyle = palette.ink3;
+  ctx.fillText(`${model.modeLabel} · 完赛于 ${model.finishedOnLabel}`, contentX, cursor);
+  cursor += 22 + 18;
+
+  // 4. Three restrained metrics
+  const statH = 78;
+  drawInsetRect(ctx, contentX, cursor, contentW, statH, 18, palette.bgSunken, palette);
+  const metrics: Array<{ label: string; value: string; mono: boolean }> = [
+    { label: '站点', value: model.stopCountLabel, mono: true },
+    { label: '全程距离', value: model.distanceText ?? '未记录', mono: true },
+    { label: '预计用时', value: model.durationText ?? '未记录', mono: false },
+  ];
+  const metricGap = 14;
+  const metricW = (contentW - 36 - metricGap * 2) / 3;
+  metrics.forEach((metric, index) => {
+    const x = contentX + 18 + index * (metricW + metricGap);
+    setFont(ctx, 500, 11, 'ui');
+    ctx.fillStyle = palette.ink3;
+    ctx.fillText(metric.label, x, cursor + 16);
+    const size = fitFontSize(ctx, metric.value, metricW, [19, 17, 15, 13], metric.mono ? 'mono' : 'ui');
+    setFont(ctx, 700, size, metric.mono ? 'mono' : 'ui');
+    ctx.fillStyle = palette.ink1;
+    ctx.fillText(truncateToWidth(ctx, metric.value, metricW), x, cursor + 36);
+  });
+  cursor += statH + 20;
+
+  // 5. Stop list well, sized to absorb the remaining height
+  const footerTextY = outerPad + cardH - pad - 14;
+  const wellBottom = footerTextY - 18;
+  const wellH = Math.max(120, wellBottom - cursor);
+  drawInsetRect(ctx, contentX, cursor, contentW, wellH, 18, palette.bgSunken, palette);
+
+  const rowPadX = 18;
+  const rowMaxW = contentW - rowPadX * 2 - 18;
+  const names = model.stopNames.slice(0, 16);
+  if (names.length === 0) {
+    setFont(ctx, 500, 13, 'ui');
+    ctx.fillStyle = palette.ink3;
+    ctx.fillText('这条路线的站点已从地点库移除', contentX + rowPadX, cursor + 20);
+  } else {
+    const rowHeight = Math.min(34, Math.max(22, (wellH - 32) / names.length));
+    const blockH = rowHeight * names.length;
+    let rowY = cursor + Math.max(16, (wellH - blockH) / 2) + rowHeight / 2;
+    ctx.textBaseline = 'middle';
+    for (const name of names) {
+      ctx.save();
+      ctx.fillStyle = palette.primary500;
+      ctx.beginPath();
+      ctx.arc(contentX + rowPadX + 3, rowY, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      setFont(ctx, 500, 14, 'ui');
+      ctx.fillStyle = palette.ink1;
+      ctx.fillText(truncateToWidth(ctx, name, rowMaxW), contentX + rowPadX + 16, rowY);
+      rowY += rowHeight;
+    }
+    ctx.textBaseline = 'top';
+  }
+
+  // 6. Quiet footer: completion state on the left, brand mark on the right
+  setFont(ctx, 600, 11.5, 'ui');
+  ctx.fillStyle = palette.primary700;
+  ctx.fillText('全程完赛', contentX, footerTextY);
+  setFont(ctx, 400, 11.5, 'ui');
+  ctx.fillStyle = palette.ink3;
+  const brandW = ctx.measureText(APP_NAME).width;
+  ctx.fillText(APP_NAME, contentX + contentW - brandW, footerTextY);
+
+  return canvas;
+}
+
+export async function renderRouteFinishCardBlob(
+  route: RouteExportData,
+  options: {
+    format?: RouteCardFormat;
+    theme?: RouteCardTheme;
+    hideExactCoordinates?: boolean;
+    finishedAt?: Date;
+  } = {},
+): Promise<{ blob: Blob; width: number; height: number }> {
+  const format = options.format ?? 'png';
+  const canvas = await renderRouteFinishCardCanvas(route, options);
+  const mimeType = format === 'jpg' ? 'image/jpeg' : 'image/png';
+  const quality = format === 'jpg' ? 0.92 : undefined;
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (result) => {
+        if (result) resolve(result);
+        else reject(new Error('无法导出完赛纪念卡'));
+      },
+      mimeType,
+      quality,
+    );
+  });
+
+  return { blob, width: canvas.width, height: canvas.height };
+}
+
+export function buildRouteFinishCardFileName(
+  data: RouteExportData,
+  ext: RouteCardFormat,
+): string {
+  const cleaned = data.title
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 32);
+  return `${cleaned || '路线'}-完赛纪念卡.${ext}`;
 }
 
 export async function renderRouteCardBlob(

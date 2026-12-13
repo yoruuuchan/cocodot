@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   animate,
@@ -18,6 +19,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Flag,
+  FolderPlus,
   Footprints,
   List,
   MapPin,
@@ -78,8 +80,17 @@ import { LiquidGlassLayer } from '../glass/LiquidGlassLayer';
 import { TextMorph } from '../glass/TextMorph';
 import { OrderedRouteStops } from './OrderedRouteStops';
 import { RouteExportSheet } from './RouteExportSheet';
+import { RouteFinishSheet } from './RouteFinishSheet';
 import { RoutePointPicker } from './RoutePointPicker';
 import { RouteResults } from './RouteResults';
+import {
+  isRouteFullyCheckedIn,
+  mergeEphemeralRoutePath,
+  routeCollectionDraft,
+  stripEphemeralFieldsDeep,
+  stripPlanGeometry,
+} from './routeFlow';
+import '../../styles/v13-cards-polish.css';
 
 export type MobileRouteSnap = 'collapsed' | 'half' | 'expanded';
 
@@ -147,6 +158,8 @@ interface Props {
   onExportSavedRoute: (id: string, name: string) => Promise<void>;
   onSavedRouteUpdated?: (route: RouteDetail) => void;
   onSavedRouteDeleted?: (routeId: string) => void;
+  /** LOOP-04: receives the collection created from a saved route. */
+  onCollectionSaved?: (collection: PlaceCollection) => void;
   registerBackHandler?: (handler: (() => boolean) | null) => void;
   onClose: () => void;
 }
@@ -324,6 +337,7 @@ export function RoutePanel({
   onExportSavedRoute,
   onSavedRouteUpdated,
   onSavedRouteDeleted,
+  onCollectionSaved,
   registerBackHandler,
   onClose,
 }: Props) {
@@ -366,6 +380,11 @@ export function RoutePanel({
   } | null>(null);
   const [error, setError] = useState('');
   const [suggestedStops, setSuggestedStops] = useState<RouteLocation[] | null>(null);
+  // LOOP-03: gentle "also mark as visited?" sync bar after checking a stop in
+  const [visitedPrompt, setVisitedPrompt] = useState<{ placeId: string; name: string } | null>(null);
+  const [visitedOverrides, setVisitedOverrides] = useState<ReadonlySet<string>>(() => new Set());
+  const [finishOpen, setFinishOpen] = useState(false);
+  const finishCardShownRef = useRef<string | null>(null);
   // Mobile 3-stop continuous liquid-glass sheet state
   const [viewportH, setViewportH] = useState(() =>
     typeof window !== 'undefined' ? window.innerHeight : 844,
@@ -550,6 +569,7 @@ export function RoutePanel({
     setRetrying(null);
     setError('');
     setSuggestedStops(null);
+    setVisitedPrompt(null);
   }, []);
 
   const calculate = useCallback(
@@ -586,6 +606,8 @@ export function RoutePanel({
         const result = await api.getSavedRoute(id);
         if (!mounted.current) return;
         autoFittedKeyRef.current = null;
+        // A route that was already finished keeps its card behind the explicit entry.
+        if (isRouteFullyCheckedIn(result)) finishCardShownRef.current = result.id;
         setTrip(result);
         setView('trip');
         void calculate(result.draft);
@@ -668,8 +690,10 @@ export function RoutePanel({
   }, [view, trip, editor.stops, placeMetaById, basket.items]);
 
   const liveExportData = useMemo<RouteExportData | null>(() => {
+    // AMap 3.5 / 7.3: live route geometry never reaches an export payload.
+    const exportPlan = stripPlanGeometry(plan);
     if (view === 'trip' && trip) {
-      return buildRouteExportData(routeExportSourceFromDetail(trip, plan));
+      return buildRouteExportData(routeExportSourceFromDetail(trip, exportPlan));
     }
     if (view === 'edit') {
       return buildRouteExportData({
@@ -679,7 +703,7 @@ export function RoutePanel({
         stops: editor.stops,
         endKind: editor.endKind,
         destination: editor.destination,
-        plan,
+        plan: exportPlan,
       });
     }
     return null;
@@ -694,29 +718,53 @@ export function RoutePanel({
       onClose={onCloseExport}
     />
   );
+  const routeFinishSheet = (
+    <RouteFinishSheet
+      isMobile={isMobile}
+      open={finishOpen && view === 'trip'}
+      data={liveExportData}
+      onNotify={onNotify}
+      onClose={() => setFinishOpen(false)}
+    />
+  );
+
+  // LOOP-03: open the completion memorial card once a saved route is fully checked in.
+  const routeFullyCheckedIn = view === 'trip' && isRouteFullyCheckedIn(trip);
+  useEffect(() => {
+    if (!routeFullyCheckedIn || !trip) return;
+    if (finishCardShownRef.current === trip.id) return;
+    finishCardShownRef.current = trip.id;
+    glassHaptics.confirm();
+    setFinishOpen(true);
+  }, [routeFullyCheckedIn, trip]);
 
   // Build active map overlay from current edit/trip state
   const activeOverlay = useMemo<MapRouteOverlay | null>(() => {
     if (view === 'saved') return null;
-    if (view === 'trip' && trip) {
-      return buildOverlayFromPoints({
-        mode: trip.draft.mode,
-        origin: trip.origin,
-        stops: trip.stops,
-        endKind: trip.draft.endKind,
-        destination: trip.draft.endKind === 'custom' ? trip.destination : null,
-        completedIds: completed,
-        nextIndex,
-      });
-    }
-    return buildOverlayFromPoints({
-      mode: editor.mode,
-      origin: editor.origin,
-      stops: editor.stops,
-      endKind: editor.endKind,
-      destination: editor.destination,
-    });
-  }, [view, trip, completed, nextIndex, editor]);
+    const base =
+      view === 'trip' && trip
+        ? buildOverlayFromPoints({
+            mode: trip.draft.mode,
+            origin: trip.origin,
+            stops: trip.stops,
+            endKind: trip.draft.endKind,
+            destination: trip.draft.endKind === 'custom' ? trip.destination : null,
+            completedIds: completed,
+            nextIndex,
+          })
+        : buildOverlayFromPoints({
+            mode: editor.mode,
+            origin: editor.origin,
+            stops: editor.stops,
+            endKind: editor.endKind,
+            destination: editor.destination,
+          });
+    if (!base) return null;
+    // OPT-05: feed the live AMap polylines of this session to the map canvas.
+    // Session-only render state — stripped before every save/export boundary below.
+    const ephemeralPath = mergeEphemeralRoutePath(plan);
+    return ephemeralPath ? { ...base, ephemeralPathGcj02: ephemeralPath } : base;
+  }, [view, trip, completed, nextIndex, editor, plan]);
 
   // Sync overlay to map
   useEffect(() => {
@@ -810,7 +858,11 @@ export function RoutePanel({
     setBusy(true);
     setError('');
     try {
-      const result = await api.saveRoute({ name: editor.name.trim(), draft }, editor.id);
+      // AMap 3.5 / 7.3: nothing ephemeral may reach local storage or the backend.
+      const result = await api.saveRoute(
+        { name: editor.name.trim(), draft: stripEphemeralFieldsDeep(draft) },
+        editor.id,
+      );
       if (!mounted.current) return;
       setTrip(result);
       setView('trip');
@@ -876,8 +928,17 @@ export function RoutePanel({
         setTrip(updated);
         onSavedRouteUpdated?.(updated);
         setNavigationFallback(null);
-        if (checked) glassHaptics.confirm();
-        else glassHaptics.selection();
+        if (checked) {
+          const meta = placeMetaById.get(id);
+          const alreadyVisited = meta?.status === 'visited' || visitedOverrides.has(id);
+          setVisitedPrompt(
+            alreadyVisited ? null : { placeId: id, name: meta?.name ?? '这个地点' },
+          );
+          glassHaptics.confirm();
+        } else {
+          setVisitedPrompt(null);
+          glassHaptics.selection();
+        }
       } catch (failure) {
         if (mounted.current) {
           glassHaptics.reject();
@@ -890,6 +951,47 @@ export function RoutePanel({
     const nextTask = progressQueueRef.current.then(run, run);
     progressQueueRef.current = nextTask;
     await nextTask;
+  }
+
+  /** LOOP-03: one-tap follow-up that also marks the checked-in stop as visited. */
+  async function confirmVisited() {
+    if (!visitedPrompt) return;
+    const target = visitedPrompt;
+    setVisitedPrompt(null);
+    try {
+      await api.updatePlace(target.placeId, { status: 'visited' });
+      if (mounted.current) {
+        setVisitedOverrides((current) => new Set(current).add(target.placeId));
+      }
+      glassHaptics.confirm();
+      onNotify?.(`已把「${target.name}」标记为去过`, 'ok');
+    } catch (failure) {
+      glassHaptics.reject();
+      onNotify?.(getFriendlyErrorMessage(failure, '无法更新地点状态'), 'error');
+    }
+  }
+
+  /** LOOP-04: save the planned or saved route as a place collection in one tap. */
+  async function saveAsCollection() {
+    if (!trip || busy) return;
+    const draftCollection = routeCollectionDraft(trip.name, trip);
+    if (draftCollection.placeIds.length === 0) {
+      onNotify?.('这条路线里没有可存成合集的地点', 'info');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const saved = await api.saveCollection(draftCollection);
+      onCollectionSaved?.(saved);
+      glassHaptics.confirm();
+      onNotify?.(`已把「${trip.name}」存成合集`, 'ok');
+    } catch (failure) {
+      glassHaptics.reject();
+      onNotify?.(getFriendlyErrorMessage(failure, '无法保存合集'), 'error');
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
   }
 
   function openNavigation(origin: RouteLocation) {
@@ -1706,6 +1808,15 @@ export function RoutePanel({
                 <List size={14} strokeWidth={2} />
                 <span>全部路线</span>
               </button>
+              <button
+                type="button"
+                className="am-route-pill-btn subtle"
+                onClick={() => void saveAsCollection()}
+                disabled={busy || trip.stops.length === 0}
+              >
+                <FolderPlus size={14} strokeWidth={2} />
+                <span>存成合集</span>
+              </button>
             </div>
           )}
 
@@ -1816,6 +1927,31 @@ export function RoutePanel({
             </div>
           </section>
 
+          {/* LOOP-03: gentle one-tap follow-up after checking a stop in */}
+          {visitedPrompt && (
+            <div className="v13-visited-sync" role="status">
+              <span className="v13-visited-sync-copy">
+                顺便把「{visitedPrompt.name}」标记为已去过？
+              </span>
+              <span className="v13-visited-sync-actions">
+                <button
+                  type="button"
+                  className="v13-visited-sync-primary"
+                  onClick={() => void confirmVisited()}
+                >
+                  标记已去过
+                </button>
+                <button
+                  type="button"
+                  className="v13-visited-sync-dismiss"
+                  onClick={() => setVisitedPrompt(null)}
+                >
+                  先不用
+                </button>
+              </span>
+            </div>
+          )}
+
           {/* 2. Primary 48px Action CTA directly below Journey Card (matches edit view) */}
           {nextPlace ? (
             <button
@@ -1835,6 +1971,18 @@ export function RoutePanel({
                   ? '这条路线的所有站点都已打卡完成'
                   : '路线里的地点均已删除，可编辑替换站点'}
               </span>
+              {routeFullyCheckedIn && (
+                <button
+                  type="button"
+                  className="v13-finish-entry"
+                  onClick={() => {
+                    glassHaptics.selection();
+                    setFinishOpen(true);
+                  }}
+                >
+                  完赛纪念卡
+                </button>
+              )}
             </div>
           )}
 
@@ -2056,6 +2204,16 @@ export function RoutePanel({
                   >
                     <Maximize2 size={18} strokeWidth={2} />
                   </button>
+                  <button
+                    type="button"
+                    className="am-dock-icon-btn"
+                    disabled={busy || trip.stops.length === 0}
+                    onClick={() => void saveAsCollection()}
+                    title="存成合集"
+                    aria-label="把这条路线存成合集"
+                  >
+                    <FolderPlus size={18} strokeWidth={2} />
+                  </button>
                 </div>
               ) : (
                 <div className="am-glass-action-pill single" data-glass-host="">
@@ -2078,6 +2236,8 @@ export function RoutePanel({
         {deleteConfirmModal}
 
         {routeExportSheet}
+
+        {routeFinishSheet}
       </>
     );
   }
@@ -2153,6 +2313,8 @@ export function RoutePanel({
       {deleteConfirmModal}
 
       {routeExportSheet}
+
+      {routeFinishSheet}
     </>
   );
 }
