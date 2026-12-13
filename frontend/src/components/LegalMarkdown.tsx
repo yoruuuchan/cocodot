@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Fragment, useMemo } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { GITHUB_REPO_URL } from '../api/types';

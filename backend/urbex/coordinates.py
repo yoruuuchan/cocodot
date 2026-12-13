@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 from math import asin, cos, radians, sin, sqrt
 
 from coordTransform import gcj02_to_wgs84, wgs84_to_gcj02

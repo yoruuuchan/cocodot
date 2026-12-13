@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Capacitor } from '@capacitor/core';
 
 export type PreferredMapEngine = 'auto' | 'open' | 'amap';

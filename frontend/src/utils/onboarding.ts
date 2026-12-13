@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 export const ONBOARDING_STORAGE_KEY = 'cocodot-onboarding-v1';
 export const ONBOARDING_DELAY_MS = 450;
 

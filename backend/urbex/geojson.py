@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 import sqlite3
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4

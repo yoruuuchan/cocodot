@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 import json
 from io import BytesIO
 from zipfile import ZipFile

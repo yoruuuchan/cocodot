@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { getSunPosition, getSunTimes, type SunLightPhase, type SunTimes } from '../../utils/sunCompass';
 
 export const SUN_CLOCK_MAX = 1439;

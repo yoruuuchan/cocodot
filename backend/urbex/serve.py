@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 import argparse
 from ipaddress import ip_address
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { useCallback, useEffect, useState } from 'react';
 
 const PINNED_KEY = 'urbex-pinned-places-v1';

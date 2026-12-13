@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // QR Model 2, version 4-M: 33 modules, two 32-byte data blocks and 18 parity bytes per block.
 // This fixed size fits the public Release URL with room to spare.
 const SIZE = 33;

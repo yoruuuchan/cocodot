@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { GeoFeature, GeoGeometry, GeoPosition } from './geoParsers';
 import { normalizeGeoJsonGeometry, sanitizeGeoText } from './geoParsers';
 import type { CustomTileSourceDraft } from './overlaySources';

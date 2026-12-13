@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 from datetime import date
 from enum import StrEnum
 from typing import Annotated, Literal

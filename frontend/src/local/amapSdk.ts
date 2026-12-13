@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { AmapSdk } from '../api/types';
 import { loadLocalAmapConfig } from './amapKeys';
 

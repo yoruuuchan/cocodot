@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { Capacitor } from '@capacitor/core';
 import { Geolocation, type PermissionStatus, type PositionOptions } from '@capacitor/geolocation';
 import type { Wgs84 } from '../api/types';

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 import hashlib
 from io import BytesIO
 from uuid import UUID, uuid4

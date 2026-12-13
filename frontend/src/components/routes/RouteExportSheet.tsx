@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Download, FileText, Image as ImageIcon, Share2 } from 'lucide-react';
 import {

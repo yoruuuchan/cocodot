@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { CapacitorHttp } from '@capacitor/core';
 import JSZip from 'jszip';
 import type {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { CoordinateInput, PlaceSummary, RouteLocation, RouteMode } from '../api/types';
 import { gcj02ToWgs84 } from '../local/coords';
 import type { NavAppPreference } from './appPreferences';

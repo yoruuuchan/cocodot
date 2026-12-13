@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 import json
 from datetime import UTC, datetime, timedelta
 from io import BytesIO

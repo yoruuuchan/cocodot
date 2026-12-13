@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { isValidWgs84 } from '../../local/coords';
 
 export interface WgsPoint {

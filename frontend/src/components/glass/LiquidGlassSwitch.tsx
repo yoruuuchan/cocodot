@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // Adapted from 9und30/glassy-liquid (MIT).
 // https://github.com/9und30/glassy-liquid
 // Copyright (c) 2026 thirtynine (MIT) — Adapted by CocoDot

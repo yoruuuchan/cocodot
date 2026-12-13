@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { AirspaceBoundsWgs84 } from '../../local/officialAirspace';
 import { gcj02ToWgs84, isValidWgs84, wgs84ToGcj02 } from '../../local/coords';
 import type { GeoGeometry, GeoJsonFeatureCollection, GeoPosition } from '../../local/geoParsers';

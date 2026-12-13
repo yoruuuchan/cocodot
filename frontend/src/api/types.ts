@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { components } from '../../../contracts/api';
 
 export type AccessStatus = components['schemas']['AccessStatus'];

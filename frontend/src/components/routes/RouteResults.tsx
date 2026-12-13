@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { AlertTriangle, Clock, RotateCcw } from 'lucide-react';
 import { getRouteIssueMessage } from '../../api/client';
 import type { RoutePlan } from '../../api/types';

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Persistent storage + backup hygiene for NEW-06 / NEW-08.
  *

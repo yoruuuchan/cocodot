@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 import math
 from collections import OrderedDict, deque
 from threading import Lock

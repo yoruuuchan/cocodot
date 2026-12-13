@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { fpvHaptics } from '../../utils/glassHaptics';

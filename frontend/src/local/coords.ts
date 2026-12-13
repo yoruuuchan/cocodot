@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { CoordinateInput, Gcj02, Wgs84 } from '../api/types';
 import { wgs84ToGcj02Display } from '../utils/format';
 

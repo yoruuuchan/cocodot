@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useRef } from 'react';
 import type { PluginListenerHandle } from '@capacitor/core';
 import type { CoordinateInput, Wgs84 } from '../api/types';

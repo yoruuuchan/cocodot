@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { LinkItem } from '../api/types';
 
 export const ALLOWED_EXTERNAL_URL_PROTOCOLS = new Set(['http:', 'https:']);

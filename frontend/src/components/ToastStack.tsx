@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { AnimatePresence, motion } from 'motion/react';
 import { RotateCcw, X } from 'lucide-react';
 import { GLASS_SPRING } from '../utils/glassOptics';

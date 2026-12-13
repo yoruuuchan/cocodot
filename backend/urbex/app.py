@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 from uuid import UUID

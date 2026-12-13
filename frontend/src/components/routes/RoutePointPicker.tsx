@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useRef, useState } from 'react';
 import { Bookmark, Compass, Crosshair, MapPin, Search, X } from 'lucide-react';
 import { api, getFriendlyErrorMessage, isLocationSettingsError } from '../../api/client';

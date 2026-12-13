@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { addProtocol, type ExpressionSpecification, type GeoJSONSource, type Map as LibreMap } from 'maplibre-gl';
 import type { CustomTileSource } from '../../local/overlaySources';
 import {

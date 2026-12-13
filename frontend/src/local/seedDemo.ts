@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { AccessStatus, LinkItem, PlaceStatus } from '../api/types';
 
 export interface DemoSeedPlace {

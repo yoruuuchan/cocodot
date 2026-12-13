@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 from enum import StrEnum
 
 from fastapi import HTTPException, Request

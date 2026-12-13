@@ -62,9 +62,12 @@ EXCLUDED_DIR_NAMES = {
     "demo",
 }
 
-# Repo-relative path fragments holding code that was not written for this project.
+# Repo-relative path fragments holding code that was not written for this project
+# or generated from OpenAPI schemas.
 EXCLUDED_PATH_FRAGMENTS = (
     "components/liquid-glass/",
+    "frontend/src/utils/liquidGlass.ts/",
+    "contracts/api.d.ts/",
     "frontend/public/",
     "frontend/android/",
     "frontend/ios/",

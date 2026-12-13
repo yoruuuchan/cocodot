@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Trash2, X } from 'lucide-react';
 import type { PlaceImage } from '../api/types';

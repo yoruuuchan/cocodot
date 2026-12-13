@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // Ported from the GLASS design system (MIT), adapted from ibelick/motion-primitives (MIT).
 // https://github.com/ibelick/motion-primitives/blob/main/LICENCE.md
 // Copyright (c) 2024 ibelick

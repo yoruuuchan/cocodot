@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { motion, useMotionValue } from 'motion/react';
 import { AlertTriangle, GripVertical, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';

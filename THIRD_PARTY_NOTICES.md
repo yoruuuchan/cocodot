@@ -251,6 +251,7 @@ Package versions and license expressions come from `frontend/package-lock.json`.
 | `@jridgewell/resolve-uri` | 3.1.3 | MIT | Build / dev |
 | `@jridgewell/sourcemap-codec` | 1.6.0 | MIT | Build / dev |
 | `@jridgewell/trace-mapping` | 0.3.31 | MIT | Build / dev |
+| `@mapbox/jsonlint-lines-primitives` | 2.0.3 | MIT | Runtime tree |
 | `@mapbox/point-geometry` | 1.1.0 | ISC | Runtime tree |
 | `@mapbox/tiny-sdf` | 2.3.0 | BSD-2-Clause | Runtime tree |
 | `@mapbox/unitbezier` | 1.0.0 | BSD-2-Clause | Runtime tree |
@@ -360,6 +361,7 @@ Package versions and license expressions come from `frontend/package-lock.json`.
 | `isexe` | 2.0.0 | ISC | Build / dev |
 | `js-tokens` | 4.0.0 | MIT | Build / dev |
 | `jsesc` | 3.1.0 | MIT | Build / dev |
+| `json-stringify-pretty-compact` | 4.0.0 | MIT | Runtime tree |
 | `json5` | 2.2.3 | MIT | Build / dev |
 | `jsonfile` | 6.2.1 | MIT | Build / dev |
 | `jszip` | 3.10.2 | MIT | Runtime tree |
@@ -373,6 +375,7 @@ Package versions and license expressions come from `frontend/package-lock.json`.
 | `maplibre-gl` | 6.22.0 | BSD-3-Clause | Runtime tree |
 | `meshoptimizer` | 1.1.1 | MIT | Runtime tree |
 | `minimatch` | 11.0.11 | [BlueOak-1.0.0](https://blueoakcouncil.org/license/1.0.0) | Build / dev |
+| `minimist` | 1.2.8 | MIT | Runtime tree |
 | `minipass` | 7.1.3 | [BlueOak-1.0.0](https://blueoakcouncil.org/license/1.0.0) | Build / dev |
 | `minizlib` | 3.1.0 | MIT | Build / dev |
 | `motion` | 15.0.1 | MIT | Runtime tree |
@@ -398,12 +401,14 @@ Package versions and license expressions come from `frontend/package-lock.json`.
 | `potpack` | 2.1.0 | ISC | Runtime tree |
 | `process-nextick-args` | 2.0.1 | MIT | Runtime tree |
 | `prompts` | 2.4.2 | MIT | Build / dev |
+| `protocol-buffers-schema` | 3.6.1 | MIT | Runtime tree |
 | `quickselect` | 3.0.0 | ISC | Runtime tree |
 | `react` | 19.3.1 | MIT | Runtime tree |
 | `react-dom` | 19.3.1 | MIT | Runtime tree |
 | `react-refresh` | 0.17.0 | MIT | Build / dev |
 | `readable-stream` | 2.3.8 | MIT | Runtime tree |
 | `readable-stream` | 3.6.2 | MIT | Build / dev |
+| `require-from-string` | 2.0.2 | MIT | Runtime tree |
 | `rimraf` | 6.1.4 | [BlueOak-1.0.0](https://blueoakcouncil.org/license/1.0.0) | Build / dev |
 | `rollup` | 4.70.0 | MIT | Build / dev |
 | `safe-buffer` | 5.1.2 | MIT | Runtime tree |

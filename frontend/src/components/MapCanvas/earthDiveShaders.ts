@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 // Custom GLSL shaders for the orbital Earth-to-3D-FPV dive sequence.
 
 export const EARTH_VERT = /* glsl */ `

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Cross-worker interface contract owned by W2-A (updated per E0 Probe D findings)
  * and consumed by W2-B in AmapView.tsx.

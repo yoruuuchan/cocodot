@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 import pytest
 from fastapi.testclient import TestClient
 from urbex.app import create_app

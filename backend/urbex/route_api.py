@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
