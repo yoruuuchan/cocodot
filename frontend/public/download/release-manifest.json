@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "appName": "CocoDot",
+  "version": "1.2.0",
+  "versionCode": 3,
+  "tag": "v1.2.0",
+  "releasedAt": "2026-12-13",
+  "minAndroid": "Android 8.0 (API 26)+",
+  "license": "AGPL-3.0-only",
+  "summary": "本地优先的地点收藏、离线地图与路线规划工具。v1.2.0 已发布标准便利版；v1.3.0 起将同步提供无 GMS 纯净开源版（FOSS）与国内直连安装包。",
+  "repoUrl": "https://github.com/yoruuuchan/urbex-route",
+  "releasesUrl": "https://github.com/yoruuuchan/urbex-route/releases",
+  "releasePageUrl": "https://github.com/yoruuuchan/urbex-route/releases/tag/v1.2.0",
+  "additionalPermissionUrl": "https://github.com/yoruuuchan/urbex-route/blob/main/ADDITIONAL_PERMISSION.md",
+  "variants": [
+    {
+      "id": "gms",
+      "title": "标准便利版（GMS）",
+      "badge": "当前版本 · 推荐常规机型",
+      "tone": "success",
+      "available": true,
+      "recommended": true,
+      "description": "集成 Google Play Services 融合定位客户端库，在主流 Android 设备上定位响应更快。依据 GNU AGPL-3.0 第 7 条附加许可分发。",
+      "fileName": "cocodot-v1.2.0-gms-release.apk",
+      "sizeText": "详见 GitHub Release",
+      "downloadUrl": "https://github.com/yoruuuchan/urbex-route/releases/tag/v1.2.0",
+      "directDownload": false,
+      "ctaLabel": "前往 v1.2.0 Release 下载",
+      "sha256": null,
+      "sha256Note": "v1.2.0 安装包与校验值请以 GitHub Release 附件页为准；v1.3.0 发布后将在此提供国内直连 APK 与 64 位 SHA-256。"
+    },
+    {
+      "id": "foss",
+      "title": "纯净开源版（FOSS · 无 GMS）",
+      "badge": "v1.3.0 即将发布",
+      "tone": "frost",
+      "available": false,
+      "recommended": false,
+      "description": "完全剥离专有 Google Play Services 依赖，仅使用 AOSP 原生 LocationManager 定位，适合无谷歌框架机型与纯自由软件偏好。",
+      "fileName": "cocodot-v1.3.0-foss-release.apk",
+      "sizeText": "v1.3.0 发布后提供",
+      "downloadUrl": null,
+      "directDownload": false,
+      "ctaLabel": "v1.3.0 预告位",
+      "sha256": null,
+      "sha256Note": "v1.3.0 双风味打包发布后，将在此一键填入直连地址与 64 位 SHA-256 校验值。"
+    }
+  ]
+}
