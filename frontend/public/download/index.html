@@ -1,0 +1,1561 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>CocoDot · Android 安装包下载</title>
+    <meta
+      name="description"
+      content="CocoDot 本地优先地点收藏与路线规划工具 Android 官方直连静态下载页，提供 FOSS 无 GMS 纯净版与 GMS 便利版说明、SHA-256 校验值及 AGPL-3.0 源码链接。"
+    />
+    <link rel="icon" type="image/png" href="../icons/app-icon-glass.png" />
+    <link rel="stylesheet" href="../fonts/fonts-local.css" />
+    <link rel="stylesheet" href="../fonts/noto-sans-sc-local.css" />
+    <style>
+      /* ============================================================
+         yoru-and-akari Console Design System — Static Download Surface
+         Follows system prefers-color-scheme automatically with manual
+         akari (light) / yoru (dark) toggle. Material rule: inset > raised.
+         ============================================================ */
+      :root {
+        --font-ui: "Geist", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+        --font-mono: "Geist Mono", "Noto Sans SC", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+        --space-1: 4px;
+        --space-2: 8px;
+        --space-3: 12px;
+        --space-4: 16px;
+        --space-5: 20px;
+        --space-6: 24px;
+        --space-8: 32px;
+
+        --radius-xs: 6px;
+        --radius-sm: 9px;
+        --radius-md: 12px;
+        --radius-lg: 16px;
+        --radius-xl: 20px;
+        --radius-pill: 999px;
+
+        --dur-fast: 140ms;
+        --dur-base: 220ms;
+        --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+        /* akari (light) tokens */
+        --bg-base: #e8ecf3;
+        --bg-surface: #eff2f8;
+        --bg-elevated: #f6f8fc;
+        --bg-sunken: #dee3ec;
+        --bg-tint: #f1f4fb;
+
+        --ink-1: #0e1525;
+        --ink-2: #394560;
+        --ink-3: #6b7793;
+        --ink-4: #99a3b8;
+        --ink-on-primary: #ffffff;
+
+        --line-1: rgba(14, 21, 37, 0.06);
+        --line-2: rgba(14, 21, 37, 0.1);
+
+        --primary-100: #dce3fe;
+        --primary-500: #4f6ce8;
+        --primary-600: #3d58d4;
+        --primary-700: #2e44b0;
+
+        --ember-100: #ffe4d6;
+        --ember-500: #f06a20;
+        --ember-700: #c05015;
+
+        --frost-100: #dbf2f0;
+        --frost-500: #1ea8a0;
+        --frost-700: #188078;
+
+        --success-100: #dcf3e8;
+        --success-500: #2ba672;
+        --success-700: #1f7e58;
+
+        --warning-100: #ffe7dc;
+        --warning-500: #bb4f2e;
+        --warning-700: #9e3e20;
+
+        --neo-hi: rgba(255, 255, 255, 0.95);
+        --neo-lo: rgba(143, 158, 191, 0.45);
+        --neo-lo-soft: rgba(143, 158, 191, 0.28);
+
+        --shadow-raised: -4px -4px 12px var(--neo-hi), 4px 4px 14px var(--neo-lo-soft);
+        --shadow-lifted: -6px -6px 18px var(--neo-hi), 8px 8px 22px var(--neo-lo);
+        --shadow-inset: inset 3px 3px 6px var(--neo-lo-soft), inset -3px -3px 6px var(--neo-hi);
+        --shadow-focus: 0 0 0 3px rgba(79, 108, 232, 0.28);
+
+        --page-wash:
+          radial-gradient(120% 80% at 82% -8%, rgba(79, 108, 232, 0.08), transparent 60%),
+          radial-gradient(90% 70% at 0% 100%, rgba(240, 106, 32, 0.05), transparent 55%),
+          var(--bg-base);
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="akari"]) {
+          --bg-base: #0b1020;
+          --bg-surface: #131a2e;
+          --bg-elevated: #1b2340;
+          --bg-sunken: #080d1b;
+          --bg-tint: #182146;
+
+          --ink-1: #e6eaf6;
+          --ink-2: #a8b2cc;
+          --ink-3: #6b7691;
+          --ink-4: #4c5775;
+          --ink-on-primary: #0b1020;
+
+          --line-1: rgba(255, 255, 255, 0.06);
+          --line-2: rgba(255, 255, 255, 0.1);
+
+          --primary-100: #1f2a55;
+          --primary-500: #7a95fa;
+          --primary-600: #93a9fb;
+          --primary-700: #b4c3fc;
+
+          --ember-100: #2a1408;
+          --ember-500: #f07830;
+          --ember-700: #ff9456;
+
+          --frost-100: #0a2624;
+          --frost-500: #38c8c0;
+          --frost-700: #78e0d8;
+
+          --success-100: #143025;
+          --success-500: #3fcb94;
+          --success-700: #7ce0b6;
+
+          --warning-100: #3b241f;
+          --warning-500: #ef8766;
+          --warning-700: #ffbba4;
+
+          --neo-hi: rgba(255, 255, 255, 0.05);
+          --neo-lo: rgba(0, 0, 0, 0.55);
+          --neo-lo-soft: rgba(0, 0, 0, 0.35);
+
+          --shadow-raised: -3px -3px 10px var(--neo-hi), 5px 5px 16px var(--neo-lo-soft);
+          --shadow-lifted: -4px -4px 14px var(--neo-hi), 8px 8px 24px var(--neo-lo);
+          --shadow-inset: inset 3px 3px 7px var(--neo-lo-soft), inset -2px -2px 5px var(--neo-hi);
+          --shadow-focus: 0 0 0 3px rgba(122, 149, 250, 0.35);
+
+          --page-wash:
+            radial-gradient(120% 80% at 82% -8%, rgba(122, 149, 250, 0.11), transparent 60%),
+            radial-gradient(90% 70% at 0% 100%, rgba(240, 120, 48, 0.06), transparent 55%),
+            var(--bg-base);
+        }
+      }
+
+      :root[data-theme="yoru"] {
+        --bg-base: #0b1020;
+        --bg-surface: #131a2e;
+        --bg-elevated: #1b2340;
+        --bg-sunken: #080d1b;
+        --bg-tint: #182146;
+
+        --ink-1: #e6eaf6;
+        --ink-2: #a8b2cc;
+        --ink-3: #6b7691;
+        --ink-4: #4c5775;
+        --ink-on-primary: #0b1020;
+
+        --line-1: rgba(255, 255, 255, 0.06);
+        --line-2: rgba(255, 255, 255, 0.1);
+
+        --primary-100: #1f2a55;
+        --primary-500: #7a95fa;
+        --primary-600: #93a9fb;
+        --primary-700: #b4c3fc;
+
+        --ember-100: #2a1408;
+        --ember-500: #f07830;
+        --ember-700: #ff9456;
+
+        --frost-100: #0a2624;
+        --frost-500: #38c8c0;
+        --frost-700: #78e0d8;
+
+        --success-100: #143025;
+        --success-500: #3fcb94;
+        --success-700: #7ce0b6;
+
+        --warning-100: #3b241f;
+        --warning-500: #ef8766;
+        --warning-700: #ffbba4;
+
+        --neo-hi: rgba(255, 255, 255, 0.05);
+        --neo-lo: rgba(0, 0, 0, 0.55);
+        --neo-lo-soft: rgba(0, 0, 0, 0.35);
+
+        --shadow-raised: -3px -3px 10px var(--neo-hi), 5px 5px 16px var(--neo-lo-soft);
+        --shadow-lifted: -4px -4px 14px var(--neo-hi), 8px 8px 24px var(--neo-lo);
+        --shadow-inset: inset 3px 3px 7px var(--neo-lo-soft), inset -2px -2px 5px var(--neo-hi);
+        --shadow-focus: 0 0 0 3px rgba(122, 149, 250, 0.35);
+
+        --page-wash:
+          radial-gradient(120% 80% at 82% -8%, rgba(122, 149, 250, 0.11), transparent 60%),
+          radial-gradient(90% 70% at 0% 100%, rgba(240, 120, 48, 0.06), transparent 55%),
+          var(--bg-base);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        min-height: 100dvh;
+        font-family: var(--font-ui);
+        font-size: 14px;
+        line-height: 1.55;
+        color: var(--ink-1);
+        background: var(--page-wash);
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      button {
+        font: inherit;
+        color: inherit;
+      }
+
+      .mono {
+        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .page-shell {
+        width: 100%;
+        max-width: 820px;
+        margin: 0 auto;
+        padding: max(20px, env(safe-area-inset-top)) 18px max(40px, env(safe-area-inset-bottom));
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-5);
+      }
+
+      /* WeChat built-in browser warning banner */
+      .wechat-banner {
+        display: flex;
+        align-items: flex-start;
+        gap: var(--space-3);
+        padding: 14px 16px;
+        border-radius: var(--radius-lg);
+        background: var(--warning-100);
+        color: var(--warning-700);
+        box-shadow: var(--shadow-raised);
+      }
+
+      .wechat-banner[hidden] {
+        display: none;
+      }
+
+      .wechat-banner-icon {
+        flex-shrink: 0;
+        width: 20px;
+        height: 20px;
+        margin-top: 2px;
+        color: var(--warning-500);
+      }
+
+      .wechat-banner-body {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .wechat-banner-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--warning-700);
+      }
+
+      .wechat-banner-text {
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.5;
+        color: var(--warning-700);
+      }
+
+      /* Top bar */
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-4);
+        flex-wrap: wrap;
+      }
+
+      .brand-lockup {
+        display: flex;
+        align-items: center;
+        gap: var(--space-3);
+        min-width: 0;
+      }
+
+      .brand-icon-frame {
+        width: 52px;
+        height: 52px;
+        border-radius: 15px;
+        background: var(--bg-elevated);
+        box-shadow: var(--shadow-raised);
+        padding: 4px;
+        flex-shrink: 0;
+        display: grid;
+        place-items: center;
+      }
+
+      .brand-icon {
+        width: 100%;
+        height: 100%;
+        border-radius: 11px;
+        object-fit: cover;
+        display: block;
+      }
+
+      .brand-text {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+
+      .brand-title-row {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .brand-title {
+        margin: 0;
+        font-size: 22px;
+        font-weight: 650;
+        letter-spacing: -0.014em;
+        line-height: 1.2;
+        color: var(--ink-1);
+      }
+
+      .version-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 9px;
+        border-radius: var(--radius-pill);
+        background: var(--primary-100);
+        color: var(--primary-700);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .brand-subtitle {
+        margin: 0;
+        font-size: 13px;
+        color: var(--ink-2);
+      }
+
+      .topbar-actions {
+        display: flex;
+        align-items: center;
+        gap: var(--space-2);
+      }
+
+      .icon-btn,
+      .ghost-link {
+        height: 40px;
+        border-radius: var(--radius-md);
+        border: 0;
+        background: var(--bg-surface);
+        box-shadow: var(--shadow-raised);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        cursor: pointer;
+        color: var(--ink-2);
+        transition:
+          box-shadow var(--dur-fast) var(--ease-out),
+          transform var(--dur-fast) var(--ease-out),
+          background var(--dur-fast) var(--ease-out);
+      }
+
+      .icon-btn {
+        width: 40px;
+        padding: 0;
+      }
+
+      .ghost-link {
+        padding: 0 14px;
+        font-size: 13px;
+        font-weight: 500;
+      }
+
+      .icon-btn:hover,
+      .ghost-link:hover {
+        background: var(--bg-elevated);
+        box-shadow: var(--shadow-lifted);
+      }
+
+      .icon-btn:active,
+      .ghost-link:active {
+        box-shadow: var(--shadow-inset);
+        transform: scale(0.985);
+      }
+
+      .icon-btn:focus-visible,
+      .ghost-link:focus-visible,
+      .btn:focus-visible,
+      .copy-btn:focus-visible,
+      .nav-row:focus-visible {
+        outline: none;
+        box-shadow: var(--shadow-focus);
+      }
+
+      /* Sunken information carrier (inset > raised preference) */
+      .sunken-well {
+        background: var(--bg-sunken);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-inset);
+        padding: var(--space-4);
+      }
+
+      .release-overview {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-3);
+      }
+
+      .release-summary {
+        margin: 0;
+        font-size: 13.5px;
+        color: var(--ink-2);
+        line-height: 1.6;
+      }
+
+      .meta-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: var(--space-2) var(--space-4);
+        padding-top: var(--space-3);
+        border-top: 1px solid var(--line-1);
+      }
+
+      .meta-cell {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .meta-label {
+        font-size: 11.5px;
+        color: var(--ink-3);
+      }
+
+      .meta-value {
+        font-size: 13px;
+        font-weight: 550;
+        color: var(--ink-1);
+      }
+
+      /* Section titles */
+      .section-block {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-3);
+      }
+
+      .section-heading {
+        margin: 0;
+        padding: 0 2px;
+        font-size: 15px;
+        font-weight: 625;
+        letter-spacing: -0.008em;
+        color: var(--ink-1);
+      }
+
+      /* APK variant cards — raised operable surfaces */
+      .variant-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-4);
+      }
+
+      @media (max-width: 680px) {
+        .variant-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .variant-card {
+        background: var(--bg-surface);
+        border-radius: var(--radius-xl);
+        box-shadow: var(--shadow-raised);
+        padding: var(--space-5);
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-4);
+        transition:
+          box-shadow var(--dur-base) var(--ease-out),
+          transform var(--dur-base) var(--ease-out);
+      }
+
+      .variant-card.is-recommended {
+        background: var(--bg-elevated);
+      }
+
+      .variant-card.is-upcoming {
+        opacity: 0.88;
+      }
+
+      .variant-head {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+      }
+
+      .variant-title-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-2);
+        flex-wrap: wrap;
+      }
+
+      .variant-title {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 650;
+        letter-spacing: -0.01em;
+        color: var(--ink-1);
+      }
+
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 10px;
+        border-radius: var(--radius-pill);
+        font-size: 11.5px;
+        font-weight: 550;
+      }
+
+      .status-pill .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+      }
+
+      .status-pill[data-tone="success"] {
+        background: var(--success-100);
+        color: var(--success-700);
+      }
+
+      .status-pill[data-tone="frost"] {
+        background: var(--frost-100);
+        color: var(--frost-700);
+      }
+
+      .status-pill[data-tone="primary"] {
+        background: var(--primary-100);
+        color: var(--primary-700);
+      }
+
+      .status-pill[data-tone="ember"] {
+        background: var(--ember-100);
+        color: var(--ember-700);
+      }
+
+      .variant-desc {
+        margin: 0;
+        font-size: 13px;
+        color: var(--ink-2);
+        line-height: 1.55;
+      }
+
+      .variant-specs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 14px;
+        font-size: 12px;
+        color: var(--ink-3);
+      }
+
+      .variant-actions {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+        margin-top: auto;
+      }
+
+      .btn {
+        min-height: 44px;
+        padding: 10px 16px;
+        border: 0;
+        border-radius: var(--radius-md);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        font-size: 13.5px;
+        font-weight: 600;
+        cursor: pointer;
+        text-align: center;
+        transition:
+          box-shadow var(--dur-fast) var(--ease-out),
+          transform var(--dur-fast) var(--ease-out),
+          background var(--dur-fast) var(--ease-out);
+      }
+
+      .btn-primary {
+        background: var(--primary-500);
+        color: var(--ink-on-primary);
+        box-shadow: var(--shadow-raised);
+      }
+
+      .btn-primary:hover {
+        background: var(--primary-600);
+        box-shadow: var(--shadow-lifted);
+      }
+
+      .btn-primary:active {
+        box-shadow: var(--shadow-inset);
+        transform: scale(0.985);
+      }
+
+      .btn-disabled,
+      .btn:disabled {
+        background: var(--bg-sunken);
+        color: var(--ink-4);
+        box-shadow: none;
+        cursor: not-allowed;
+        pointer-events: none;
+      }
+
+      /* SHA-256 sunken checksum box */
+      .checksum-well {
+        background: var(--bg-sunken);
+        border-radius: var(--radius-md);
+        box-shadow: var(--shadow-inset);
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .checksum-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-2);
+      }
+
+      .checksum-label {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--ink-3);
+      }
+
+      .copy-btn {
+        min-height: 30px;
+        padding: 4px 10px;
+        border: 0;
+        border-radius: var(--radius-sm);
+        background: var(--bg-surface);
+        box-shadow: var(--shadow-raised);
+        font-size: 12px;
+        font-weight: 550;
+        color: var(--ink-2);
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        cursor: pointer;
+        transition:
+          box-shadow var(--dur-fast) var(--ease-out),
+          transform var(--dur-fast) var(--ease-out),
+          color var(--dur-fast) var(--ease-out);
+      }
+
+      .copy-btn:hover:not(:disabled) {
+        background: var(--bg-elevated);
+      }
+
+      .copy-btn:active:not(:disabled) {
+        box-shadow: var(--shadow-inset);
+        transform: scale(0.985);
+      }
+
+      .copy-btn.is-copied {
+        color: var(--success-700);
+        background: var(--success-100);
+      }
+
+      .copy-btn:disabled {
+        background: transparent;
+        box-shadow: none;
+        color: var(--ink-4);
+        cursor: not-allowed;
+      }
+
+      .checksum-value {
+        margin: 0;
+        font-size: 11.5px;
+        line-height: 1.5;
+        color: var(--ink-2);
+        word-break: break-all;
+      }
+
+      .checksum-note {
+        margin: 0;
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--ink-3);
+      }
+
+      /* Grouped rows inside sunken well (Console settings-row pattern) */
+      .row-list {
+        padding: 4px 0;
+      }
+
+      .nav-row {
+        min-height: 48px;
+        padding: 12px 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-3);
+        transition: background var(--dur-fast) var(--ease-out);
+      }
+
+      .nav-row:hover {
+        background: var(--bg-tint);
+      }
+
+      .nav-row:first-child {
+        border-top-left-radius: var(--radius-lg);
+        border-top-right-radius: var(--radius-lg);
+      }
+
+      .nav-row:last-child {
+        border-bottom-left-radius: var(--radius-lg);
+        border-bottom-right-radius: var(--radius-lg);
+      }
+
+      .row-divider {
+        height: 1px;
+        margin: 0 16px;
+        background: var(--line-1);
+      }
+
+      .nav-row-main {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+
+      .nav-row-title {
+        font-size: 13.5px;
+        font-weight: 550;
+        color: var(--ink-1);
+      }
+
+      .nav-row-sub {
+        font-size: 12px;
+        color: var(--ink-3);
+        overflow-wrap: anywhere;
+      }
+
+      .nav-row-icon {
+        flex-shrink: 0;
+        color: var(--ink-3);
+      }
+
+      /* Tips & legal prose */
+      .tips-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .tips-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        font-size: 13px;
+        color: var(--ink-2);
+        line-height: 1.55;
+      }
+
+      .tips-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--primary-500);
+        margin-top: 8px;
+        flex-shrink: 0;
+      }
+
+      .tips-dot.is-ember {
+        background: var(--ember-500);
+      }
+
+      .tips-dot.is-frost {
+        background: var(--frost-500);
+      }
+
+      .legal-footer {
+        padding: 4px 2px 0;
+        font-size: 12px;
+        line-height: 1.65;
+        color: var(--ink-3);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .legal-footer p {
+        margin: 0;
+      }
+
+      .error-banner {
+        padding: 12px 14px;
+        border-radius: var(--radius-md);
+        background: var(--warning-100);
+        color: var(--warning-700);
+        font-size: 13px;
+      }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page-shell">
+      <section
+        id="wechat-banner"
+        class="wechat-banner"
+        role="alert"
+        hidden
+      >
+        <svg
+          class="wechat-banner-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.75"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+          <path d="M12 9v4" />
+          <path d="M12 17h.01" />
+        </svg>
+        <div class="wechat-banner-body">
+          <div class="wechat-banner-title">检测到微信内置浏览器</div>
+          <p class="wechat-banner-text">
+            请点击右上角菜单选择「在浏览器中打开」后再下载，以防安装包被拦截或自动改名为
+            <span class="mono">.apk.1</span>。
+          </p>
+        </div>
+      </section>
+
+      <header class="topbar">
+        <div class="brand-lockup">
+          <div class="brand-icon-frame">
+            <img
+              class="brand-icon"
+              src="../icons/app-icon-glass.png"
+              alt="CocoDot 图标"
+              width="44"
+              height="44"
+            />
+          </div>
+          <div class="brand-text">
+            <div class="brand-title-row">
+              <h1 class="brand-title">CocoDot</h1>
+              <span id="header-version" class="version-pill mono">v1.2.0</span>
+            </div>
+            <p class="brand-subtitle">Android 安装包直连下载 · 零追踪纯静态分发</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <a class="ghost-link" href="../">
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" />
+              <line x1="9" x2="9" y1="3" y2="18" />
+              <line x1="15" x2="15" y1="6" y2="21" />
+            </svg>
+            <span>打开网页版</span>
+          </a>
+          <button
+            id="theme-toggle"
+            class="icon-btn"
+            type="button"
+            aria-label="切换浅色与深色主题"
+            title="切换浅色 / 深色主题"
+          >
+            <svg
+              id="theme-icon-sun"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2" />
+              <path d="M12 20v2" />
+              <path d="m4.93 4.93 1.41 1.41" />
+              <path d="m17.66 17.66 1.41 1.41" />
+              <path d="M2 12h2" />
+              <path d="M20 12h2" />
+              <path d="m6.34 17.66-1.41 1.41" />
+              <path d="m19.07 4.93-1.41 1.41" />
+            </svg>
+            <svg
+              id="theme-icon-moon"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              hidden
+            >
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <section class="sunken-well release-overview" aria-label="当前版本信息">
+        <p id="release-summary" class="release-summary">
+          本地优先的地点收藏、离线地图与路线规划工具。正在读取最新版本清单…
+        </p>
+        <div class="meta-grid">
+          <div class="meta-cell">
+            <span class="meta-label">当前版本</span>
+            <span id="meta-version" class="meta-value mono">v1.2.0</span>
+          </div>
+          <div class="meta-cell">
+            <span class="meta-label">更新日期</span>
+            <span id="meta-date" class="meta-value mono">2026-12-13</span>
+          </div>
+          <div class="meta-cell">
+            <span class="meta-label">系统要求</span>
+            <span id="meta-android" class="meta-value">Android 8.0 (API 26)+</span>
+          </div>
+          <div class="meta-cell">
+            <span class="meta-label">开源许可</span>
+            <span id="meta-license" class="meta-value mono">AGPL-3.0-only</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-block" aria-labelledby="variants-heading">
+        <h2 id="variants-heading" class="section-heading">选择适合你设备的安装包</h2>
+        <div id="manifest-error" class="error-banner" hidden>
+          未能读取版本清单文件，可直接前往下方 GitHub Releases 页面下载最新版本。
+        </div>
+        <div id="variant-grid" class="variant-grid"></div>
+        <noscript>
+          <div class="sunken-well">
+            当前浏览器已禁用脚本。请直接前往
+            <a href="https://github.com/yoruuuchan/urbex-route/releases" rel="noopener noreferrer">
+              GitHub Releases
+            </a>
+            获取 CocoDot 最新 Android 安装包与源码。
+          </div>
+        </noscript>
+      </section>
+
+      <section class="section-block" aria-labelledby="tips-heading">
+        <h2 id="tips-heading" class="section-heading">下载与安装提示</h2>
+        <div class="sunken-well">
+          <ul class="tips-list">
+            <li class="tips-item">
+              <span class="tips-dot is-ember" aria-hidden="true"></span>
+              <span>
+                如果在微信内打开本页，请点击右上角选择「在浏览器中打开」再下载，避免安装包被改名为
+                <span class="mono">.apk.1</span> 导致无法直接安装。
+              </span>
+            </li>
+            <li class="tips-item">
+              <span class="tips-dot" aria-hidden="true"></span>
+              <span>
+                CocoDot 采用纯静态页面分发，应用本身不申请
+                <span class="mono">REQUEST_INSTALL_PACKAGES</span> 敏感权限，减少系统安全拦截。
+              </span>
+            </li>
+            <li class="tips-item">
+              <span class="tips-dot is-frost" aria-hidden="true"></span>
+              <span>
+                升级覆盖安装前可比对卡片内的 SHA-256 校验值；如从旧版测试包切换正式签名包，请先在应用内导出 ZIP 备份。
+              </span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="section-block" aria-labelledby="source-heading">
+        <h2 id="source-heading" class="section-heading">源码仓库与许可说明</h2>
+        <div class="sunken-well row-list">
+          <a
+            id="link-release-tag"
+            class="nav-row"
+            href="https://github.com/yoruuuchan/urbex-route/releases/tag/v1.2.0"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <span class="nav-row-main">
+              <span class="nav-row-title">当前版本 GitHub Release</span>
+              <span id="link-release-tag-sub" class="nav-row-sub mono">
+                https://github.com/yoruuuchan/urbex-route/releases/tag/v1.2.0
+              </span>
+            </span>
+            <svg
+              class="nav-row-icon"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M15 3h6v6" />
+              <path d="M10 14 21 3" />
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+            </svg>
+          </a>
+          <div class="row-divider"></div>
+          <a
+            id="link-repo"
+            class="nav-row"
+            href="https://github.com/yoruuuchan/urbex-route"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <span class="nav-row-main">
+              <span class="nav-row-title">GitHub 对应源码仓库（Corresponding Source）</span>
+              <span id="link-repo-sub" class="nav-row-sub mono">
+                https://github.com/yoruuuchan/urbex-route
+              </span>
+            </span>
+            <svg
+              class="nav-row-icon"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M15 3h6v6" />
+              <path d="M10 14 21 3" />
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+            </svg>
+          </a>
+          <div class="row-divider"></div>
+          <a
+            id="link-releases"
+            class="nav-row"
+            href="https://github.com/yoruuuchan/urbex-route/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <span class="nav-row-main">
+              <span class="nav-row-title">全部历史版本（GitHub Releases）</span>
+              <span id="link-releases-sub" class="nav-row-sub mono">
+                https://github.com/yoruuuchan/urbex-route/releases
+              </span>
+            </span>
+            <svg
+              class="nav-row-icon"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M15 3h6v6" />
+              <path d="M10 14 21 3" />
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+            </svg>
+          </a>
+          <div class="row-divider"></div>
+          <a
+            id="link-additional-perm"
+            class="nav-row"
+            href="https://github.com/yoruuuchan/urbex-route/blob/main/ADDITIONAL_PERMISSION.md"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <span class="nav-row-main">
+              <span class="nav-row-title">GMS 附加许可条款（AGPL-3.0 §7）</span>
+              <span class="nav-row-sub">了解标准便利版链接 Google Play Services 定位库的许可边界</span>
+            </span>
+            <svg
+              class="nav-row-icon"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M15 3h6v6" />
+              <path d="M10 14 21 3" />
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+            </svg>
+          </a>
+        </div>
+      </section>
+
+      <footer class="legal-footer">
+        <p>
+          CocoDot 自有源码遵循 GNU Affero General Public License v3.0（AGPL-3.0-only）开源协议，第三方依赖沿用各自原始许可。
+        </p>
+        <p>
+          标准便利版（GMS）依据 AGPL-3.0 第 7 条附加许可链接 Google LLC 提供的专有 Google Play Services 定位客户端库；纯净开源版（FOSS）不包含任何专有 GMS 组件。
+        </p>
+      </footer>
+    </main>
+
+    <script>
+      (function () {
+        'use strict';
+
+        var FALLBACK_MANIFEST = {
+          version: '1.2.0',
+          tag: 'v1.2.0',
+          releasedAt: '2026-12-13',
+          minAndroid: 'Android 8.0 (API 26)+',
+          license: 'AGPL-3.0-only',
+          summary:
+            '本地优先的地点收藏、离线地图与路线规划工具。v1.2.0 已发布标准便利版；v1.3.0 起将同步提供无 GMS 纯净开源版（FOSS）。',
+          repoUrl: 'https://github.com/yoruuuchan/urbex-route',
+          releasesUrl: 'https://github.com/yoruuuchan/urbex-route/releases',
+          releasePageUrl: 'https://github.com/yoruuuchan/urbex-route/releases/tag/v1.2.0',
+          additionalPermissionUrl:
+            'https://github.com/yoruuuchan/urbex-route/blob/main/ADDITIONAL_PERMISSION.md',
+          variants: [
+            {
+              id: 'gms',
+              title: '标准便利版（GMS）',
+              badge: '当前版本 · 推荐常规机型',
+              tone: 'success',
+              available: true,
+              recommended: true,
+              description:
+                '集成 Google Play Services 融合定位客户端库，在主流 Android 设备上定位响应更快。依据 GNU AGPL-3.0 第 7 条附加许可分发。',
+              fileName: 'cocodot-v1.2.0-gms-release.apk',
+              sizeText: '详见 GitHub Release',
+              downloadUrl: 'https://github.com/yoruuuchan/urbex-route/releases/tag/v1.2.0',
+              directDownload: false,
+              ctaLabel: '前往 v1.2.0 Release 下载',
+              sha256: null,
+              sha256Note: 'v1.2.0 安装包与校验值请以 GitHub Release 附件页为准。',
+            },
+            {
+              id: 'foss',
+              title: '纯净开源版（FOSS · 无 GMS）',
+              badge: 'v1.3.0 即将发布',
+              tone: 'frost',
+              available: false,
+              recommended: false,
+              description:
+                '完全剥离专有 Google Play Services 依赖，仅使用 AOSP 原生 LocationManager 定位。',
+              fileName: 'cocodot-v1.3.0-foss-release.apk',
+              sizeText: 'v1.3.0 发布后提供',
+              downloadUrl: null,
+              directDownload: false,
+              ctaLabel: 'v1.3.0 预告位',
+              sha256: null,
+              sha256Note: 'v1.3.0 双风味打包发布后，将在此填入直连地址与 64 位 SHA-256。',
+            },
+          ],
+        };
+
+        var rootEl = document.documentElement;
+        var themeToggle = document.getElementById('theme-toggle');
+        var sunIcon = document.getElementById('theme-icon-sun');
+        var moonIcon = document.getElementById('theme-icon-moon');
+        var mediaDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+        function currentTheme() {
+          var explicit = rootEl.getAttribute('data-theme');
+          if (explicit === 'akari' || explicit === 'yoru') return explicit;
+          return mediaDark && mediaDark.matches ? 'yoru' : 'akari';
+        }
+
+        function setVisible(el, visible) {
+          if (!el) return;
+          if (visible) el.removeAttribute('hidden');
+          else el.setAttribute('hidden', '');
+        }
+
+        function syncThemeIcon() {
+          var isDark = currentTheme() === 'yoru';
+          setVisible(sunIcon, isDark);
+          setVisible(moonIcon, !isDark);
+        }
+
+        if (themeToggle) {
+          themeToggle.addEventListener('click', function () {
+            var next = currentTheme() === 'yoru' ? 'akari' : 'yoru';
+            rootEl.setAttribute('data-theme', next);
+            syncThemeIcon();
+          });
+        }
+        if (mediaDark && typeof mediaDark.addEventListener === 'function') {
+          mediaDark.addEventListener('change', syncThemeIcon);
+        }
+        syncThemeIcon();
+
+        // Detect WeChat in-app browser (or explicit ?wechat=1 preview flag)
+        var ua = navigator.userAgent || '';
+        var isWeChat = /MicroMessenger/i.test(ua) || /[?&]wechat=1(?:&|$)/.test(window.location.search);
+        var wechatBanner = document.getElementById('wechat-banner');
+        if (wechatBanner && isWeChat) {
+          wechatBanner.hidden = false;
+        }
+
+        function sanitizeUrl(url) {
+          if (typeof url !== 'string') return null;
+          var trimmed = url.trim();
+          if (!trimmed) return null;
+          if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/') || trimmed.startsWith('./') || trimmed.startsWith('../')) {
+            return trimmed;
+          }
+          return null;
+        }
+
+        function isSha256(val) {
+          return typeof val === 'string' && /^[0-9a-fA-F]{64}$/.test(val.trim());
+        }
+
+        function copyText(text) {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            return navigator.clipboard.writeText(text).then(
+              function () {
+                return true;
+              },
+              function () {
+                return fallbackCopy(text);
+              },
+            );
+          }
+          return Promise.resolve(fallbackCopy(text));
+        }
+
+        function fallbackCopy(text) {
+          try {
+            var area = document.createElement('textarea');
+            area.value = text;
+            area.setAttribute('readonly', '');
+            area.style.position = 'fixed';
+            area.style.opacity = '0';
+            document.body.appendChild(area);
+            area.select();
+            var ok = document.execCommand('copy');
+            document.body.removeChild(area);
+            return Boolean(ok);
+          } catch (_err) {
+            return false;
+          }
+        }
+
+        function createSvgIcon(kind) {
+          var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('width', kind === 'copy' || kind === 'check' ? '14' : '16');
+          svg.setAttribute('height', kind === 'copy' || kind === 'check' ? '14' : '16');
+          svg.setAttribute('viewBox', '0 0 24 24');
+          svg.setAttribute('fill', 'none');
+          svg.setAttribute('stroke', 'currentColor');
+          svg.setAttribute('stroke-width', '1.85');
+          svg.setAttribute('stroke-linecap', 'round');
+          svg.setAttribute('stroke-linejoin', 'round');
+          svg.setAttribute('aria-hidden', 'true');
+
+          if (kind === 'download') {
+            svg.innerHTML =
+              '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>' +
+              '<polyline points="7 10 12 15 17 10"/>' +
+              '<line x1="12" x2="12" y1="15" y2="3"/>';
+          } else if (kind === 'external') {
+            svg.innerHTML =
+              '<path d="M15 3h6v6"/>' +
+              '<path d="M10 14 21 3"/>' +
+              '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>';
+          } else if (kind === 'clock') {
+            svg.innerHTML =
+              '<circle cx="12" cy="12" r="10"/>' +
+              '<polyline points="12 6 12 12 16 14"/>';
+          } else if (kind === 'check') {
+            svg.innerHTML = '<polyline points="20 6 9 17 4 12"/>';
+          } else {
+            svg.innerHTML =
+              '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>' +
+              '<path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>';
+          }
+          return svg;
+        }
+
+        function setText(id, value) {
+          var el = document.getElementById(id);
+          if (el && typeof value === 'string') el.textContent = value;
+        }
+
+        function setLink(id, subId, url) {
+          var safe = sanitizeUrl(url);
+          var el = document.getElementById(id);
+          if (el && safe) el.setAttribute('href', safe);
+          if (subId && safe) setText(subId, safe);
+        }
+
+        function renderVariantCard(variant) {
+          var card = document.createElement('article');
+          card.className =
+            'variant-card' +
+            (variant.recommended ? ' is-recommended' : '') +
+            (!variant.available ? ' is-upcoming' : '');
+
+          var head = document.createElement('div');
+          head.className = 'variant-head';
+
+          var titleRow = document.createElement('div');
+          titleRow.className = 'variant-title-row';
+
+          var title = document.createElement('h3');
+          title.className = 'variant-title';
+          title.textContent = variant.title || variant.id;
+          titleRow.appendChild(title);
+
+          if (variant.badge) {
+            var pill = document.createElement('span');
+            pill.className = 'status-pill';
+            pill.setAttribute('data-tone', variant.tone || (variant.available ? 'success' : 'frost'));
+            var dot = document.createElement('span');
+            dot.className = 'dot';
+            dot.setAttribute('aria-hidden', 'true');
+            pill.appendChild(dot);
+            pill.appendChild(document.createTextNode(variant.badge));
+            titleRow.appendChild(pill);
+          }
+
+          head.appendChild(titleRow);
+
+          var desc = document.createElement('p');
+          desc.className = 'variant-desc';
+          desc.textContent = variant.description || '';
+          head.appendChild(desc);
+
+          var specs = document.createElement('div');
+          specs.className = 'variant-specs';
+          if (variant.fileName) {
+            var fileSpan = document.createElement('span');
+            fileSpan.className = 'mono';
+            fileSpan.textContent = variant.fileName;
+            specs.appendChild(fileSpan);
+          }
+          if (variant.sizeText) {
+            var sizeSpan = document.createElement('span');
+            sizeSpan.textContent = variant.sizeText;
+            specs.appendChild(sizeSpan);
+          }
+          head.appendChild(specs);
+          card.appendChild(head);
+
+          // Sunken SHA-256 verification box
+          var checksumWell = document.createElement('div');
+          checksumWell.className = 'checksum-well';
+
+          var checksumHead = document.createElement('div');
+          checksumHead.className = 'checksum-head';
+
+          var checksumLabel = document.createElement('span');
+          checksumLabel.className = 'checksum-label mono';
+          checksumLabel.textContent = 'SHA-256';
+          checksumHead.appendChild(checksumLabel);
+
+          var hasHash = isSha256(variant.sha256);
+          var copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'copy-btn';
+          copyBtn.disabled = !hasHash;
+
+          function resetCopyBtn() {
+            copyBtn.classList.remove('is-copied');
+            copyBtn.innerHTML = '';
+            copyBtn.appendChild(createSvgIcon('copy'));
+            var label = document.createElement('span');
+            label.textContent = hasHash ? '复制校验值' : '待发布校验值';
+            copyBtn.appendChild(label);
+          }
+          resetCopyBtn();
+
+          if (hasHash) {
+            var hashText = variant.sha256.trim().toLowerCase();
+            copyBtn.addEventListener('click', function () {
+              copyText(hashText).then(function (ok) {
+                if (!ok) return;
+                copyBtn.classList.add('is-copied');
+                copyBtn.innerHTML = '';
+                copyBtn.appendChild(createSvgIcon('check'));
+                var done = document.createElement('span');
+                done.textContent = '已复制 SHA-256';
+                copyBtn.appendChild(done);
+                window.setTimeout(resetCopyBtn, 2200);
+              });
+            });
+          }
+
+          checksumHead.appendChild(copyBtn);
+          checksumWell.appendChild(checksumHead);
+
+          if (hasHash) {
+            var hashPre = document.createElement('p');
+            hashPre.className = 'checksum-value mono';
+            hashPre.textContent = variant.sha256.trim().toLowerCase();
+            checksumWell.appendChild(hashPre);
+          } else {
+            var note = document.createElement('p');
+            note.className = 'checksum-note';
+            note.textContent = variant.sha256Note || '正式发布后将在此公布 64 位 SHA-256 校验值。';
+            checksumWell.appendChild(note);
+          }
+          card.appendChild(checksumWell);
+
+          // Action CTA
+          var actions = document.createElement('div');
+          actions.className = 'variant-actions';
+          var safeHref = sanitizeUrl(variant.downloadUrl);
+
+          if (variant.available && safeHref) {
+            var link = document.createElement('a');
+            link.className = 'btn btn-primary';
+            link.href = safeHref;
+            if (variant.directDownload) {
+              link.setAttribute('download', variant.fileName || '');
+            } else {
+              link.target = '_blank';
+              link.rel = 'noopener noreferrer';
+            }
+            link.appendChild(createSvgIcon(variant.directDownload ? 'download' : 'external'));
+            var ctaSpan = document.createElement('span');
+            ctaSpan.textContent = variant.ctaLabel || '下载 APK';
+            link.appendChild(ctaSpan);
+            actions.appendChild(link);
+          } else {
+            var disabledBtn = document.createElement('button');
+            disabledBtn.type = 'button';
+            disabledBtn.className = 'btn btn-disabled';
+            disabledBtn.disabled = true;
+            disabledBtn.appendChild(createSvgIcon('clock'));
+            var waitSpan = document.createElement('span');
+            waitSpan.textContent = variant.ctaLabel || '即将发布';
+            disabledBtn.appendChild(waitSpan);
+            actions.appendChild(disabledBtn);
+          }
+
+          card.appendChild(actions);
+          return card;
+        }
+
+        function renderManifest(manifest) {
+          var versionText = manifest.tag || (manifest.version ? 'v' + manifest.version : 'v1.2.0');
+          setText('header-version', versionText);
+          setText('meta-version', versionText);
+          setText('meta-date', manifest.releasedAt || '—');
+          setText('meta-android', manifest.minAndroid || 'Android 8.0+');
+          setText('meta-license', manifest.license || 'AGPL-3.0-only');
+          setText('release-summary', manifest.summary || '');
+
+          setLink('link-release-tag', 'link-release-tag-sub', manifest.releasePageUrl);
+          setLink('link-repo', 'link-repo-sub', manifest.repoUrl);
+          setLink('link-releases', 'link-releases-sub', manifest.releasesUrl);
+          setLink('link-additional-perm', null, manifest.additionalPermissionUrl);
+
+          var grid = document.getElementById('variant-grid');
+          if (!grid) return;
+          grid.innerHTML = '';
+          var variants = Array.isArray(manifest.variants) ? manifest.variants : [];
+          variants.forEach(function (variant) {
+            grid.appendChild(renderVariantCard(variant));
+          });
+        }
+
+        fetch('./release-manifest.json', { cache: 'no-store' })
+          .then(function (res) {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.json();
+          })
+          .then(function (data) {
+            renderManifest(data);
+          })
+          .catch(function () {
+            var errEl = document.getElementById('manifest-error');
+            if (errEl) errEl.hidden = false;
+            renderManifest(FALLBACK_MANIFEST);
+          });
+      })();
+    </script>
+  </body>
+</html>
