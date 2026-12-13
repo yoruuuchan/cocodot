@@ -1946,4 +1946,20 @@ describe('service worker (public/sw.js)', () => {
       harness.fetchCalls.filter((url) => url.endsWith('/assets/index-abc12345.js')).length,
     ).toBe(2);
   });
+
+  it('bypasses standalone /download/ pages so they never overwrite the cached SPA shell', async () => {
+    const harness = createSwHarness(async () => new Response('<html>download</html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html' },
+    }));
+    const navEvent = createEvent(
+      makeRequest('/download/', { mode: 'navigate', destination: 'document' }),
+    );
+    const manifestEvent = createEvent(makeRequest('/download/release-manifest.json'));
+    await harness.dispatch('fetch', navEvent);
+    await harness.dispatch('fetch', manifestEvent);
+    expect(navEvent.responded).toBeNull();
+    expect(manifestEvent.responded).toBeNull();
+    expect(harness.fetchCalls).toHaveLength(0);
+  });
 });

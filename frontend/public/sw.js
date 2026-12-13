@@ -22,6 +22,7 @@ const SHELL_PRECACHE = [
 ];
 
 const PRIVATE_PATH_PREFIXES = ['/api/', '/_AMapService/'];
+const BYPASS_STATIC_PAGES = ['/download'];
 const SHELL_PATH_PREFIXES = ['/assets/', '/fonts/', '/icons/', '/legal/'];
 
 function isLegacyCacheName(name) {
@@ -31,6 +32,12 @@ function isLegacyCacheName(name) {
 
 function isPrivatePath(pathname) {
   return PRIVATE_PATH_PREFIXES.some((prefix) => pathname.indexOf(prefix) === 0);
+}
+
+function isBypassStaticPage(pathname) {
+  return BYPASS_STATIC_PAGES.some(
+    (prefix) => pathname === prefix || pathname.indexOf(`${prefix}/`) === 0,
+  );
 }
 
 function isShellAssetPath(pathname) {
@@ -174,6 +181,7 @@ self.addEventListener('fetch', (event) => {
   }
   if (url.origin !== self.location.origin) return;
   if (isPrivatePath(url.pathname)) return;
+  if (isBypassStaticPage(url.pathname)) return;
   if (headerValue(request, 'authorization')) return;
   if (headerValue(request, 'range')) return;
 

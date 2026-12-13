@@ -21,13 +21,13 @@
       "available": true,
       "recommended": true,
       "description": "集成 Google Play Services 融合定位客户端库，在主流 Android 设备上定位响应更快。依据 GNU AGPL-3.0 第 7 条附加许可分发。",
-      "fileName": "cocodot-v1.2.0-gms-release.apk",
-      "sizeText": "详见 GitHub Release",
-      "downloadUrl": "https://github.com/yoruuuchan/urbex-route/releases/tag/v1.2.0",
-      "directDownload": false,
-      "ctaLabel": "前往 v1.2.0 Release 下载",
-      "sha256": null,
-      "sha256Note": "v1.2.0 安装包与校验值请以 GitHub Release 附件页为准；v1.3.0 发布后将在此提供国内直连 APK 与 64 位 SHA-256。"
+      "fileName": "CocoDot-v1.2.0-android-gms.apk",
+      "sizeText": "13.09 MiB",
+      "downloadUrl": "https://github.com/yoruuuchan/urbex-route/releases/download/v1.2.0/CocoDot-v1.2.0-android-gms.apk",
+      "directDownload": true,
+      "ctaLabel": "下载 v1.2.0 安装包",
+      "sha256": "97d34e38d3fced5fcde95e406080f751ca2850273054262077bfe1116bf82ce5",
+      "sha256Note": "与 GitHub Release v1.2.0 SHA256SUMS.txt 逐字节一致；v1.3.0 起将同步提供无 GMS 纯净开源版。"
     },
     {
       "id": "foss",
