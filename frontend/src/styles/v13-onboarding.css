@@ -1,0 +1,285 @@
+.cocodot-tour {
+  --tour-scrim: rgba(18, 22, 34, 0.28);
+  --tour-rim: rgba(255, 255, 255, 0.96);
+  --tour-tint: var(--glass-veil-bg);
+  --tour-left: 12px;
+  --tour-top: 12px;
+  --tour-right: calc(100vw - 12px);
+  --tour-bottom: calc(100dvh - 12px);
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-confirm);
+  overflow: hidden;
+  padding:
+    env(safe-area-inset-top, 0px)
+    env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px)
+    env(safe-area-inset-left, 0px);
+}
+
+[data-theme='yoru'] .cocodot-tour {
+  --tour-scrim: rgba(4, 7, 15, 0.52);
+  --tour-rim: rgba(221, 232, 255, 0.88);
+}
+
+.cocodot-tour__shade {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.cocodot-tour__dim {
+  fill: var(--tour-scrim);
+}
+
+.cocodot-tour__rim {
+  stroke: var(--tour-rim);
+  stroke-width: 1.5;
+  animation: cocodot-tour-breathe 2.8s ease-in-out infinite;
+}
+
+@keyframes cocodot-tour-breathe {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
+}
+
+.cocodot-tour__frame {
+  --tour-width: 340px;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: min(var(--tour-width), calc(var(--tour-right) - var(--tour-left)));
+  transform: translate3d(
+    clamp(var(--tour-left), var(--tour-x, 0px), calc(var(--tour-right) - 100%)),
+    clamp(var(--tour-top), var(--tour-y, 0px), calc(var(--tour-bottom) - 100%)),
+    0
+  );
+}
+
+.cocodot-tour__frame[data-mobile] {
+  --tour-width: 320px;
+}
+
+.cocodot-tour__frame[data-welcome] {
+  --tour-width: 378px;
+}
+
+.cocodot-tour__card.ya-glass-strong {
+  position: relative;
+  display: grid;
+  gap: 12px;
+  max-height: calc(var(--tour-bottom) - var(--tour-top));
+  padding: 12px 17px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-2xl);
+  background: var(--lg-surface), var(--tour-tint);
+  -webkit-backdrop-filter: blur(var(--glass-veil-blur)) saturate(118%);
+  backdrop-filter: blur(var(--glass-veil-blur)) saturate(118%);
+  box-shadow: var(--rim-prism), var(--shadow-glass-lg);
+}
+
+.cocodot-tour__pointer {
+  position: absolute;
+  width: 16px;
+  height: 8px;
+  background: var(--tour-tint);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  pointer-events: none;
+}
+
+.cocodot-tour__pointer[data-side='top'] {
+  bottom: -8px;
+  translate: -50% 0;
+  rotate: 180deg;
+}
+
+.cocodot-tour__pointer[data-side='bottom'] {
+  top: -8px;
+  translate: -50% 0;
+}
+
+.cocodot-tour__pointer[data-side='left'] {
+  right: -12px;
+  translate: 0 -50%;
+  rotate: 90deg;
+}
+
+.cocodot-tour__pointer[data-side='right'] {
+  left: -12px;
+  translate: 0 -50%;
+  rotate: -90deg;
+}
+
+.cocodot-tour__status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-block: -7px -9px;
+}
+
+.cocodot-tour__progress {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cocodot-tour__progress span {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--ink-3);
+  opacity: 0.42;
+}
+
+.cocodot-tour__progress .is-current {
+  width: 17px;
+  background: var(--primary-500);
+  opacity: 1;
+}
+
+.cocodot-tour__copy {
+  display: grid;
+  gap: 5px;
+}
+
+.cocodot-tour__copy h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-snug);
+  letter-spacing: var(--tracking-tight);
+  overflow-wrap: anywhere;
+}
+
+.cocodot-tour__copy h2:focus {
+  outline: none;
+}
+
+.cocodot-tour__copy p {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-md);
+  line-height: var(--leading-relaxed);
+  text-shadow: none;
+}
+
+.cocodot-tour__actions,
+.cocodot-tour__forward {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cocodot-tour__actions {
+  justify-content: space-between;
+}
+
+.cocodot-tour__forward {
+  justify-content: flex-end;
+  margin-inline-start: auto;
+}
+
+.cocodot-tour .ya-btn {
+  min-height: var(--hit-min);
+  padding-inline: 12px;
+  border-radius: var(--radius-pill);
+}
+
+.cocodot-tour .cocodot-tour__quiet {
+  min-width: var(--hit-min);
+  padding-inline: 6px;
+}
+
+.cocodot-tour .cocodot-tour__configure {
+  padding-inline: 9px;
+}
+
+.cocodot-tour__frame[data-welcome] .cocodot-tour__card {
+  gap: 18px;
+  padding: 25px 23px 14px;
+}
+
+.cocodot-tour__icon {
+  justify-self: center;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+}
+
+.cocodot-tour__frame[data-welcome] .cocodot-tour__copy {
+  gap: 7px;
+  text-align: center;
+}
+
+.cocodot-tour__frame[data-welcome] h2 {
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-bold);
+}
+
+.cocodot-tour__frame[data-welcome] p {
+  max-width: 23em;
+  justify-self: center;
+  text-wrap: balance;
+}
+
+.cocodot-tour__features {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  padding: 13px 14px;
+  list-style: none;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--bg-sunken) 54%, transparent);
+  box-shadow: var(--shadow-inset);
+  text-shadow: none;
+}
+
+.cocodot-tour__features li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--ink-2);
+}
+
+.cocodot-tour__features svg {
+  flex: none;
+  color: var(--primary-500);
+}
+
+.cocodot-tour__welcome-actions {
+  display: grid;
+  gap: 3px;
+}
+
+.cocodot-tour__welcome-actions .ya-btn-primary {
+  font-size: var(--text-md);
+}
+
+.cocodot-tour__welcome-actions .ya-btn-ghost {
+  justify-self: center;
+}
+
+[data-glass-enabled='false'] .cocodot-tour {
+  --tour-tint: var(--bg-surface);
+}
+
+[data-glass-enabled='false'] .cocodot-tour__card.ya-glass-strong {
+  box-shadow: var(--shadow-pop);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cocodot-tour__rim {
+    animation: none;
+  }
+
+  .cocodot-tour .ya-btn {
+    transition: none;
+  }
+
+  .cocodot-tour .ya-btn:active {
+    transform: none;
+  }
+}

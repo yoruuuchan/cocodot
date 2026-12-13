@@ -55,6 +55,7 @@ import {
   type MobileDetailVisualState,
   type MobileSheetSnap,
 } from './components/PlaceDetailPanel';
+import { OnboardingTour } from './components/OnboardingTour';
 import { PlaceFormSheet, type PlaceFormInitialCoord } from './components/PlaceFormSheet';
 import { RouteExportSheet } from './components/routes/RouteExportSheet';
 import {
@@ -73,6 +74,13 @@ import { glassHaptics } from './utils/glassHaptics';
 import { getPreciseLocation, getQuickLocationSilent } from './utils/location';
 import type { LocationCardData } from './utils/locationCardCanvas';
 import { openAppSettings } from './utils/nativeBridge';
+import {
+  canAutoStartOnboarding,
+  ONBOARDING_DELAY_MS,
+  readOnboardingStatus,
+  writeOnboardingStatus,
+  type OnboardingStatus,
+} from './utils/onboarding';
 import {
   clearRecentByScope,
   loadRecentPlaces,
@@ -222,6 +230,9 @@ export function App() {
   const [mobileAddOpen, setMobileAddOpen] = useState(false);
   const [createPrefill, setCreatePrefill] = useState<MobileAddDraftPrefill | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [onboardingHandled, setOnboardingHandled] = useState(() => readOnboardingStatus() !== null);
+  const onboardingOriginalSnap = useRef<MobileHomeSnap | null>(null);
   const [settingsGlassOverlayActive, setSettingsGlassOverlayActive] = useState(false);
   const mobileSettingsOpen = isMobile && settingsOpen;
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -1276,7 +1287,18 @@ export function App() {
     setSurface(isMobile ? { kind: 'none' } : { kind: 'basket' });
   }, [closeRouteExport, isMobile]);
 
+  const finishOnboarding = useCallback((status: OnboardingStatus) => {
+    writeOnboardingStatus(status);
+    setOnboardingHandled(true);
+    setOnboardingOpen(false);
+    if (onboardingOriginalSnap.current !== null) {
+      setMobileHomeSnap(onboardingOriginalSnap.current);
+      onboardingOriginalSnap.current = null;
+    }
+  }, []);
+
   const backStateRef = useRef({
+    onboardingOpen,
     lightboxIndex,
     keyGuideOpen,
     locationShareOpen: locationShareCard !== null,
@@ -1293,6 +1315,7 @@ export function App() {
     cancelActiveMapPick,
   });
   backStateRef.current = {
+    onboardingOpen,
     lightboxIndex,
     keyGuideOpen,
     locationShareOpen: locationShareCard !== null,
@@ -1309,10 +1332,21 @@ export function App() {
     cancelActiveMapPick,
   };
 
+  const requestOnboardingSnap = useCallback((snap: MobileHomeSnap) => {
+    const currentSnap = backStateRef.current.mobileHomeSnap;
+    if (currentSnap === snap) return;
+    onboardingOriginalSnap.current ??= currentSnap;
+    setMobileHomeSnap(snap);
+  }, []);
+
   useEffect(() => {
     if (!isNativeApp()) return;
     const handlePromise = CapApp.addListener('backButton', () => {
       const s = backStateRef.current;
+      if (s.onboardingOpen) {
+        finishOnboarding('skipped');
+        return;
+      }
       if (s.lightboxIndex !== null) {
         if (!lightboxBackHandlerRef.current?.()) {
           setLightboxIndex(null);
@@ -1411,7 +1445,7 @@ export function App() {
     return () => {
       void handlePromise.then((listener) => listener.remove());
     };
-  }, [closeRouteExport]);
+  }, [closeRouteExport, finishOnboarding]);
 
   // Full refresh after backup restore
   const handleRestored = async () => {
@@ -1525,6 +1559,52 @@ export function App() {
     keyGuideOpen ||
     routeExport !== null ||
     locationShareCard !== null;
+
+  const shouldStartOnboarding = canAutoStartOnboarding({
+    authState,
+    earthDiveActive: droneHudActive,
+    overlayOpen:
+      !isHomeSurface ||
+      isActivelyPicking ||
+      filterOpen ||
+      mobileAddOpen ||
+      settingsOpen ||
+      feedbackOpen ||
+      keyGuideOpen ||
+      lightboxIndex !== null ||
+      routeExport !== null ||
+      locationShareCard !== null,
+    alreadyShown: onboardingHandled || onboardingOpen,
+  });
+
+  useEffect(() => {
+    if (!shouldStartOnboarding) return;
+
+    // Map and sheet overlays can be owned by descendants or portaled to the body.
+    const blockingLayer = '[aria-modal="true"], .map-layer-popover, .earth-dive-stage';
+    let timer: number | undefined;
+    const schedule = () => {
+      if (document.querySelector(blockingLayer)) {
+        window.clearTimeout(timer);
+        timer = undefined;
+        return;
+      }
+      timer ??= window.setTimeout(() => {
+        timer = undefined;
+        if (document.querySelector(blockingLayer)) return;
+        if (readOnboardingStatus() !== null) setOnboardingHandled(true);
+        else setOnboardingOpen(true);
+      }, ONBOARDING_DELAY_MS);
+    };
+
+    const observer = new MutationObserver(schedule);
+    observer.observe(document.body, { childList: true, subtree: true });
+    schedule();
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [shouldStartOnboarding]);
 
   // Render auth gate or loading state
   if (authState === 'checking') {
@@ -1957,6 +2037,7 @@ export function App() {
               : undefined
           }
           onOpenKeyGuide={() => setKeyGuideOpen(true)}
+          onReplayOnboarding={() => setOnboardingOpen(true)}
           onOpenFeedback={
             !isMobile
               ? () => {
@@ -2079,6 +2160,18 @@ export function App() {
           onDelete={(imageId) => handleDeleteImage(placeDetail.id, imageId)}
           registerBackHandler={(handler) => {
             lightboxBackHandlerRef.current = handler;
+          }}
+        />
+      )}
+
+      {onboardingOpen && (
+        <OnboardingTour
+          isMobile={isMobile}
+          onMobileSnapRequest={requestOnboardingSnap}
+          onFinish={finishOnboarding}
+          onConfigureAmap={() => {
+            finishOnboarding('completed');
+            setKeyGuideOpen(true);
           }}
         />
       )}

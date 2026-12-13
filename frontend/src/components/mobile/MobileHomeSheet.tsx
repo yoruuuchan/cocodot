@@ -1252,7 +1252,7 @@ export function MobileHomeSheet({
 
         {subview === 'home' ? (
           <div className="am-search-row">
-            <div className="am-search-pill" data-glass-host="">
+            <div className="am-search-pill" data-glass-host="" data-tour="search-home">
               <LiquidGlassLayer tier="prism" live={false} satelliteVeil={isCollapsed || isMoving} lensInsets={searchInsets} sharedScene={sharedLook} />
               <Search size={18} strokeWidth={2.25} className="am-search-ico" />
               <input
@@ -1298,6 +1298,7 @@ export function MobileHomeSheet({
             <button
               type="button"
               className="am-settings-gear-btn"
+              data-tour="settings"
               onClick={onOpenSettings}
               aria-label="打开设置"
               title="设置"
@@ -1768,6 +1769,7 @@ export function MobileHomeSheet({
                   <button
                     type="button"
                     className="am-quick-circle-item"
+                    data-tour="add-place"
                     onClick={onOpenAddSheet}
                   >
                     <span className="am-quick-circle primary-soft">

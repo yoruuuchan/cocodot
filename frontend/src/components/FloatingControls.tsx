@@ -86,7 +86,7 @@ export function FloatingControls({
     >
       <div className="top-row">
         {/* Crystal-clear refracting search box — searches ONLY user's own places */}
-        <div className="search-shell ya-glass-strong" data-glass-tier="prism" ref={wrapRef}>
+        <div className="search-shell ya-glass-strong" data-glass-tier="prism" data-tour="search-home" ref={wrapRef}>
           <div className={`search-inset ${searchFocused ? 'focused' : ''}`}>
             <Search size={16} strokeWidth={1.75} className="search-ico" />
             <input
@@ -190,6 +190,7 @@ export function FloatingControls({
             type="button"
             data-glass-tier="dew"
             className={`ctrl-pill ya-glass-strong ${filterOpen || activeFilterCount > 0 ? 'active' : ''} ${isMobile ? 'icon-only' : ''}`}
+            data-tour="search-home"
             onClick={onToggleFilter}
             aria-label="筛选地点"
             aria-expanded={filterOpen}
@@ -222,6 +223,7 @@ export function FloatingControls({
             type="button"
             data-glass-tier="dew"
             className={`ctrl-pill ya-glass-strong ${isMobile ? 'icon-only' : ''}`}
+            data-tour="add-place"
             onClick={onOpenAdd}
             aria-label="新增地点"
           >
@@ -262,6 +264,7 @@ export function FloatingControls({
             type="button"
             data-glass-tier="dew"
             className="ctrl-pill ya-glass-strong icon-only"
+            data-tour="settings"
             onClick={onOpenSettings}
             title="设置"
             aria-label="设置"

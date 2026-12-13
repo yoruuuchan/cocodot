@@ -13,6 +13,7 @@ import { Share } from '@capacitor/share';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -87,6 +88,7 @@ interface SettingsModalProps {
   onGeoJsonImported: () => Promise<void>;
   onResetDemo?: () => Promise<void>;
   onOpenKeyGuide?: () => void;
+  onReplayOnboarding: () => void;
   onOpenFeedback?: () => void;
   onNotify?: (text: string, tone?: 'ok' | 'info' | 'error') => void;
   onGlassOverlayActiveChange?: (active: boolean) => void;
@@ -736,6 +738,7 @@ export function SettingsModal({
   onGeoJsonImported,
   onResetDemo,
   onOpenKeyGuide,
+  onReplayOnboarding,
   onOpenFeedback,
   onNotify,
   onGlassOverlayActiveChange,
@@ -1245,6 +1248,23 @@ export function SettingsModal({
               <section className="settings-block">
                 <div className="settings-block-title">{localFirst ? '支持' : '支持与账号'}</div>
                 <div className="backup-well ya-sunken settings-nav-list">
+                  <button
+                    type="button"
+                    className="settings-nav-row"
+                    onClick={() => {
+                      onClose();
+                      onReplayOnboarding();
+                    }}
+                  >
+                    <span className="settings-nav-ico">
+                      <BookOpen size={16} strokeWidth={1.85} />
+                    </span>
+                    <div className="route-grow">
+                      <div className="backup-row-title">重看使用指引</div>
+                    </div>
+                    <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" />
+                  </button>
+                  <div className="settings-nav-divider" />
                   <button
                     type="button"
                     className="settings-nav-row"
