@@ -1,11 +1,15 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertCircle,
+  ArrowLeftRight,
+  Camera,
   Check,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Crosshair,
+  ImagePlus,
   KeyRound,
   Link2,
   MapPin,
@@ -13,16 +17,39 @@ import {
   RefreshCw,
   Search,
   X,
+  Zap,
 } from 'lucide-react';
 import { api, getFriendlyErrorMessage } from '../../api/client';
-import type { LinkParseResult, Poi } from '../../api/types';
+import type {
+  CoordinateInput,
+  LinkParseResult,
+  PlaceDetail,
+  Poi,
+  Wgs84,
+} from '../../api/types';
+import {
+  buildPhotoExifNotice,
+  inspectPhotoExif,
+  LINK_OR_SHARE_TEXT_RE,
+  NO_GPS_PHOTO_NOTICE,
+  type NormalizedIncomingShare,
+} from '../../hooks/useIncomingShare';
 import { isNativeApp, resolveGatewayBaseUrl } from '../../local/amapKeys';
+import {
+  parseCoordinateText,
+  type CoordinateInputSystem,
+  type ParsedCoordinateFormat,
+} from '../../local/coordInputParser';
+import type { PhotoExif } from '../../local/exifParser';
 import { localStore } from '../../local/localStore';
 import { sanitizeExternalUrl } from '../../local/urlSafety';
+import { formatCoordPair, wgs84ToGcj02Display } from '../../utils/format';
 import { glassHaptics } from '../../utils/glassHaptics';
 import { GLASS_SPRING } from '../../utils/glassOptics';
+import { getPreciseLocation } from '../../utils/location';
 import { readClipboardText } from '../../utils/nativeBridge';
 import '../../styles/v12-settings-share.css';
+import '../../styles/v13-intake.css';
 
 export interface MobileAddDraftPrefill {
   providerId?: string;
@@ -33,9 +60,18 @@ export interface MobileAddDraftPrefill {
   district?: string;
   adcode?: string;
   category?: string;
+  tags?: string[];
   note?: string;
   linkUrl?: string;
   linkTitle?: string;
+  coordinate?: CoordinateInput;
+  amapDisplay?: { lng: number; lat: number };
+  triggerReverseGeocode?: boolean;
+  initialFiles?: File[];
+  capturedDate?: string;
+  photoNotice?: string;
+  sourceRawText?: string;
+  highlightOnlineParse?: boolean;
 }
 
 interface MobileAddPlaceSheetProps {
@@ -48,10 +84,83 @@ interface MobileAddPlaceSheetProps {
   onMarkMyLocation: () => Promise<void>;
   onOpenKeyGuide?: () => void;
   registerBackHandler?: (handler: (() => boolean) | null) => void;
+  incomingShare?: NormalizedIncomingShare | null;
+  onConsumeIncomingShare?: () => void;
+  onQuickSaved?: (place: PlaceDetail, options?: { imageSummary?: string }) => void;
+  onNotify?: (text: string, tone?: 'ok' | 'info' | 'error') => void;
 }
 
-const LINK_OR_SHARE_RE = /https?:\/\/|xhslink|xiaohongshu|douyin|dianping|【|】/i;
+interface PhotoIntakePreview {
+  file: File;
+  previewUrl: string;
+  exif: PhotoExif | null;
+  notice: string;
+}
+
+interface QuickPinPhoto {
+  file: File;
+  previewUrl: string;
+}
+
+export interface QuickFieldPinInput {
+  name?: string;
+  coordinate: CoordinateInput;
+  note?: string | null;
+  photoFile?: File | null;
+}
+
+export interface QuickFieldPinResult {
+  place: PlaceDetail;
+  imageSummary?: string;
+}
+
 const MANUAL_PASTE_HINT = '可长按输入框粘贴';
+
+const COORD_FORMAT_LABELS: Record<ParsedCoordinateFormat, string> = {
+  dms: '度分秒',
+  dm: '度分',
+  degrees: '度数',
+  decimal: '十进制度',
+};
+
+export function buildQuickPinDefaultName(now: Date = new Date()): string {
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  return `户外速记 ${hh}:${mm}`;
+}
+
+export async function submitQuickFieldPin(
+  input: QuickFieldPinInput,
+  client: Pick<typeof api, 'createPlace' | 'uploadPlaceImage' | 'getPlace'> = api,
+): Promise<QuickFieldPinResult> {
+  const cleanName = input.name?.trim() || buildQuickPinDefaultName();
+  const cleanNote = input.note?.trim() || null;
+
+  const created = await client.createPlace({
+    name: cleanName,
+    coordinate: input.coordinate,
+    note: cleanNote,
+  });
+
+  if (!input.photoFile) {
+    return { place: created };
+  }
+
+  try {
+    await client.uploadPlaceImage(created.id, input.photoFile);
+    const refreshed = await client.getPlace(created.id);
+    return {
+      place: refreshed,
+      imageSummary: `已速记「${refreshed.name}」并附带 1 张照片`,
+    };
+  } catch (err) {
+    const reason = getFriendlyErrorMessage(err, '照片上传失败');
+    return {
+      place: created,
+      imageSummary: `已速记「${created.name}」，但照片未上传（${reason}）`,
+    };
+  }
+}
 
 function formatPoiSubtitle(poi: Poi): string {
   const address = poi.address?.trim() || '';
@@ -97,8 +206,12 @@ export function MobileAddPlaceSheet({
   onMarkMyLocation,
   onOpenKeyGuide,
   registerBackHandler,
+  incomingShare,
+  onConsumeIncomingShare,
+  onQuickSaved,
+  onNotify,
 }: MobileAddPlaceSheetProps) {
-  const [view, setView] = useState<'main' | 'search'>('main');
+  const [view, setView] = useState<'main' | 'search' | 'quick'>('main');
   const [inputText, setInputText] = useState('');
   const [parsing, setParsing] = useState(false);
   const [localDraft, setLocalDraft] = useState<{ text: string; draft: MobileAddDraftPrefill } | null>(null);
@@ -106,6 +219,32 @@ export function MobileAddPlaceSheet({
   const [parseError, setParseError] = useState('');
   const [inlineHint, setInlineHint] = useState('');
   const [markingLocation, setMarkingLocation] = useState(false);
+  const [shareHighlightOnline, setShareHighlightOnline] = useState(false);
+
+  // Pure-local coordinate parser options
+  const [coordSystem, setCoordSystem] = useState<CoordinateInputSystem>('WGS84');
+  const [coordSwap, setCoordSwap] = useState(false);
+
+  // Photo EXIF intake state
+  const [photoIntake, setPhotoIntake] = useState<PhotoIntakePreview | null>(null);
+  const [photoReading, setPhotoReading] = useState(false);
+  const photoIntakeRef = useRef<PhotoIntakePreview | null>(null);
+  photoIntakeRef.current = photoIntake;
+
+  // Quick Field Pin (NEED-02) state
+  const [quickName, setQuickName] = useState('');
+  const [quickNote, setQuickNote] = useState('');
+  const [quickCoord, setQuickCoord] = useState<Wgs84 | null>(null);
+  const [quickAccuracy, setQuickAccuracy] = useState<number | null>(null);
+  const [quickLocating, setQuickLocating] = useState(false);
+  const [quickLocateError, setQuickLocateError] = useState('');
+  const [quickCoordSource, setQuickCoordSource] = useState<'gps' | 'photo' | null>(null);
+  const [quickPhoto, setQuickPhoto] = useState<QuickPinPhoto | null>(null);
+  const [quickSaving, setQuickSaving] = useState(false);
+  const [quickSaveError, setQuickSaveError] = useState('');
+  const quickPhotoRef = useRef<QuickPinPhoto | null>(null);
+  quickPhotoRef.current = quickPhoto;
+  const quickLocateRevision = useRef(0);
 
   // POI search subview state
   const [poiQuery, setPoiQuery] = useState('');
@@ -121,17 +260,38 @@ export function MobileAddPlaceSheet({
   const reduceMotion = useReducedMotion();
   const inputRef = useRef<HTMLInputElement>(null);
   const poiInputRef = useRef<HTMLInputElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const quickPhotoInputRef = useRef<HTMLInputElement>(null);
   const onlineRequest = useRef<AbortController | null>(null);
   const poiRequest = useRef<AbortController | null>(null);
   const inputRevision = useRef(0);
+  const lastConsumedShareId = useRef<string | null>(null);
   const onlineHintId = useId();
 
   const trimmed = inputText.trim();
-  const looksLikeLinkOrShare = LINK_OR_SHARE_RE.test(trimmed);
+  const looksLikeLinkOrShare = LINK_OR_SHARE_TEXT_RE.test(trimmed);
+  const parsedCoord = useMemo(
+    () => (trimmed ? parseCoordinateText(trimmed, { sourceSystem: coordSystem, swap: coordSwap }) : null),
+    [trimmed, coordSystem, coordSwap],
+  );
   const localPreview = localDraft?.text === trimmed ? localDraft.draft : null;
   const parsed = onlineDraft ?? (localPreview?.linkUrl || localPreview?.name ? localPreview : null);
   const canPaste = isNativeApp() ||
     (typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function');
+
+  const clearPhotoIntake = useCallback(() => {
+    setPhotoIntake((prev) => {
+      if (prev) URL.revokeObjectURL(prev.previewUrl);
+      return null;
+    });
+  }, []);
+
+  const clearQuickPhoto = useCallback(() => {
+    setQuickPhoto((prev) => {
+      if (prev) URL.revokeObjectURL(prev.previewUrl);
+      return null;
+    });
+  }, []);
 
   const cancelOnlineParse = useCallback(() => {
     onlineRequest.current?.abort();
@@ -153,6 +313,20 @@ export function MobileAddPlaceSheet({
     setPoiSearched(false);
   }, []);
 
+  const resetQuickPin = useCallback(() => {
+    quickLocateRevision.current += 1;
+    setQuickName('');
+    setQuickNote('');
+    setQuickCoord(null);
+    setQuickAccuracy(null);
+    setQuickLocating(false);
+    setQuickLocateError('');
+    setQuickCoordSource(null);
+    setQuickSaving(false);
+    setQuickSaveError('');
+    clearQuickPhoto();
+  }, [clearQuickPhoto]);
+
   const updateInput = useCallback((text: string) => {
     inputRevision.current += 1;
     cancelOnlineParse();
@@ -160,32 +334,101 @@ export function MobileAddPlaceSheet({
     setOnlineDraft(null);
     setParseError('');
     setInlineHint('');
+    setCoordSystem('WGS84');
+    setCoordSwap(false);
+    if (!text.trim()) {
+      setShareHighlightOnline(false);
+    }
   }, [cancelOnlineParse]);
 
   const returnToMainView = useCallback(() => {
     poiRequest.current?.abort();
     poiRequest.current = null;
+    quickLocateRevision.current += 1;
     setPoiLoading(false);
     setPoiLoadingMore(false);
+    setQuickLocating(false);
     setView('main');
   }, []);
+
+  const locateQuickPin = useCallback(async () => {
+    const rev = ++quickLocateRevision.current;
+    setQuickLocating(true);
+    setQuickLocateError('');
+    try {
+      const result = await getPreciseLocation();
+      if (quickLocateRevision.current !== rev) return;
+      setQuickCoord(result.coordinate);
+      setQuickAccuracy(result.accuracy);
+      setQuickCoordSource('gps');
+      glassHaptics.snap();
+    } catch (err) {
+      if (quickLocateRevision.current !== rev) return;
+      glassHaptics.reject();
+      setQuickLocateError(
+        getFriendlyErrorMessage(err, '获取当前位置失败，可重试或在地图上落针'),
+      );
+    } finally {
+      if (quickLocateRevision.current === rev) {
+        setQuickLocating(false);
+      }
+    }
+  }, []);
+
+  const openQuickPinView = useCallback(() => {
+    glassHaptics.selection();
+    setQuickSaveError('');
+    setView('quick');
+    void locateQuickPin();
+  }, [locateQuickPin]);
 
   useEffect(() => {
     if (!open) {
       updateInput('');
+      clearPhotoIntake();
       resetPoiSearch();
+      resetQuickPin();
+      setShareHighlightOnline(false);
       setView('main');
+      lastConsumedShareId.current = null;
     }
     return () => {
       onlineRequest.current?.abort();
       poiRequest.current?.abort();
       inputRevision.current += 1;
+      quickLocateRevision.current += 1;
     };
-  }, [open, updateInput, resetPoiSearch]);
+  }, [open, updateInput, clearPhotoIntake, resetPoiSearch, resetQuickPin]);
+
+  useEffect(() => {
+    return () => {
+      if (photoIntakeRef.current) URL.revokeObjectURL(photoIntakeRef.current.previewUrl);
+      if (quickPhotoRef.current) URL.revokeObjectURL(quickPhotoRef.current.previewUrl);
+    };
+  }, []);
+
+  // Apply incoming Android ACTION_SEND share without ever triggering silent network fetch.
+  useEffect(() => {
+    if (!open || !incomingShare || lastConsumedShareId.current === incomingShare.id) return;
+    lastConsumedShareId.current = incomingShare.id;
+    setView('main');
+    if (incomingShare.kind === 'text') {
+      updateInput(incomingShare.rawText);
+      setShareHighlightOnline(incomingShare.highlightOnlineParse);
+    } else {
+      clearPhotoIntake();
+      setPhotoIntake({
+        file: incomingShare.file,
+        previewUrl: URL.createObjectURL(incomingShare.file),
+        exif: incomingShare.exif,
+        notice: incomingShare.notice,
+      });
+    }
+  }, [open, incomingShare, updateInput, clearPhotoIntake]);
 
   useEffect(() => {
     if (!registerBackHandler) return;
-    if (open && view === 'search') {
+    if (open && (view === 'search' || view === 'quick')) {
       registerBackHandler(() => {
         returnToMainView();
         return true;
@@ -235,10 +478,12 @@ export function MobileAddPlaceSheet({
         name: result.suggestedName || result.title || undefined,
         address: result.suggestedAddress || undefined,
         category: result.suggestedCategory || undefined,
+        tags: result.suggestedTags?.length ? result.suggestedTags : undefined,
         note: result.suggestedNote || undefined,
         linkUrl: result.url ? sanitizeExternalUrl(result.url) || undefined : undefined,
         linkTitle: result.title || undefined,
       });
+      setShareHighlightOnline(false);
       glassHaptics.confirm();
     } catch {
       if (controller.signal.aborted) return;
@@ -268,9 +513,128 @@ export function MobileAddPlaceSheet({
 
   const handleClose = () => {
     updateInput('');
+    clearPhotoIntake();
     resetPoiSearch();
+    resetQuickPin();
+    setShareHighlightOnline(false);
     setView('main');
+    onConsumeIncomingShare?.();
     onClose();
+  };
+
+  const handlePhotoSelect = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setPhotoReading(true);
+    try {
+      const exif = await inspectPhotoExif(file);
+      const notice = buildPhotoExifNotice(exif);
+      clearPhotoIntake();
+      setPhotoIntake({
+        file,
+        previewUrl: URL.createObjectURL(file),
+        exif,
+        notice,
+      });
+      if (exif?.gps) glassHaptics.confirm();
+      else glassHaptics.selection();
+    } finally {
+      setPhotoReading(false);
+    }
+  };
+
+  const handleProceedWithPhoto = () => {
+    if (!photoIntake) return;
+    const gps = photoIntake.exif?.gps ?? null;
+    const display = gps ? wgs84ToGcj02Display(gps.lng, gps.lat) : null;
+    const draft: MobileAddDraftPrefill = {
+      providerId: `photo:${photoIntake.file.name}:${photoIntake.file.lastModified}`,
+      initialFiles: [photoIntake.file],
+      capturedDate: photoIntake.exif?.capturedAt ?? undefined,
+      photoNotice: photoIntake.notice,
+      ...(gps && display
+        ? {
+            coordinate: gps,
+            amapDisplay: { lng: display[0], lat: display[1] },
+            triggerReverseGeocode: true,
+          }
+        : {}),
+    };
+    glassHaptics.confirm();
+    onProceedToForm(draft);
+    handleClose();
+  };
+
+  const handleProceedWithParsedCoord = async () => {
+    if (!parsedCoord) return;
+    cancelOnlineParse();
+    const coord: Wgs84 = {
+      lng: parsedCoord.lng,
+      lat: parsedCoord.lat,
+      coordinateSystem: 'WGS84',
+    };
+    const [amapLng, amapLat] = wgs84ToGcj02Display(coord.lng, coord.lat);
+    const extraDraft = looksLikeLinkOrShare ? onlineDraft ?? localPreview : onlineDraft;
+    const draft: MobileAddDraftPrefill = {
+      ...extraDraft,
+      providerId: `coord:${coord.lng.toFixed(6)},${coord.lat.toFixed(6)}`,
+      coordinate: coord,
+      amapDisplay: { lng: amapLng, lat: amapLat },
+      triggerReverseGeocode: true,
+    };
+    glassHaptics.confirm();
+    onProceedToForm(draft);
+    handleClose();
+  };
+
+  const handleQuickPhotoChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    clearQuickPhoto();
+    setQuickPhoto({ file, previewUrl: URL.createObjectURL(file) });
+
+    // If live GPS hasn't resolved yet, check photo EXIF before any compression as a helpful fallback.
+    if (!quickCoord) {
+      const exif = await inspectPhotoExif(file);
+      if (exif?.gps) {
+        setQuickCoord(exif.gps);
+        setQuickAccuracy(null);
+        setQuickCoordSource('photo');
+        setQuickLocateError('');
+        glassHaptics.snap();
+      }
+    }
+  };
+
+  const handleQuickSave = async () => {
+    if (!quickCoord || quickSaving) return;
+    setQuickSaving(true);
+    setQuickSaveError('');
+    try {
+      const result = await submitQuickFieldPin({
+        name: quickName.trim() || buildQuickPinDefaultName(),
+        coordinate: quickCoord,
+        note: quickNote.trim() || null,
+        photoFile: quickPhoto?.file ?? null,
+      });
+      glassHaptics.confirm();
+      if (onQuickSaved) {
+        onQuickSaved(result.place, { imageSummary: result.imageSummary });
+      } else {
+        onNotify?.(
+          result.imageSummary || `已速记「${result.place.name}」`,
+          result.imageSummary?.includes('未上传') ? 'info' : 'ok',
+        );
+      }
+      handleClose();
+    } catch (err) {
+      glassHaptics.reject();
+      setQuickSaveError(getFriendlyErrorMessage(err, '速记保存失败，请重试'));
+    } finally {
+      setQuickSaving(false);
+    }
   };
 
   const runPoiSearch = async (nextPage = 1, explicitQuery?: string) => {
@@ -318,17 +682,36 @@ export function MobileAddPlaceSheet({
   };
 
   const handleConfirm = async () => {
+    if (parsedCoord && !onlineDraft && !looksLikeLinkOrShare) {
+      await handleProceedWithParsedCoord();
+      return;
+    }
     cancelOnlineParse();
     const revision = inputRevision.current;
     const draft = trimmed
       ? onlineDraft ?? localPreview ?? (looksLikeLinkOrShare ? await extractLocalDraft(trimmed) : { name: trimmed })
-      : undefined;
+      : photoIntake
+        ? {
+            initialFiles: [photoIntake.file],
+            capturedDate: photoIntake.exif?.capturedAt ?? undefined,
+            photoNotice: photoIntake.notice,
+            ...(photoIntake.exif?.gps
+              ? {
+                  coordinate: photoIntake.exif.gps,
+                  triggerReverseGeocode: true,
+                }
+              : {}),
+          }
+        : undefined;
     if (inputRevision.current !== revision) return;
     onProceedToForm(draft);
     handleClose();
   };
 
   const isSearchView = view === 'search';
+  const isQuickView = view === 'quick';
+  const showOnlineParseBar = Boolean(trimmed) && (!parsedCoord || looksLikeLinkOrShare);
+  const quickDefaultNamePreview = buildQuickPinDefaultName();
 
   return (
     <AnimatePresence>
@@ -345,7 +728,7 @@ export function MobileAddPlaceSheet({
             className={`am-add-sheet v12-add-sheet am-motion-sheet${isSearchView && canSearchPoi ? ' v12-add-sheet-search' : ''}`}
             role="dialog"
             aria-modal="true"
-            aria-label={isSearchView ? '搜索添加' : '添加地点'}
+            aria-label={isSearchView ? '搜索添加' : isQuickView ? '闪电速记' : '添加地点'}
             initial={reduceMotion ? { opacity: 0 } : { y: 64, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             exit={reduceMotion ? { opacity: 0 } : { y: 56, opacity: 0 }}
@@ -358,18 +741,18 @@ export function MobileAddPlaceSheet({
                 type="button"
                 className="am-circle-close"
                 data-glass-tier="dew"
-                onClick={isSearchView ? returnToMainView : handleClose}
-                aria-label={isSearchView ? '返回添加地点' : '返回'}
+                onClick={isSearchView || isQuickView ? returnToMainView : handleClose}
+                aria-label={isSearchView || isQuickView ? '返回添加地点' : '返回'}
               >
                 <ChevronLeft size={19} strokeWidth={2.2} />
               </button>
-              <h3>{isSearchView ? '搜索添加' : '添加地点'}</h3>
-              {isSearchView ? (
+              <h3>{isSearchView ? '搜索添加' : isQuickView ? '闪电速记' : '添加地点'}</h3>
+              {isSearchView || isQuickView ? (
                 <span className="v12-add-head-spacer" aria-hidden="true" />
               ) : (
                 <button
                   type="button"
-                  className={`am-circle-confirm${trimmed ? '' : ' v12-add-confirm-empty'}`}
+                  className={`am-circle-confirm${trimmed || photoIntake ? '' : ' v12-add-confirm-empty'}`}
                   onClick={() => void handleConfirm()}
                   aria-label="继续填写地点"
                   title="进入完整地点表单"
@@ -554,9 +937,183 @@ export function MobileAddPlaceSheet({
                   </div>
                 </>
               )
+            ) : isQuickView ? (
+              <div className="am-add-scroll v13-quick-body">
+                {/* GPS status card */}
+                <div className="am-card v13-quick-gps-card">
+                  <div className="v13-quick-gps-row">
+                    <div className="v13-quick-gps-main">
+                      {quickLocating ? (
+                        <>
+                          <span className="ya-breathe" />
+                          <span>正在获取当前定位…</span>
+                        </>
+                      ) : quickCoord ? (
+                        <>
+                          <span className="ya-dot success" />
+                          <span>
+                            {quickCoordSource === 'photo'
+                              ? '已采用照片定位'
+                              : quickAccuracy
+                                ? `已定位 · 约 ${Math.round(quickAccuracy)} m`
+                                : '已获取当前定位'}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="ya-dot warning" />
+                          <span>未获取到定位</span>
+                        </>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="ya-btn ya-btn-ghost ya-btn-sm"
+                      disabled={quickLocating || quickSaving}
+                      onClick={() => void locateQuickPin()}
+                    >
+                      <RefreshCw size={13} strokeWidth={1.9} />
+                      <span>重试</span>
+                    </button>
+                  </div>
+
+                  {quickCoord && (
+                    <div className="v13-quick-gps-coord ya-mono">
+                      {formatCoordPair(quickCoord.lng, quickCoord.lat)} (WGS-84)
+                    </div>
+                  )}
+
+                  {quickLocateError && (
+                    <>
+                      <p className="v13-coord-note" role="alert">
+                        {quickLocateError}
+                      </p>
+                      <div className="v13-quick-gps-actions">
+                        <button
+                          type="button"
+                          className="ya-btn ya-btn-secondary ya-btn-sm"
+                          onClick={() => {
+                            handleClose();
+                            onPickOnMap();
+                          }}
+                        >
+                          <MapPin size={14} strokeWidth={1.9} />
+                          <span>去地图落针</span>
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Single-hand quick pin inputs */}
+                <div className="am-card v13-quick-form-card">
+                  <div className="v13-quick-field">
+                    <div className="v13-quick-label-row">
+                      <label className="v13-quick-label" htmlFor="v13-quick-name">
+                        地点名
+                      </label>
+                      <button
+                        type="button"
+                        className="v13-quick-default-pill"
+                        onClick={() => {
+                          glassHaptics.selection();
+                          setQuickName(buildQuickPinDefaultName());
+                        }}
+                      >
+                        填入「{quickDefaultNamePreview}」
+                      </button>
+                    </div>
+                    <input
+                      id="v13-quick-name"
+                      type="text"
+                      className="ya-input"
+                      maxLength={160}
+                      placeholder={`留空将记为「${quickDefaultNamePreview}」`}
+                      value={quickName}
+                      onChange={(e) => setQuickName(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="v13-quick-field">
+                    <label className="v13-quick-label" htmlFor="v13-quick-note">
+                      一句话备注（可选）
+                    </label>
+                    <input
+                      id="v13-quick-note"
+                      type="text"
+                      className="ya-input"
+                      maxLength={500}
+                      placeholder="入口位置、光线或注意事项…"
+                      value={quickNote}
+                      onChange={(e) => setQuickNote(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="v13-quick-field">
+                    <span className="v13-quick-label">随手拍一张图（可选）</span>
+                    <div className="v13-quick-photo-row">
+                      {quickPhoto ? (
+                        <div className="v13-quick-photo-chip">
+                          <img src={quickPhoto.previewUrl} alt="随手拍预览" />
+                          <span className="v13-quick-photo-name">{quickPhoto.file.name}</span>
+                          <button
+                            type="button"
+                            className="am-input-clear"
+                            onClick={clearQuickPhoto}
+                            aria-label="移除随手拍照片"
+                          >
+                            <X size={13} strokeWidth={2.2} />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ya-btn ya-btn-secondary ya-btn-sm"
+                          onClick={() => quickPhotoInputRef.current?.click()}
+                        >
+                          <Camera size={14} strokeWidth={1.9} />
+                          <span>拍照或选图</span>
+                        </button>
+                      )}
+                      <input
+                        ref={quickPhotoInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif"
+                        hidden
+                        onChange={(e) => void handleQuickPhotoChange(e)}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {quickSaveError && (
+                  <p className="form-error-banner" role="alert">
+                    {quickSaveError}
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  className="ya-btn ya-btn-primary v13-quick-submit-btn"
+                  disabled={!quickCoord || quickSaving}
+                  onClick={() => void handleQuickSave()}
+                >
+                  {quickSaving ? (
+                    <>
+                      <span className="ya-breathe" />
+                      <span>正在入库…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Zap size={16} strokeWidth={2} />
+                      <span>一键速记入库</span>
+                    </>
+                  )}
+                </button>
+              </div>
             ) : (
               <>
-                {/* Paste social link capsule */}
+                {/* Paste coordinate, social link or share text capsule */}
                 <div className="am-add-input-box">
                   <div className="am-add-search-pill">
                     <Link2 size={16} strokeWidth={2} className="am-search-ico" />
@@ -564,8 +1121,8 @@ export function MobileAddPlaceSheet({
                       ref={inputRef}
                       type="text"
                       className="am-add-search-input"
-                      placeholder="粘贴链接或分享文案"
-                      aria-label="链接或分享文案"
+                      placeholder="粘贴坐标、链接或分享文案"
+                      aria-label="坐标、链接或分享文案"
                       value={inputText}
                       onChange={(e) => updateInput(e.target.value)}
                       onKeyDown={(e) => {
@@ -604,18 +1161,149 @@ export function MobileAddPlaceSheet({
                 </div>
 
                 <div className="am-add-scroll">
-                  {trimmed && (
+                  {/* Pure-local coordinate recognition card (NEED-01, zero network calls) */}
+                  {parsedCoord && (
+                    <div className="v13-coord-card" role="region" aria-label="本地坐标识别结果">
+                      <div className="v13-coord-head">
+                        <span className="v13-coord-badge">
+                          <Compass size={14} strokeWidth={2} />
+                          <span>本地识别到坐标</span>
+                        </span>
+                        <span className="v13-coord-format">
+                          {COORD_FORMAT_LABELS[parsedCoord.format]}
+                        </span>
+                      </div>
+                      <div className="v13-coord-value ya-mono">
+                        {formatCoordPair(parsedCoord.lng, parsedCoord.lat)} (WGS-84)
+                      </div>
+                      {parsedCoord.notes.length > 0 && (
+                        <p className="v13-coord-note">
+                          {parsedCoord.notes[parsedCoord.notes.length - 1]}
+                        </p>
+                      )}
+                      <div className="v13-coord-toggles">
+                        <button
+                          type="button"
+                          className={`v13-pill-toggle${coordSystem === 'WGS84' ? ' active' : ''}`}
+                          aria-pressed={coordSystem === 'WGS84'}
+                          onClick={() => {
+                            glassHaptics.selection();
+                            setCoordSystem('WGS84');
+                          }}
+                        >
+                          WGS-84 输入
+                        </button>
+                        <button
+                          type="button"
+                          className={`v13-pill-toggle${coordSystem === 'GCJ02' ? ' active' : ''}`}
+                          aria-pressed={coordSystem === 'GCJ02'}
+                          onClick={() => {
+                            glassHaptics.selection();
+                            setCoordSystem('GCJ02');
+                          }}
+                        >
+                          GCJ-02 输入
+                        </button>
+                        <button
+                          type="button"
+                          className={`v13-pill-toggle${coordSwap ? ' active' : ''}`}
+                          aria-pressed={coordSwap}
+                          onClick={() => {
+                            glassHaptics.selection();
+                            setCoordSwap((prev) => !prev);
+                          }}
+                        >
+                          <ArrowLeftRight size={12} strokeWidth={2} />
+                          <span>对调经纬度</span>
+                        </button>
+                      </div>
+                      <div className="v13-coord-actions">
+                        <button
+                          type="button"
+                          className="ya-btn ya-btn-primary ya-btn-sm"
+                          onClick={() => void handleProceedWithParsedCoord()}
+                        >
+                          <MapPin size={14} strokeWidth={2} />
+                          <span>一键落针建卡</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Photo EXIF intake confirmation card (gracefully handles stripped GPS) */}
+                  {photoIntake && (
+                    <div className="am-card v13-photo-card" role="region" aria-label="照片位置识别结果">
+                      <div className="v13-photo-card-top">
+                        <img
+                          className="v13-photo-thumb"
+                          src={photoIntake.previewUrl}
+                          alt="所选照片预览"
+                        />
+                        <div className="v13-photo-meta">
+                          <div className="v13-photo-title">
+                            {photoIntake.exif?.gps ? '已从照片读取到位置' : '已保留照片为参考图'}
+                          </div>
+                          {photoIntake.exif?.gps ? (
+                            <div className="v13-photo-sub ya-mono">
+                              {formatCoordPair(photoIntake.exif.gps.lng, photoIntake.exif.gps.lat)} (WGS-84)
+                            </div>
+                          ) : (
+                            <div className="v13-photo-sub">{NO_GPS_PHOTO_NOTICE}</div>
+                          )}
+                          {(photoIntake.exif?.capturedAt || photoIntake.exif?.model) && (
+                            <div className="v13-photo-sub">
+                              {[
+                                photoIntake.exif.capturedAt
+                                  ? `拍摄日期 ${photoIntake.exif.capturedAt}`
+                                  : null,
+                                photoIntake.exif.model,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="am-input-clear"
+                          onClick={clearPhotoIntake}
+                          aria-label="移除所选照片"
+                        >
+                          <X size={13} strokeWidth={2.2} />
+                        </button>
+                      </div>
+                      <div className="v13-photo-card-actions">
+                        <button
+                          type="button"
+                          className="ya-btn ya-btn-primary ya-btn-sm"
+                          onClick={handleProceedWithPhoto}
+                        >
+                          <MapPin size={14} strokeWidth={2} />
+                          <span>
+                            {photoIntake.exif?.gps ? '一键落针建卡' : '进入表单选点（保留参考图）'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Explicit online parse button — NEVER auto-invoked on paste or incoming share */}
+                  {showOnlineParseBar && (
                     <div className="v12-add-online">
                       <button
                         type="button"
-                        className="ya-btn ya-btn-secondary ya-btn-sm"
+                        className={`ya-btn ya-btn-secondary ya-btn-sm${shareHighlightOnline && !parsing ? ' v13-online-highlight' : ''}`}
                         aria-describedby={parsing ? undefined : onlineHintId}
                         onClick={parsing ? cancelOnlineParse : () => void runOnlineParse()}
                       >
                         {parsing ? '取消识别' : '联网识别'}
                       </button>
                       <span id={onlineHintId} role="status">
-                        {parsing ? '正在联网识别…' : '点击后将把文本发往服务器解析'}
+                        {parsing
+                          ? '正在联网识别…'
+                          : shareHighlightOnline
+                            ? '已填入分享内容，需你点击「联网识别」后才发送至服务器解析'
+                            : '点击后将把文本发往服务器解析'}
                       </span>
                     </div>
                   )}
@@ -653,8 +1341,55 @@ export function MobileAddPlaceSheet({
                     </div>
                   )}
 
-                  {/* Directly actionable search/map/manual creation methods */}
+                  {/* Quick Field Pin one-handed shortcut (NEED-02) */}
+                  <button
+                    type="button"
+                    className="v13-quick-entry-card"
+                    onClick={openQuickPinView}
+                  >
+                    <span className="v13-quick-entry-ico" aria-hidden="true">
+                      <Zap size={19} strokeWidth={2} />
+                    </span>
+                    <span className="v13-quick-entry-body">
+                      <span className="v13-quick-entry-title">闪电速记</span>
+                      <span className="v13-quick-entry-sub">自动定位，填名或带图 1 秒入库</span>
+                    </span>
+                    <ChevronRight size={16} strokeWidth={2} className="am-muted-chevron" />
+                  </button>
+
+                  {/* Directly actionable search/photo/map/manual creation methods */}
                   <div className="am-card am-grouped-list">
+                    <div className="am-list-row-wrap">
+                      <button
+                        type="button"
+                        className="am-list-row"
+                        disabled={photoReading}
+                        onClick={() => photoInputRef.current?.click()}
+                      >
+                        <span className="am-action-icon-circle">
+                          {photoReading ? (
+                            <span className="ya-breathe" />
+                          ) : (
+                            <ImagePlus size={18} strokeWidth={1.9} />
+                          )}
+                        </span>
+                        <span className="am-list-main">
+                          <span className="am-list-title">
+                            {photoReading ? '正在读取照片信息…' : '从照片识别位置'}
+                          </span>
+                        </span>
+                        <ChevronRight size={16} strokeWidth={2} className="am-muted-chevron" />
+                      </button>
+                      <input
+                        ref={photoInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif"
+                        aria-label="从照片识别位置"
+                        hidden
+                        onChange={(e) => void handlePhotoSelect(e)}
+                      />
+                    </div>
+
                     <div className="am-list-row-wrap">
                       <button
                         type="button"
