@@ -1,6 +1,9 @@
 import asyncio
+import gzip
 import json
+import random
 import socket
+import zlib
 
 import httpx
 import pytest
@@ -8,7 +11,14 @@ from conftest import API
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from urbex.app import create_app
-from urbex.link_metadata import PageMetadata, fetch_metadata
+from urbex.link_metadata import (
+    ACCEPT_LANGUAGE,
+    MAX_HTML_BYTES,
+    MAX_RAW_BYTES,
+    MOBILE_USER_AGENT,
+    PageMetadata,
+    fetch_metadata,
+)
 
 PATH = f"{API}/links/parse"
 ORIGIN = {"Origin": "http://testserver"}
@@ -168,3 +178,222 @@ def test_metadata_fetch_checks_each_redirect_and_pins_dns(monkeypatch, public_de
         assert result == PageMetadata("旧码头 & 台阶", "江边有一座旧码头。")
     else:
         assert len(requests) == 1 and result == PageMetadata()
+
+
+class _ChunkedAsyncStream(httpx.AsyncByteStream):
+    def __init__(self, payload: bytes, chunk_size: int = 1024):
+        self.payload = payload
+        self.chunk_size = chunk_size
+
+    async def __aiter__(self):
+        for offset in range(0, len(self.payload), self.chunk_size):
+            yield self.payload[offset : offset + self.chunk_size]
+
+
+@pytest.mark.parametrize("encoding_mode", ["gzip", "deflate-zlib", "deflate-raw"])
+def test_metadata_fetch_decodes_gzip_and_deflate_with_mobile_headers(monkeypatch, encoding_mode):
+    captured_headers = {}
+    html = (
+        '<html><head><meta property="og:title" content="废弃水泥厂观景台 - 小红书">'
+        '<meta name="description" content="日落前 40 分钟侧光最佳。"></head></html>'
+    ).encode("utf-8")
+
+    if encoding_mode == "gzip":
+        payload = gzip.compress(html)
+        content_encoding = "gzip"
+    elif encoding_mode == "deflate-zlib":
+        payload = zlib.compress(html)
+        content_encoding = "deflate"
+    else:
+        compressor = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+        payload = compressor.compress(html) + compressor.flush()
+        content_encoding = "deflate"
+
+    async def getaddrinfo(host, _port, *, type):
+        return [(socket.AF_INET, type, 0, "", ("8.8.8.8", 0))]
+
+    def reply(request):
+        captured_headers.update(dict(request.headers))
+        return httpx.Response(
+            200,
+            headers={
+                "Content-Type": "text/html; charset=utf-8",
+                "Content-Encoding": content_encoding,
+            },
+            stream=_ChunkedAsyncStream(payload, chunk_size=32),
+        )
+
+    async def run():
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", getaddrinfo)
+        return await fetch_metadata(URL, transport=httpx.MockTransport(reply))
+
+    result = asyncio.run(run())
+    assert result == PageMetadata("废弃水泥厂观景台 - 小红书", "日落前 40 分钟侧光最佳。")
+    assert captured_headers["user-agent"] == MOBILE_USER_AGENT
+    assert captured_headers["accept-language"] == ACCEPT_LANGUAGE
+    assert "gzip" in captured_headers["accept-encoding"]
+    assert "deflate" in captured_headers["accept-encoding"]
+
+
+def test_metadata_fetch_supports_custom_user_agent(monkeypatch):
+    seen_ua = []
+    custom_ua = "CocoDotTestBot/1.3 (+https://example.invalid)"
+
+    async def getaddrinfo(host, _port, *, type):
+        return [(socket.AF_INET, type, 0, "", ("1.1.1.1", 0))]
+
+    def reply(request):
+        seen_ua.append(request.headers["user-agent"])
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/html; charset=utf-8"},
+            text="<head><title>旧灯塔</title></head>",
+        )
+
+    async def run():
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", getaddrinfo)
+        return await fetch_metadata(URL, transport=httpx.MockTransport(reply), user_agent=custom_ua)
+
+    result = asyncio.run(run())
+    assert seen_ua == [custom_ua]
+    assert result == PageMetadata("旧灯塔", None)
+
+
+def test_metadata_fetch_caps_gzip_zip_bomb_and_truncates_safely(monkeypatch):
+    prefix = b"<html><head><title>Prefix Title</title>"
+    # Push the description well past MAX_HTML_BYTES inside a highly compressible gzip bomb.
+    padding = b"<!-- " + (b"A" * (2 * 1024 * 1024)) + b" -->"
+    suffix = b'<meta name="description" content="should-not-be-read"></head></html>'
+    bomb_bytes = gzip.compress(prefix + padding + suffix)
+    chunks_read = 0
+    raw_bytes_served = 0
+
+    class TrackingBombStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal chunks_read, raw_bytes_served
+            chunk_size = 1024
+            for offset in range(0, len(bomb_bytes), chunk_size):
+                chunks_read += 1
+                piece = bomb_bytes[offset : offset + chunk_size]
+                raw_bytes_served += len(piece)
+                yield piece
+            # Extra compressed garbage chunks beyond raw cap should never be pulled.
+            for _ in range(200):
+                chunks_read += 1
+                raw_bytes_served += 4096
+                yield b"\x00" * 4096
+
+    async def getaddrinfo(host, _port, *, type):
+        return [(socket.AF_INET, type, 0, "", ("8.8.4.4", 0))]
+
+    def reply(_request):
+        return httpx.Response(
+            200,
+            headers={
+                "Content-Type": "text/html; charset=utf-8",
+                "Content-Encoding": "gzip",
+            },
+            stream=TrackingBombStream(),
+        )
+
+    async def run():
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", getaddrinfo)
+        return await fetch_metadata(URL, transport=httpx.MockTransport(reply))
+
+    result = asyncio.run(run())
+    assert result.title == "Prefix Title"
+    assert result.description is None
+    assert raw_bytes_served <= MAX_RAW_BYTES + 1024
+    assert chunks_read < 20
+
+
+@pytest.mark.parametrize(
+    ("encoding", "body"),
+    [
+        ("gzip", b"not-valid-gzip-bytes"),
+        ("gzip", gzip.compress(b"<title>Cut</title>")[:-6]),
+        ("deflate", b"\xff\xff\xff\xff"),
+        ("gzip, gzip", gzip.compress(gzip.compress(b"<title>Nested</title>"))),
+        ("zstd", b"\x28\xb5\x2f\xfd"),
+    ],
+)
+def test_metadata_fetch_returns_empty_on_corrupt_or_unsupported_encoding(
+    monkeypatch, encoding, body
+):
+    async def getaddrinfo(host, _port, *, type):
+        return [(socket.AF_INET, type, 0, "", ("8.8.8.8", 0))]
+
+    def reply(_request):
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/html; charset=utf-8", "Content-Encoding": encoding},
+            stream=_ChunkedAsyncStream(body),
+        )
+
+    async def run():
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", getaddrinfo)
+        return await fetch_metadata(URL, transport=httpx.MockTransport(reply))
+
+    assert asyncio.run(run()) == PageMetadata()
+
+
+@pytest.mark.parametrize(
+    "private_ip",
+    ["127.0.0.1", "10.0.0.8", "172.16.0.5", "192.168.1.10", "169.254.169.254", "::1", "fc00::1"],
+)
+def test_metadata_fetch_blocks_private_redirect_targets(monkeypatch, private_ip):
+    requests = []
+
+    async def getaddrinfo(host, _port, *, type):
+        if host == "share.example":
+            return [(socket.AF_INET, type, 0, "", ("8.8.8.8", 0))]
+        family = socket.AF_INET6 if ":" in private_ip else socket.AF_INET
+        return [(family, type, 0, "", (private_ip, 0))]
+
+    def reply(request):
+        requests.append(request.url.host)
+        return httpx.Response(302, headers={"Location": "https://internal.example/secret"})
+
+    async def run():
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", getaddrinfo)
+        return await fetch_metadata(URL, transport=httpx.MockTransport(reply))
+
+    result = asyncio.run(run())
+    assert result == PageMetadata()
+    assert requests == ["8.8.8.8"]
+
+
+def test_metadata_fetch_enforces_raw_byte_cap_on_large_incompressible_gzip(monkeypatch):
+    assert MAX_RAW_BYTES == MAX_HTML_BYTES
+    header = b"<html><head><title>Small</title></head>"
+    incompressible = random.Random(2026).randbytes(MAX_RAW_BYTES * 2)
+    payload = gzip.compress(header + incompressible, compresslevel=1)
+    assert len(payload) > MAX_RAW_BYTES
+
+    raw_bytes_served = 0
+
+    class CountingStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal raw_bytes_served
+            for offset in range(0, len(payload), 4096):
+                chunk = payload[offset : offset + 4096]
+                raw_bytes_served += len(chunk)
+                yield chunk
+
+    async def getaddrinfo(host, _port, *, type):
+        return [(socket.AF_INET, type, 0, "", ("1.1.1.1", 0))]
+
+    def reply(_request):
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/html; charset=utf-8", "Content-Encoding": "gzip"},
+            stream=CountingStream(),
+        )
+
+    async def run():
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", getaddrinfo)
+        return await fetch_metadata(URL, transport=httpx.MockTransport(reply))
+
+    result = asyncio.run(run())
+    assert result.title == "Small"
+    assert raw_bytes_served <= MAX_RAW_BYTES + 4096
