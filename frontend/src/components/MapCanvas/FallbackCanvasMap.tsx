@@ -9,6 +9,7 @@ import {
 } from 'react';
 import type { CoordinateInput, MapLayerMode, PlaceSummary, RouteMode } from '../../api/types';
 import { getMarkerVisual } from './markerStyle';
+import type { MapToolLayerProps } from './mapToolGeometry';
 
 export interface MapCamera3dOptions {
   lng?: number;
@@ -73,7 +74,8 @@ export interface MapCameraState {
   supports3d?: boolean;
 }
 
-export interface MapCanvasCommonProps {
+export interface MapCanvasCommonProps extends MapToolLayerProps {
+  pinnedPlaceIds?: ReadonlySet<string>;
   places: PlaceSummary[];
   selectedPlaceId: string | null;
   basketIds: Set<string>;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { AccessStatus, PlaceStatus } from '../../api/types';
+import type { AccessStatus, PlaceStatus, PlaceSummary } from '../../api/types';
 
 export type MarkerIconKey =
   | 'ruin'
@@ -302,4 +302,65 @@ export function getMarkerVisual(
 
 export function buildMarkerSvgHtml(iconKey: MarkerIconKey, size = 15): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${SVG_PATHS[iconKey]}</svg>`;
+}
+
+export function buildPlacePinElement(
+  place: PlaceSummary,
+  selected: boolean,
+  inBasket: boolean,
+  pinned = false,
+): HTMLDivElement {
+  const visual = getMarkerVisual(place.category, place.status);
+  const decoration = resolvePlaceStatusDecoration(place.status, place.accessStatus, pinned);
+  const background = selected ? 'var(--ember-500)' : visual.color;
+  const wrap = document.createElement('div');
+  wrap.classList.add('amap-pin-wrap', ...decoration.classNames);
+  wrap.classList.toggle('selected', selected);
+  wrap.classList.toggle('in-basket', inBasket);
+  if (decoration.isGhost) wrap.style.setProperty('--map-pin-ghost-opacity', String(decoration.opacity));
+
+  if (selected) {
+    const pulse = document.createElement('span');
+    pulse.className = 'map-pin-pulse';
+    pulse.style.backgroundColor = visual.color;
+    wrap.append(pulse);
+  }
+
+  const head = document.createElement('span');
+  head.className = 'map-pin-head';
+  head.style.backgroundColor = background;
+  head.innerHTML = buildMarkerSvgHtml(visual.iconKey, selected ? 16 : 14);
+  if (decoration.pinnedRing.visible) {
+    head.style.setProperty('--map-pin-ring', decoration.pinnedRing.ringColor);
+    head.style.setProperty('--map-pin-glow', decoration.pinnedRing.glowColor);
+  }
+  if (inBasket) {
+    const pip = document.createElement('span');
+    pip.className = 'map-pin-basket-pip';
+    head.append(pip);
+  }
+  const badges = [
+    ['visited', decoration.visitedBadge],
+    ['blocked', decoration.blockedIndicator],
+  ] as const;
+  for (const [kind, badge] of badges) {
+    if (!badge.visible) continue;
+    const element = document.createElement('span');
+    element.className = 'map-pin-status ' + kind;
+    element.style.color = badge.color;
+    element.style.backgroundColor = badge.bgColor;
+    element.setAttribute('role', 'img');
+    element.setAttribute('aria-label', badge.label);
+    element.innerHTML = `<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${badge.svgPath}</svg>`;
+    head.append(element);
+  }
+
+  const tip = document.createElement('span');
+  tip.className = 'map-pin-tip';
+  tip.style.borderTopColor = background;
+  const label = document.createElement('span');
+  label.className = 'map-pin-label ' + (selected ? 'selected' : 'amap-hover-label');
+  label.textContent = place.name;
+  wrap.append(head, tip, label);
+  return wrap;
 }
