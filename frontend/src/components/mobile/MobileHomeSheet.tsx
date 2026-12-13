@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   animate,
@@ -58,6 +59,7 @@ import { PinPlacesSheet } from './PinPlacesSheet';
 import { RouteCardContextMenu, type RouteCardMenuTarget } from './RouteCardContextMenu';
 import { requestFpvGyroPermission } from '../MapCanvas/DroneHudOverlay';
 import { preloadEarthDiveBundle } from '../MapCanvas/MapStage';
+import '../../styles/v13-cards-polish.css';
 
 export type MobileHomeSnap = 'collapsed' | 'half' | 'expanded';
 export interface MobileHomeVisualState {
@@ -82,6 +84,8 @@ interface MobileHomeSheetProps {
   onOpenFilter: () => void;
   onOpenSettings: () => void;
   onOpenAddSheet: () => void;
+  /** OPT-07: loads the demo library so a first-run user can try the flow with data. */
+  onImportDemo?: () => Promise<void> | void;
   onOpenLibrary: (section: 'collections' | 'departures') => void;
   onOpenRoutePlanner: () => void;
   onOpenSavedRoutes: (routeId: string) => void;
@@ -170,6 +174,7 @@ export function MobileHomeSheet({
   onOpenFilter,
   onOpenSettings,
   onOpenAddSheet,
+  onImportDemo,
   onOpenLibrary,
   onOpenRoutePlanner,
   onOpenSavedRoutes,
@@ -228,6 +233,8 @@ export function MobileHomeSheet({
   const [shareLocMenuOpen, setShareLocMenuOpen] = useState(false);
   const [shareLocBusy, setShareLocBusy] = useState<'image' | 'copy' | null>(null);
   const [shareLocCopied, setShareLocCopied] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [importingDemo, setImportingDemo] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const shareLocCopiedTimerRef = useRef<number | null>(null);
   const versionTapsRef = useRef<{ count: number; lastTap: number }>({ count: 0, lastTap: 0 });
@@ -257,6 +264,7 @@ export function MobileHomeSheet({
       setOpenMenuId(null);
       setRouteMenu(null);
       setShareLocMenuOpen(false);
+      setMoreMenuOpen(false);
       setEditingSubview(null);
       setMultiSelectMode(false);
       setSelectedEditIds(new Set());
@@ -268,6 +276,7 @@ export function MobileHomeSheet({
   useEffect(() => {
     setRouteMenu(null);
     setShareLocMenuOpen(false);
+    setMoreMenuOpen(false);
     if (editingSubview && editingSubview !== subview) {
       setEditingSubview(null);
       setMultiSelectMode(false);
@@ -280,16 +289,17 @@ export function MobileHomeSheet({
   }, [subview, editingSubview]);
 
   useEffect(() => {
-    if (!openMenuId && !shareLocMenuOpen) return;
+    if (!openMenuId && !shareLocMenuOpen && !moreMenuOpen) return;
     const onDocPointer = (e: PointerEvent) => {
       if (e.target instanceof Element && !e.target.closest('.am-more-wrap')) {
         setOpenMenuId(null);
         setShareLocMenuOpen(false);
+        setMoreMenuOpen(false);
       }
     };
     document.addEventListener('pointerdown', onDocPointer);
     return () => document.removeEventListener('pointerdown', onDocPointer);
-  }, [openMenuId, shareLocMenuOpen]);
+  }, [openMenuId, shareLocMenuOpen, moreMenuOpen]);
 
   useEffect(() => {
     return () => {
@@ -1752,6 +1762,43 @@ export function MobileHomeSheet({
           ) : (
             /* ==================== 图3 / 图4 / 图9：主页内容 ==================== */
             <div className="am-home-sections">
+              {/* OPT-07: cold-start guidance card, only while the library is truly empty */}
+              {placesLoaded && !loadingPlaces && places.length === 0 && (
+                <section className="am-section">
+                  <div className="v13-coldstart-card">
+                    <h3 className="v13-coldstart-title">先存下第一个地点</h3>
+                    <p className="v13-coldstart-copy">
+                      记下想去的地方、拍过的机位和废墟入口，之后就能按区域排成一条路线。
+                    </p>
+                    <div className="v13-coldstart-actions">
+                      <button
+                        type="button"
+                        className="am-detail-primary-cta compact"
+                        onClick={onOpenAddSheet}
+                      >
+                        <Plus size={16} strokeWidth={2.2} />
+                        <span>添加第一个地点</span>
+                      </button>
+                      {onImportDemo && (
+                        <button
+                          type="button"
+                          className="am-soft-pill-btn half compact"
+                          disabled={importingDemo}
+                          onClick={() => {
+                            setImportingDemo(true);
+                            void Promise.resolve(onImportDemo()).finally(() =>
+                              setImportingDemo(false),
+                            );
+                          }}
+                        >
+                          {importingDemo ? '正在导入…' : '导入示例地点体验'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </section>
+              )}
+
               {/* 1. 地点 > （图7：仅保留 + 添加 及已置顶地点圆钮，点击标题进图8） */}
               <section className="am-section">
                 <button
@@ -1792,7 +1839,55 @@ export function MobileHomeSheet({
                 </div>
               </section>
 
-              {/* 2. 最近查看 > */}
+              {/* 2. 合集 > （LOOP-04：把合集提到首页，一键载入待规划或直接规划） */}
+              <section className="am-section">
+                <button
+                  type="button"
+                  className="am-section-title-btn"
+                  onClick={() => {
+                    onSnapChange('expanded');
+                    onOpenLibrary('collections');
+                  }}
+                >
+                  <span>合集</span>
+                  <ChevronRight size={17} strokeWidth={2.2} className="am-muted-chevron" />
+                </button>
+
+                {collections.length === 0 ? (
+                  <button
+                    type="button"
+                    className="am-card am-empty-card v13-collection-hint"
+                    onClick={() => {
+                      onSnapChange('expanded');
+                      onOpenLibrary('collections');
+                    }}
+                  >
+                    把常去的地点存成合集，规划路线时可以一键载入
+                  </button>
+                ) : (
+                  <div className="v13-collection-rail">
+                    {collections.slice(0, 8).map((collection) => (
+                      <button
+                        key={`home-collection-${collection.id}`}
+                        type="button"
+                        className="v13-collection-chip"
+                        onClick={() => {
+                          onSnapChange('expanded');
+                          onOpenLibrary('collections');
+                        }}
+                      >
+                        <FolderOpen size={15} strokeWidth={1.9} aria-hidden="true" />
+                        <span className="v13-collection-chip-name">{collection.name}</span>
+                        <span className="v13-collection-chip-count ya-mono">
+                          {collection.placeIds.length}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* 3. 最近查看 > */}
               <section className="am-section">
                 <button
                   type="button"
@@ -1986,28 +2081,51 @@ export function MobileHomeSheet({
                   </GlassMenu>
                 </div>
 
-                <div className="am-split-pill-row">
+                <div className="am-more-wrap am-share-loc-wrap">
                   <button
                     type="button"
-                    className="am-home-pill-btn half"
-                    onClick={onOpenFeedback}
+                    className="am-home-pill-btn"
+                    aria-haspopup="menu"
+                    aria-expanded={moreMenuOpen}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setOpenMenuId(null);
+                      setRouteMenu(null);
+                      setShareLocMenuOpen(false);
+                      setMoreMenuOpen((prev) => !prev);
+                    }}
                   >
                     <MessageSquareWarning size={18} strokeWidth={2.1} />
-                    <span>报告问题</span>
+                    <span>更多与帮助</span>
                   </button>
-                  <button
-                    type="button"
-                    className="am-home-pill-btn half"
-                    disabled={checkingUpdate}
-                    onClick={() => void handleCheckUpdate()}
-                  >
-                    {checkingUpdate ? (
-                      <span className="ya-breathe" />
-                    ) : (
-                      <RefreshCw size={18} strokeWidth={2.1} />
-                    )}
-                    <span>{checkingUpdate ? '检查中…' : '检查更新'}</span>
-                  </button>
+
+                  <GlassMenu open={moreMenuOpen} className="am-popover-menu am-share-loc-menu">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="am-popover-item"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onOpenFeedback();
+                      }}
+                    >
+                      <MessageSquareWarning size={15} strokeWidth={2} />
+                      <span>报告问题</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="am-popover-item"
+                      disabled={checkingUpdate}
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        void handleCheckUpdate();
+                      }}
+                    >
+                      <RefreshCw size={15} strokeWidth={2} />
+                      <span>{checkingUpdate ? '检查中…' : '检查更新'}</span>
+                    </button>
+                  </GlassMenu>
                 </div>
 
                 <div className="am-version-footer">

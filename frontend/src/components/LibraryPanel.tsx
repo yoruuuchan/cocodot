@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+// SPDX-License-Identifier: AGPL-3.0-only
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BookmarkPlus,
   ChevronRight,
   Compass,
   FolderOpen,
@@ -26,6 +28,7 @@ import { formatCoordPair, wgs84ToGcj02Display } from '../utils/format';
 import { pinRouteLocation } from '../utils/routes';
 import { GlassConfirmDialog } from './glass/GlassConfirmDialog';
 import { RoutePointPicker } from './routes/RoutePointPicker';
+import '../styles/v13-cards-polish.css';
 
 export type LibrarySection = 'collections' | 'departures';
 
@@ -41,6 +44,8 @@ interface Props {
   onCollectionsChange: (collections: PlaceCollection[]) => void;
   onBrowseCollection: (id: string) => void;
   onPlanCollection?: (collection: PlaceCollection) => void;
+  /** LOOP-04: pushes a whole collection into the pending queue. */
+  onAddCollectionToBasket?: (placeIds: string[]) => Promise<void>;
   onFocusCoordinate?: (lng: number, lat: number) => void;
   onPickOnMap: MapPicker;
   onNotify?: (message: string, tone?: 'ok' | 'info' | 'error') => void;
@@ -50,7 +55,7 @@ interface Props {
 /**
  * Unified Place Library (图5 / 图6):
  * - Merges 「地点合集」 and 「常用出发点」 onto ONE clean scrollable page (no redundant tabs)
- * - Full 92dvh Apple Maps sheet on mobile with zero nested rounded containers
+ * - Full 92dvh system-style sheet on mobile with zero nested rounded containers
  */
 export function LibraryPanel({
   isMobile,
@@ -60,11 +65,39 @@ export function LibraryPanel({
   onCollectionsChange,
   onBrowseCollection,
   onPlanCollection,
+  onAddCollectionToBasket,
   onFocusCoordinate,
   onPickOnMap,
   onNotify,
   onClose,
 }: Props) {
+  // A collection saved from another panel must show up here without an app restart.
+  const collectionsRef = useRef(collections);
+  collectionsRef.current = collections;
+  const onCollectionsChangeRef = useRef(onCollectionsChange);
+  onCollectionsChangeRef.current = onCollectionsChange;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .listCollections(controller.signal)
+      .then((next) => {
+        if (controller.signal.aborted) return;
+        const current = collectionsRef.current;
+        const unchanged =
+          next.length === current.length &&
+          next.every(
+            (item, index) =>
+              item.id === current[index]?.id && item.updatedAt === current[index]?.updatedAt,
+          );
+        if (!unchanged) onCollectionsChangeRef.current(next);
+      })
+      .catch(() => {
+        // Keep the shell-owned list when the refresh fails.
+      });
+    return () => controller.abort();
+  }, []);
+
   const body = (
     <div className="am-library-sections">
       <CollectionsSection
@@ -72,6 +105,7 @@ export function LibraryPanel({
         onChange={onCollectionsChange}
         onBrowse={onBrowseCollection}
         onPlan={onPlanCollection}
+        onAddToBasket={onAddCollectionToBasket}
         onNotify={onNotify}
       />
       <DeparturePointsSection
@@ -137,22 +171,40 @@ function CollectionsSection({
   onChange,
   onBrowse,
   onPlan,
+  onAddToBasket,
   onNotify,
 }: {
   collections: PlaceCollection[];
   onChange: (collections: PlaceCollection[]) => void;
   onBrowse: (id: string) => void;
   onPlan?: (collection: PlaceCollection) => void;
+  onAddToBasket?: (placeIds: string[]) => Promise<void>;
   onNotify?: (message: string, tone?: 'ok' | 'info' | 'error') => void;
 }) {
   const [draft, setDraft] = useState<{ id?: string; name: string; placeIds: string[] } | null>(null);
   const [places, setPlaces] = useState<PlaceSummary[]>([]);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
+  const [queueingId, setQueueingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<PlaceCollection | null>(null);
   const editing = draft !== null;
+
+  async function addCollectionToBasket(collection: PlaceCollection) {
+    if (!onAddToBasket || queueingId) return;
+    setQueueingId(collection.id);
+    try {
+      await onAddToBasket(collection.placeIds);
+      glassHaptics.confirm();
+      onNotify?.(`已把「${collection.name}」全部加入待规划`, 'ok');
+    } catch (failure) {
+      glassHaptics.reject();
+      setError(getFriendlyErrorMessage(failure, '无法加入待规划'));
+    } finally {
+      setQueueingId(null);
+    }
+  }
 
   useEffect(() => {
     if (!editing) return;
@@ -393,6 +445,23 @@ function CollectionsSection({
                 </span>
               </button>
               <div className="am-row-icon-actions">
+                {onAddToBasket && (
+                  <button
+                    type="button"
+                    className="am-collection-queue-btn"
+                    aria-label={`把合集「${item.name}」全部加入待规划`}
+                    title="全部加入待规划"
+                    disabled={busy || queueingId === item.id || item.placeIds.length === 0}
+                    onClick={() => void addCollectionToBasket(item)}
+                  >
+                    {queueingId === item.id ? (
+                      <span className="ya-breathe" />
+                    ) : (
+                      <BookmarkPlus size={13} strokeWidth={2.1} aria-hidden="true" />
+                    )}
+                    <span>待规划</span>
+                  </button>
+                )}
                 {onPlan && (
                   <button
                     type="button"

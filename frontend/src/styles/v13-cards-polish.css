@@ -1,0 +1,334 @@
+/* ============================================================
+   CocoDot v1.3 Wave 2-C — cards & flow polish
+   Completion memorial card, single-place name card, collection
+   flow, cold-start guidance and quiet contrast fixes.
+   Loaded from the components that own these surfaces.
+   ============================================================ */
+
+/* ---------- LOOP-03: "also mark as visited?" sync bar ---------- */
+.v13-visited-sync {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-flat);
+  border: 1px solid var(--line-1);
+}
+
+.v13-visited-sync-copy {
+  font-size: var(--text-base);
+  line-height: var(--leading-snug);
+  color: var(--ink-2);
+}
+
+.v13-visited-sync-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.v13-visited-sync-primary {
+  height: 32px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--primary-500);
+  color: var(--ink-on-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+  transition: transform var(--dur-tap) var(--ease-out), background var(--dur-fast) ease;
+}
+
+.v13-visited-sync-primary:active {
+  transform: scale(0.97);
+  background: var(--primary-600);
+}
+
+.v13-visited-sync-dismiss {
+  height: 32px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-3);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.v13-visited-sync-dismiss:hover {
+  color: var(--ink-2);
+  background: var(--line-1);
+}
+
+/* ---------- LOOP-03: completion card entry inside the done banner ---------- */
+.am-route-card.am-route-done-banner {
+  flex-wrap: wrap;
+}
+
+.am-route-card.am-route-done-banner > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.v13-finish-entry {
+  margin-left: auto;
+  height: 30px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--primary-100);
+  color: var(--primary-700);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+  transition: transform var(--dur-tap) var(--ease-out);
+}
+
+.v13-finish-entry:active {
+  transform: scale(0.97);
+}
+
+/* ---------- LOOP-03: completion sheet copy ---------- */
+.v13-finish-copy {
+  margin: 0 0 12px;
+  font-size: var(--text-base);
+  line-height: var(--leading-relaxed);
+  color: var(--ink-2);
+}
+
+/* ---------- Portrait card preview (name card + completion card) ---------- */
+.am-share-card-preview.is-portrait .am-share-card-image {
+  max-width: 330px;
+  border-radius: 18px;
+}
+
+.v13-card-privacy-note {
+  margin: 10px 0 0;
+  text-align: center;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+/* ---------- DIST-02: share trigger menu (place link or name card) ---------- */
+.share-trigger-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.inline-menu.share-trigger-menu {
+  min-width: 190px;
+  z-index: var(--z-popover, 45);
+}
+
+.share-trigger-menu .inline-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---------- OPT-07: cold-start guidance card ---------- */
+.v13-coldstart-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-radius: var(--radius-xl);
+  background: var(--bg-surface);
+  border: 1px solid var(--line-1);
+  box-shadow: var(--shadow-flat);
+}
+
+.v13-coldstart-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  color: var(--ink-1);
+  letter-spacing: var(--tracking-tight);
+}
+
+.v13-coldstart-copy {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: var(--leading-relaxed);
+  color: var(--ink-2);
+}
+
+.v13-coldstart-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* ---------- LOOP-04: collections on the home sheet ---------- */
+.v13-collection-rail {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.v13-collection-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.v13-collection-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+  scroll-snap-align: start;
+  height: 38px;
+  padding: 0 13px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  color: var(--ink-1);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: transform var(--dur-tap) var(--ease-out), background var(--dur-fast) ease;
+}
+
+.v13-collection-chip:active {
+  transform: scale(0.97);
+  background: var(--bg-tint);
+}
+
+.v13-collection-chip .lucide {
+  color: var(--primary-500);
+}
+
+.v13-collection-chip-name {
+  max-width: 40vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v13-collection-chip-count {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.v13-collection-hint {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* ---------- LOOP-04: "add whole collection to the queue" ---------- */
+.am-collection-queue-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--primary-100);
+  color: var(--primary-700);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+  transition: background var(--dur-fast) ease;
+}
+
+.am-collection-queue-btn:hover:not(:disabled) {
+  background: var(--primary-200);
+}
+
+.am-collection-queue-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ---------- LOOP-04: quiet queue actions in the basket panel ---------- */
+.panel-footer-bar.basket-footer {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.basket-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.basket-footer-quiet {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.basket-quiet-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-3);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.basket-quiet-btn:hover:not(:disabled) {
+  background: var(--line-1);
+  color: var(--ink-2);
+}
+
+.basket-quiet-btn.danger:hover:not(:disabled) {
+  background: var(--error-100);
+  color: var(--error-700);
+}
+
+.basket-quiet-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.basket-collection-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line-1);
+  background: var(--bg-surface);
+}
+
+.basket-collection-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ---------- Mobile sheet: slightly tighter cold-start rhythm ---------- */
+@media (max-width: 480px) {
+  .v13-coldstart-card {
+    padding: 14px;
+  }
+
+  .v13-collection-chip-name {
+    max-width: 46vw;
+  }
+}
