@@ -358,10 +358,11 @@
 }
 
 .v12-about-list.am-card {
-  border: 0;
+  border: 1px solid var(--am-card-border);
   border-radius: 20px;
-  box-shadow: none;
+  box-shadow: var(--am-card-shadow);
   padding: 4px 8px;
+  overflow: hidden;
 }
 
 .v12-about-list .backup-row-title {
@@ -636,9 +637,10 @@
   text-align: center;
   padding: 26px 20px 20px;
   gap: 18px;
-  border: 0;
+  border: 1px solid var(--am-card-border);
   border-radius: 20px;
-  box-shadow: none;
+  box-shadow: var(--am-card-shadow);
+  overflow: hidden;
 }
 
 .v12-recommend-intro {
@@ -698,15 +700,21 @@
   font-size: var(--am-type-caption);
 }
 
-.v12-recommend-links a {
-  padding-block: 6px;
+.v12-recommend-links a,
+.v12-recommend-link-btn {
+  padding: 6px 4px;
+  border: 0;
+  background: transparent;
   color: var(--ink-2);
+  font: inherit;
   text-decoration: underline;
   text-underline-offset: 3px;
   text-decoration-color: var(--am-divider);
+  cursor: pointer;
 }
 
-.v12-recommend-links a:hover {
+.v12-recommend-links a:hover,
+.v12-recommend-link-btn:hover {
   color: var(--am-blue);
   text-decoration-color: currentColor;
 }

@@ -7,7 +7,7 @@
 | 参考源码 | 沿用的设计 | 审计发现 |
 | --- | --- | --- |
 | [tokens.css](../frontend/src/styles/tokens.css) 和 [mobile-cocodot.css](../frontend/src/styles/mobile-cocodot.css) | 全局字体、间距、主题令牌和移动端五级语义字号 | 旧表里的深蓝抽屉色已被石墨灰替代。控制台兼容字号里还有 11px，新增和改动的可读文字按 12px 下限验收 |
-| [MobileHomeSheet](../frontend/src/components/mobile/MobileHomeSheet.tsx)、[PlaceDetailPanel](../frontend/src/components/PlaceDetailPanel.tsx) 和 [RoutePanel](../frontend/src/components/routes/RoutePanel.tsx) | 抓手、连续拉伸、实时地图控件位置和三档停靠 | 罗盘旧版固定在半屏以下，盘面会被裁切。首页「共享我的位置」下方采用已有双胶囊行 |
+| [MobileHomeSheet](../frontend/src/components/mobile/MobileHomeSheet.tsx)、[PlaceDetailPanel](../frontend/src/components/PlaceDetailPanel.tsx) 和 [RoutePanel](../frontend/src/components/routes/RoutePanel.tsx) | 抓手、连续拉伸、折叠态 `prism` 液态玻璃胶囊、`.am-card` 分组白卡、实时地图控件位置和三档停靠 | 光影罗盘与地点详情/路线指南对齐同一套三档液态玻璃抽屉与 `.am-card` 白卡；首页底部的「共享我的位置」「报告问题」「检查更新」统一使用 `--am-ios-pill-bg` + `--am-ios-blue` 浅蓝胶囊 |
 | [v13-map-tools.css](../frontend/src/styles/v13-map-tools.css) 和 [v13-onboarding.css](../frontend/src/styles/v13-onboarding.css) | 地图工具的分区控件、导览聚光与轻玻璃承载 | 阅读面使用单层轻雾，表单、提示和底图控制各用对应的材质 |
 | [v13-cards-polish.css](../frontend/src/styles/v13-cards-polish.css) 和 [ShareCardSheet](../frontend/src/components/ShareCardSheet.tsx) | 统一预览、主题与格式选择、保存和分享操作 | 隐藏经纬度时仍保留地名、地址、记录时间。完赛卡随真实站点数量走齐，站点之间用一条细线关联 |
 
@@ -61,7 +61,7 @@
 
 ### 92dvh 功能弹层
 
-设置、高德 Key 配置、添加地点、筛选、空域参考和资料库采用统一的功能入口。手机使用约 `92dvh`，顶部 `28px 28px 0 0`，占住原抽屉的阅读区域。顶栏左侧是标题或返回，右侧复用 `.am-circle-close`。底层为 L0 抽屉地板，L1 分组卡内用 1px 行间分割线。滚动区域与底部行动区各自有明确边界，系统键盘出现时优先让输入内容和确认操作可见。
+设置、高德 Key 配置、添加地点、筛选、空域参考和资料库采用统一的功能入口。手机使用约 `92dvh`，顶部 `28px 28px 0 0`（并保持 `overflow: hidden` 与 `isolation: isolate`），占住原抽屉的阅读区域。顶栏左侧是标题或返回，右侧复用 `.am-circle-close`。底层为 L0 抽屉地板，L1 分组卡统一采用 20px 圆角、1px `--am-card-border`、`--am-card-shadow` 与 `overflow: hidden`，内部使用 1px 行间分割线；交互行的 `:hover` 限在 `@media (hover: hover) and (pointer: fine)` 中，避免手机端触摸后粘滞灰块冲破圆角。滚动区域与底部行动区各自有明确边界，系统键盘出现时优先让输入内容和确认操作可见。
 
 ### 轻量模态卡
 

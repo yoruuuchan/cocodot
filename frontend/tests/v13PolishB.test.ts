@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { Capacitor } from '@capacitor/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AmapKeyGuideModal } from '../src/components/AmapKeyGuideModal';
-import { formatLastBackup, formatStorageUsage } from '../src/components/SettingsModal';
+import {
+  formatLastBackup,
+  formatStorageUsage,
+  resolveDownloadPageUrl,
+} from '../src/components/SettingsModal';
 
 describe('Amap credentials', () => {
   it('masks both inputs and gives each one a separate visibility control', () => {
@@ -34,5 +39,16 @@ describe('local storage status', () => {
     expect(formatLastBackup(null)).toBe('还未备份过');
     expect(formatLastBackup(0)).toBe('刚刚');
     expect(formatLastBackup(15)).toBe('15 天前');
+  });
+});
+
+describe('download page URL resolution', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('always resolves to the official download page in native Android builds', () => {
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    expect(resolveDownloadPageUrl()).toBe('https://urbex.yoru-and-akari.dev/download/');
   });
 });

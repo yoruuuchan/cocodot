@@ -4452,8 +4452,14 @@
   transition: background var(--dur-fast) var(--ease-out);
 }
 
-.settings-nav-row:hover {
-  background: var(--bg-surface);
+@media (hover: hover) and (pointer: fine) {
+  .settings-nav-row:hover {
+    background: var(--bg-surface);
+  }
+}
+
+.settings-nav-row:active {
+  background: var(--am-input-bg, var(--bg-surface));
 }
 
 .settings-nav-row.danger .backup-row-title {

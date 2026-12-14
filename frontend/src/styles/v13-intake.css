@@ -573,10 +573,11 @@
 
 .am-card.am-key-panel,
 .am-card.v13-settings-card {
-  border: 0;
+  border: 1px solid var(--am-card-border);
   border-radius: 20px;
   background: var(--am-card-bg);
-  box-shadow: none;
+  box-shadow: var(--am-card-shadow);
+  overflow: hidden;
 }
 
 [data-theme='yoru'] .settings-modal[data-settings-page='data'] {
@@ -591,6 +592,7 @@
 .am-key-guide-sheet.mobile {
   max-width: none;
   padding-bottom: 0;
+  isolation: isolate;
 }
 
 .am-key-guide-sheet .am-key-head {
@@ -623,6 +625,11 @@
 
 .am-key-guide-scroll {
   overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.am-key-guide-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 .am-key-panel .am-key-active-banner {
@@ -741,7 +748,13 @@
   font-size: var(--am-type-title);
 }
 
-.am-key-panel .am-key-advanced-toggle:hover {
+@media (hover: hover) and (pointer: fine) {
+  .am-key-panel .am-key-advanced-toggle:hover {
+    background: var(--am-input-bg);
+  }
+}
+
+.am-key-panel .am-key-advanced-toggle:active {
   background: var(--am-input-bg);
 }
 
@@ -768,9 +781,10 @@
 }
 
 .am-key-panel .am-key-adv-code {
-  border-radius: 0;
-  border-block: 1px solid var(--am-divider);
-  background: transparent;
+  border-radius: 12px;
+  border: 1px solid var(--am-divider);
+  background: var(--am-input-bg);
+  overflow: hidden;
 }
 
 @media (max-width: 859px) {
@@ -866,11 +880,12 @@
 }
 
 .v13-data-block .v13-restore-row {
-  padding: 4px 0;
+  padding: 6px 0;
 }
 
 .v13-restore-row .settings-nav-row {
-  padding-inline: 0;
+  padding: 10px 8px;
+  border-radius: 14px;
 }
 
 .v13-restore-row .settings-nav-row:disabled {

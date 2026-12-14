@@ -57,7 +57,7 @@ import {
   type MapConfig,
   type RouteMode,
 } from '../api/types';
-import { isNativeApp, resolveGatewayBaseUrl } from '../local/amapKeys';
+import { isNativeApp } from '../local/amapKeys';
 import {
   exportPlacesToGpx,
   exportPlacesToKml,
@@ -179,16 +179,23 @@ export function formatDistributionFlavorLabel(flavor: DistributionFlavor): strin
   return 'Web';
 }
 
+const OFFICIAL_DOWNLOAD_PAGE_URL = 'https://urbex.yoru-and-akari.dev/download/';
+
 export function resolveDownloadPageUrl(): string {
-  const gateway = resolveGatewayBaseUrl().replace(/\/+$/, '');
-  if (gateway) {
-    return `${gateway}/download/`;
+  const envGateway = (import.meta.env.VITE_GATEWAY_URL as string | undefined)
+    ?.trim()
+    .replace(/\/+$/, '');
+  if (envGateway) {
+    return `${envGateway}/download/`;
+  }
+  if (isNativeApp()) {
+    return OFFICIAL_DOWNLOAD_PAGE_URL;
   }
   if (typeof window !== 'undefined' && /^https?:$/i.test(window.location.protocol)) {
     const base = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
     return `${window.location.origin}${base}/download/`;
   }
-  return '/download/';
+  return OFFICIAL_DOWNLOAD_PAGE_URL;
 }
 
 export interface KmlGpxImportSummary {
@@ -847,9 +854,7 @@ function SettingsRecommend({
     }
   };
 
-  const handleOpenLink = async (event: React.MouseEvent<HTMLAnchorElement>, url: string) => {
-    if (!isNativeApp()) return;
-    event.preventDefault();
+  const handleOpenLink = async (url: string) => {
     try {
       await openExternalUrl(url);
     } catch {
@@ -892,12 +897,20 @@ function SettingsRecommend({
 
       {statusMessage && <p className="v12-recommend-caption" role="status">{statusMessage}</p>}
       <div className="v12-recommend-links">
-        <a href={downloadPageUrl} target="_blank" rel="noreferrer noopener" onClick={(event) => void handleOpenLink(event, downloadPageUrl)}>
+        <button
+          type="button"
+          className="v12-recommend-link-btn"
+          onClick={() => void handleOpenLink(downloadPageUrl)}
+        >
           在浏览器打开下载页
-        </a>
-        <a href={RELEASES_URL} target="_blank" rel="noreferrer noopener" onClick={(event) => void handleOpenLink(event, RELEASES_URL)}>
+        </button>
+        <button
+          type="button"
+          className="v12-recommend-link-btn"
+          onClick={() => void handleOpenLink(RELEASES_URL)}
+        >
           GitHub 发布页
-        </a>
+        </button>
       </div>
     </section>
   );
