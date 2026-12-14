@@ -37,7 +37,6 @@ import {
   RotateCcw,
   ScrollText,
   Share2,
-  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -91,7 +90,7 @@ import {
   type NavAppPreference,
   type ThemePreference,
 } from '../utils/appPreferences';
-import { formatByteSize, formatTimestamp } from '../utils/format';
+import { formatTimestamp } from '../utils/format';
 import { glassHaptics, useGlassHapticsEnabled } from '../utils/glassHaptics';
 import { GLASS_SPRING } from '../utils/glassOptics';
 import {
@@ -128,7 +127,6 @@ interface SettingsModalProps {
 }
 
 type SettingsPage = 'root' | 'data' | 'map' | 'about' | 'recommend';
-type RecommendTarget = 'download' | 'release';
 
 const PAGE_TITLES: Record<SettingsPage, string> = {
   root: '设置',
@@ -399,15 +397,27 @@ export function formatBackupReminderCopy(state: BackupReminderState): {
 } {
   if (state.reason === 'never_exported') {
     return {
-      title: '建议顺手留一份本地备份',
-      body: `资料库已有 ${state.placeCount} 个地点，尚未导出过完整备份。有空时存一份 ZIP 到网盘或电脑，换机更安心。`,
+      title: '可以留一份备份了',
+      body: `你已经收藏了 ${state.placeCount} 个地点。有空可以存一份备份，换手机时用得上。`,
     };
   }
   const days = state.daysSinceExport ?? state.thresholdDays;
   return {
-    title: '可以更新一份完整备份了',
-    body: `距上次导出完整备份已过 ${days} 天（当前共 ${state.placeCount} 个地点），有空时导出最新 ZIP 留档更稳妥。`,
+    title: '有空可以更新一下备份',
+    body: `距上次备份已经 ${days} 天。可以把新收藏的地点也存一份。`,
   };
+}
+
+export function formatLastBackup(daysSinceExport: number | null): string {
+  if (daysSinceExport === null) return '还未备份过';
+  return daysSinceExport === 0 ? '刚刚' : `${daysSinceExport} 天前`;
+}
+
+export function formatStorageUsage(usageBytes: number): string {
+  const mb = usageBytes / (1024 * 1024);
+  if (mb < 1) return '不足 1 MB';
+  if (mb < 1024) return `已用 ${Math.round(mb)} MB`;
+  return `已用 ${(mb / 1024).toFixed(1).replace(/\.0$/, '')} GB`;
 }
 
 function parseVersion(version: string) {
@@ -645,6 +655,7 @@ function NavAppDropdown({
 function LegalDocument({
   file,
   title,
+  subtitle,
   open,
   onToggle,
   detailsRef,
@@ -653,6 +664,7 @@ function LegalDocument({
 }: {
   file: BuiltInLegalDocumentFile;
   title: string;
+  subtitle?: string;
   open: boolean;
   onToggle: (nextOpen: boolean) => void;
   detailsRef: (node: HTMLDetailsElement | null) => void;
@@ -667,7 +679,10 @@ function LegalDocument({
       onToggle={(event) => onToggle(event.currentTarget.open)}
     >
       <summary className="settings-nav-row">
-        <span className="backup-row-title">{title}</span>
+        <span className="route-grow">
+          <span className="backup-row-title">{title}</span>
+          {subtitle && <span className="v12-legal-subtitle backup-row-sub">{subtitle}</span>}
+        </span>
         <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" aria-hidden="true" />
       </summary>
       {open && (
@@ -765,8 +780,8 @@ function ReleaseQrCode({ url, label }: { url: string; label: string }) {
       role="img"
       aria-label={label}
       viewBox={`-4 -4 ${qrData.width} ${qrData.width}`}
-      width={qrData.width * 4}
-      height={qrData.width * 4}
+      width={qrData.width * 6}
+      height={qrData.width * 6}
       shapeRendering="crispEdges"
     >
       <rect x={-4} y={-4} width={qrData.width} height={qrData.width} fill="white" />
@@ -775,49 +790,50 @@ function ReleaseQrCode({ url, label }: { url: string; label: string }) {
   );
 }
 
-function SettingsRecommend({ onNotify }: { onNotify?: SettingsModalProps['onNotify'] }) {
-  const [target, setTarget] = useState<RecommendTarget>('download');
+function SettingsRecommend({
+  appIcon,
+  onNotify,
+}: {
+  appIcon: AppIconId;
+  onNotify?: SettingsModalProps['onNotify'];
+}) {
   const [statusMessage, setStatusMessage] = useState('');
   const [sharing, setSharing] = useState(false);
-  const canShareLink = isNativeApp() || canNativeShareText();
   const downloadPageUrl = useMemo(() => resolveDownloadPageUrl(), []);
-  const activeUrl = target === 'download' ? downloadPageUrl : RELEASES_URL;
+  const iconSrc = APP_ICON_OPTIONS.find(({ id }) => id === appIcon)?.previewSrc ?? APP_ICON_OPTIONS[0].previewSrc;
 
-  const handleCopyLink = async () => {
-    const copied = await copyTextToClipboard(activeUrl);
+  const handleCopyLink = async (forSharing = false) => {
+    const copied = await copyTextToClipboard(downloadPageUrl);
     if (copied) {
       glassHaptics.confirm();
-      setStatusMessage(target === 'download' ? '已复制国内直连下载页链接' : '已复制发布页链接');
+      setStatusMessage(forSharing ? '已复制下载链接，可以发给好友' : '已复制下载链接');
     } else {
       glassHaptics.reject();
-      setStatusMessage('可长按下方链接手动复制');
+      setStatusMessage('可长按下方的下载页链接手动复制');
     }
   };
 
   const handleShareLink = async () => {
     if (sharing) return;
+    const native = isNativeApp();
+    if (!native && !canNativeShareText()) {
+      await handleCopyLink(true);
+      return;
+    }
     setSharing(true);
-    const shareText = `${APP_NAME} — 本地优先的地点收藏与路线规划工具`;
+    setStatusMessage('');
+    const shareData = {
+      title: APP_NAME,
+      text: '用 CocoDot 收藏地点、规划路线。',
+      url: downloadPageUrl,
+    };
     try {
-      if (isNativeApp()) {
-        await Share.share({
-          title: APP_NAME,
-          text: shareText,
-          url: activeUrl,
-          dialogTitle: `分享 ${APP_NAME}`,
-        });
-        glassHaptics.confirm();
-        return;
+      if (native) {
+        await Share.share({ ...shareData, dialogTitle: `分享 ${APP_NAME}` });
+      } else {
+        await navigator.share(shareData);
       }
-      if (canNativeShareText()) {
-        await navigator.share({
-          title: APP_NAME,
-          text: shareText,
-          url: activeUrl,
-        });
-        glassHaptics.confirm();
-        return;
-      }
+      glassHaptics.confirm();
     } catch (error) {
       if (
         (error instanceof DOMException && error.name === 'AbortError') ||
@@ -825,98 +841,63 @@ function SettingsRecommend({ onNotify }: { onNotify?: SettingsModalProps['onNoti
       ) {
         return;
       }
-      const copied = await copyTextToClipboard(activeUrl);
-      setStatusMessage(copied ? '已复制链接' : '可长按下方链接手动复制');
+      await handleCopyLink(true);
     } finally {
       setSharing(false);
     }
   };
 
-  const handleOpenDownloadPage = async () => {
+  const handleOpenLink = async (event: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+    if (!isNativeApp()) return;
+    event.preventDefault();
     try {
-      await openExternalUrl(downloadPageUrl);
+      await openExternalUrl(url);
     } catch {
-      onNotify?.('无法打开下载页，请复制链接在浏览器中打开', 'error');
+      onNotify?.('无法打开链接，请重试', 'error');
     }
   };
 
   return (
-    <section className="settings-block v12-recommend-page">
-      <div className="backup-well ya-sunken v12-release-card v12-recommend-card">
+    <section className="settings-block am-card v12-recommend-card">
+      <div className="v12-recommend-intro">
+        <img src={iconSrc} alt="" width={56} height={56} />
         <div className="v12-recommend-brand">
           <strong>{APP_NAME}</strong>
-          <span className="ya-mono">v{APP_VERSION}</span>
+          <span>v{APP_VERSION}</span>
         </div>
+        <p className="v12-recommend-caption">把 CocoDot 分享给一起探索城市的朋友</p>
+      </div>
 
-        <div className="v13-recommend-switch">
-          <LiquidGlassSegmented<RecommendTarget>
-            className="compact"
-            ariaLabel="分享链接来源"
-            svgRefraction={false}
-            value={target}
-            onChange={(next) => {
-              setTarget(next);
-              setStatusMessage('');
-            }}
-            options={[
-              { value: 'download', label: '国内直连下载页' },
-              { value: 'release', label: 'GitHub 发布页' },
-            ]}
-          />
-        </div>
+      <ReleaseQrCode url={downloadPageUrl} label="CocoDot 下载页二维码" />
 
-        <div className="v12-recommend-qr-frame">
-          <ReleaseQrCode
-            url={activeUrl}
-            label={
-              target === 'download'
-                ? 'CocoDot 国内直连静态下载页二维码'
-                : 'CocoDot GitHub 发布页二维码'
-            }
-          />
-        </div>
-        <div className="v12-release-card-content">
-          <p className="v12-recommend-caption">
-            {target === 'download'
-              ? '国内可直连打开，含 FOSS 纯净版与 GMS 便利版安装包说明及校验值'
-              : '扫码打开 GitHub 发布页，分享给一起探索的朋友'}
-          </p>
-          <div className="v12-recommend-actions">
-            <button
-              type="button"
-              className="ya-btn ya-btn-primary ya-btn-sm"
-              onClick={() => void handleCopyLink()}
-            >
-              <Copy size={14} strokeWidth={1.85} />
-              <span>{target === 'download' ? '复制直连下载页链接' : '复制 Release 链接'}</span>
-            </button>
-            {canShareLink && (
-              <button
-                type="button"
-                className="ya-btn ya-btn-secondary ya-btn-sm"
-                disabled={sharing}
-                onClick={() => void handleShareLink()}
-              >
-                <Share2 size={14} strokeWidth={1.85} />
-                <span>分享链接</span>
-              </button>
-            )}
-          </div>
-          {target === 'download' && (
-            <button
-              type="button"
-              className="ya-btn ya-btn-ghost ya-btn-sm v13-recommend-direct-link"
-              onClick={() => void handleOpenDownloadPage()}
-            >
-              <ExternalLink size={13} strokeWidth={1.85} />
-              <span>在浏览器打开静态下载页</span>
-            </button>
-          )}
-          {statusMessage && <p className="backup-row-sub" role="status">{statusMessage}</p>}
-          {statusMessage === '可长按下方链接手动复制' && (
-            <p className="v12-release-url ya-mono">{activeUrl}</p>
-          )}
-        </div>
+      <div className="v12-recommend-actions">
+        <button
+          type="button"
+          className="ya-btn v13-settings-primary"
+          onClick={() => void handleCopyLink()}
+        >
+          <Copy size={16} strokeWidth={1.85} aria-hidden="true" />
+          <span>复制下载链接</span>
+        </button>
+        <button
+          type="button"
+          className="ya-btn v13-settings-secondary"
+          disabled={sharing}
+          onClick={() => void handleShareLink()}
+        >
+          <Share2 size={16} strokeWidth={1.85} aria-hidden="true" />
+          <span>直接分享给好友</span>
+        </button>
+      </div>
+
+      {statusMessage && <p className="v12-recommend-caption" role="status">{statusMessage}</p>}
+      <div className="v12-recommend-links">
+        <a href={downloadPageUrl} target="_blank" rel="noreferrer noopener" onClick={(event) => void handleOpenLink(event, downloadPageUrl)}>
+          在浏览器打开下载页
+        </a>
+        <a href={RELEASES_URL} target="_blank" rel="noreferrer noopener" onClick={(event) => void handleOpenLink(event, RELEASES_URL)}>
+          GitHub 发布页
+        </a>
       </div>
     </section>
   );
@@ -1015,15 +996,15 @@ function SettingsAbout({
             <span className="v13-flavor-badge">{formatDistributionFlavorLabel(flavor)}</span>
           )}
         </div>
-        <div className="backup-well ya-sunken settings-nav-list v12-about-list">
+        <div className="am-card settings-nav-list v12-about-list">
           <button
             type="button"
             className="settings-nav-row"
             onClick={() => void openLink(downloadPageUrl)}
           >
             <div className="route-grow">
-              <div className="backup-row-title">国内直连下载页</div>
-              <div className="backup-row-sub">Android 安装包、风味说明与 SHA-256 校验</div>
+              <div className="backup-row-title">下载页与更新说明</div>
+              <div className="backup-row-sub">获取安卓安装包、查看版本区别与安装方式</div>
             </div>
             <ExternalLink size={15} strokeWidth={1.75} className="route-row-chev" />
           </button>
@@ -1047,13 +1028,14 @@ function SettingsAbout({
 
       <section className="settings-block">
         <h3 className="settings-block-title">许可与隐私</h3>
-        <div className="backup-well ya-sunken settings-nav-list v12-about-list">
+        <div className="am-card settings-nav-list v12-about-list">
           {LEGAL_DOCUMENTS.map((doc, index) => (
             <Fragment key={doc.file}>
               {index > 0 && <div className="settings-nav-divider" />}
               <LegalDocument
                 file={doc.file}
                 title={doc.title}
+                subtitle={flavor === 'foss' && doc.file === 'ADDITIONAL_PERMISSION.md' ? '仅 GMS 便利版适用' : undefined}
                 open={Boolean(openDocs[doc.file])}
                 onToggle={(nextOpen) =>
                   setOpenDocs((prev) => (Boolean(prev[doc.file]) === nextOpen ? prev : { ...prev, [doc.file]: nextOpen }))
@@ -1410,9 +1392,9 @@ export function SettingsModal({
       setStorageStatus(next);
       if (next.granted) {
         glassHaptics.confirm();
-        onNotify?.('已开启本机持久存储保护', 'ok');
+        onNotify?.('已开启防清理保护', 'ok');
       } else {
-        onNotify?.('当前环境暂未授予持久存储，建议定期导出 ZIP 备份', 'info');
+        onNotify?.('目前仍使用系统默认设置，记得定期导出备份', 'info');
       }
     } finally {
       setRequestingPersist(false);
@@ -1425,13 +1407,14 @@ export function SettingsModal({
     try {
       await onResetDemo();
       glassHaptics.confirm();
-      setRestoreSuccess(
+      onNotify?.(
         runtimeMode === 'web_demo' ? '已重置为初始演示数据' : '已导入示例地点数据',
+        'ok',
       );
       await refreshStorageAndReminder();
     } catch (err) {
       glassHaptics.reject();
-      setBackupError(getFriendlyErrorMessage(err, '操作失败'));
+      onNotify?.(getFriendlyErrorMessage(err, '操作失败'), 'error');
     } finally {
       setResettingDemo(false);
     }
@@ -1477,6 +1460,7 @@ export function SettingsModal({
     <div className="modal-scrim center" onClick={onClose}>
       <div
         className="settings-modal ya-surface"
+        data-settings-page={page}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -1787,7 +1771,6 @@ export function SettingsModal({
                     <div className="route-grow">
                       <div className="backup-row-title">推荐 CocoDot</div>
                     </div>
-                    <span className="settings-nav-val">直连下载 / 扫码</span>
                     <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" />
                   </button>
                   {onOpenFeedback && (
@@ -1840,268 +1823,95 @@ export function SettingsModal({
             />
           )}
 
-          {page === 'recommend' && <SettingsRecommend onNotify={onNotify} />}
+          {page === 'recommend' && <SettingsRecommend appIcon={appIcon} onNotify={onNotify} />}
 
           {page === 'data' && (
             <>
-              {/* Calm 14-day local ZIP backup reminder card (NEW-08, zero anxious red styling) */}
-              {showBackupReminder && reminderCopy && (
-                <section className="settings-block">
-                  <div className="v13-backup-reminder-card" role="status">
-                    <div className="v13-backup-reminder-head">
-                      <Archive size={17} strokeWidth={1.85} className="v13-backup-reminder-ico" />
-                      <div className="v13-backup-reminder-copy">
-                        <div className="v13-backup-reminder-title">{reminderCopy.title}</div>
-                        <p className="v13-backup-reminder-text">{reminderCopy.body}</p>
+              <section className="settings-block v13-data-block">
+                <h3 className="v13-data-heading">完整备份与恢复</h3>
+                <div className="am-card v13-settings-card">
+                  {showBackupReminder && reminderCopy && (
+                    <div className="v13-data-row v13-backup-reminder" role="status">
+                      <Archive size={17} strokeWidth={1.85} aria-hidden="true" />
+                      <div>
+                        <strong>{reminderCopy.title}</strong>
+                        <p>{reminderCopy.body}</p>
                       </div>
-                    </div>
-                    <div className="v13-backup-reminder-actions">
-                      <button
-                        type="button"
-                        className="ya-btn ya-btn-primary ya-btn-sm"
-                        disabled={exportingZip || restoring}
-                        onClick={() => void handleZipExport()}
-                      >
-                        {exportingZip ? (
-                          <span className="ya-breathe" />
-                        ) : (
-                          <Download size={14} strokeWidth={1.85} />
-                        )}
-                        <span>{exportingZip ? '打包中…' : '立即导出 ZIP'}</span>
-                      </button>
-                    </div>
-                  </div>
-                </section>
-              )}
-
-              {/* KML / GPX bidirectional migration (NEED-06) */}
-              <section className="settings-block">
-                <div className="settings-block-title">KML / GPX 点位</div>
-                <div className="backup-well ya-sunken">
-                  <div className="backup-row">
-                    <div>
-                      <div className="backup-row-sub">
-                        离线解析 · 自动跳过重名同位点，安全忽略外部 NetworkLink
-                      </div>
-                    </div>
-                  </div>
-                  <div className="route-toolbar">
-                    <button
-                      type="button"
-                      className="ya-btn ya-btn-secondary ya-btn-sm"
-                      disabled={importingKmlGpx || Boolean(exportingGeoFormat) || restoring}
-                      onClick={() => kmlGpxInputRef.current?.click()}
-                    >
-                      {importingKmlGpx ? (
-                        <span className="ya-breathe" />
-                      ) : (
-                        <Upload size={14} strokeWidth={1.85} />
-                      )}
-                      <span>{importingKmlGpx ? '导入中…' : '导入 KML / GPX'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="ya-btn ya-btn-secondary ya-btn-sm"
-                      disabled={Boolean(exportingGeoFormat) || importingKmlGpx || restoring}
-                      onClick={() => void handleKmlGpxExport('kml')}
-                    >
-                      {exportingGeoFormat === 'kml' ? (
-                        <span className="ya-breathe" />
-                      ) : (
-                        <Download size={14} strokeWidth={1.85} />
-                      )}
-                      <span>{exportingGeoFormat === 'kml' ? '导出中…' : '导出 KML'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="ya-btn ya-btn-secondary ya-btn-sm"
-                      disabled={Boolean(exportingGeoFormat) || importingKmlGpx || restoring}
-                      onClick={() => void handleKmlGpxExport('gpx')}
-                    >
-                      {exportingGeoFormat === 'gpx' ? (
-                        <span className="ya-breathe" />
-                      ) : (
-                        <Download size={14} strokeWidth={1.85} />
-                      )}
-                      <span>{exportingGeoFormat === 'gpx' ? '导出中…' : '导出 GPX'}</span>
-                    </button>
-                    <input
-                      ref={kmlGpxInputRef}
-                      type="file"
-                      accept=".kml,.gpx,application/vnd.google-earth.kml+xml,application/gpx+xml,application/xml,text/xml"
-                      aria-label="选择 KML 或 GPX 文件"
-                      hidden
-                      onChange={(e) => void handleKmlGpxImport(e)}
-                    />
-                  </div>
-                  <label className="v13-geo-centroid-opt">
-                    <input
-                      type="checkbox"
-                      checked={includeCentroids}
-                      onChange={(e) => setIncludeCentroids(e.target.checked)}
-                    />
-                    <span>导入时同时将轨迹或区域的中心点记为地点</span>
-                  </label>
-                  {kmlGpxFeedback && (
-                    <div
-                      role="status"
-                      className={`backup-feedback ${kmlGpxFeedback.error ? 'error' : 'ok'}`}
-                    >
-                      {kmlGpxFeedback.message}
                     </div>
                   )}
-                </div>
-              </section>
-
-              <section className="settings-block">
-                <div className="settings-block-title">GeoJSON</div>
-                <div className="backup-well ya-sunken">
-                  <div className="backup-row">
-                    <div>
-                      <div className="backup-row-sub">WGS84 · 自动去重</div>
-                    </div>
-                  </div>
-                  <div className="route-toolbar">
+                  <div className="v13-data-row v13-data-group">
+                    <p className="v13-data-note">
+                      把你收藏的所有地点、照片、合集和路线打成一个压缩包（ZIP），换手机或重装前存一份就放心了。
+                    </p>
                     <button
                       type="button"
-                      className="ya-btn ya-btn-secondary ya-btn-sm"
-                      disabled={exporting || importing || restoring}
-                      onClick={() => void handleGeoJsonExport()}
-                    >
-                      {exporting ? (
-                        <span className="ya-breathe" />
-                      ) : (
-                        <Download size={14} strokeWidth={1.85} />
-                      )}
-                      <span>{exporting ? '导出中…' : '导出'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="ya-btn ya-btn-secondary ya-btn-sm"
-                      disabled={importing || exporting || restoring}
-                      onClick={() => geoJsonInputRef.current?.click()}
-                    >
-                      {importing ? (
-                        <span className="ya-breathe" />
-                      ) : (
-                        <Upload size={14} strokeWidth={1.85} />
-                      )}
-                      <span>{importing ? '导入中…' : '导入'}</span>
-                    </button>
-                    <input
-                      ref={geoJsonInputRef}
-                      type="file"
-                      accept=".geojson,.json,application/geo+json,application/json"
-                      aria-label="选择 GeoJSON 文件"
-                      hidden
-                      onChange={handleGeoJsonImport}
-                    />
-                  </div>
-                  {geoJsonFeedback && (
-                    <div role="status" className={`backup-feedback ${geoJsonFeedback.error ? 'error' : 'ok'}`}>
-                      {geoJsonFeedback.message}
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              <section className="settings-block">
-                <div className="settings-block-title">完整备份</div>
-                <div className="backup-well ya-sunken">
-                  <div className="backup-row">
-                    <div>
-                      <div className="backup-row-title">导出备份</div>
-                      <div className="backup-row-sub">
-                        地点、图片与路线 (ZIP)
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="ya-btn ya-btn-secondary ya-btn-sm"
-                      onClick={() => void handleZipExport()}
+                      className="ya-btn v13-settings-primary"
                       disabled={exportingZip || restoring}
+                      onClick={() => void handleZipExport()}
                     >
-                      {exportingZip ? (
-                        <span className="ya-breathe" />
-                      ) : (
-                        <Download size={14} strokeWidth={1.85} />
-                      )}
-                      <span>{exportingZip ? '打包中…' : '导出'}</span>
+                      {exportingZip ? <span className="ya-breathe" /> : <Download size={16} aria-hidden="true" />}
+                      <span>{exportingZip ? '打包中…' : '导出完整备份'}</span>
                     </button>
                   </div>
-
-                  <div className="backup-divider" />
-
-                  <div className="backup-row">
-                    <div>
-                      <div className="backup-row-title">恢复备份</div>
-                    </div>
+                  <div className="v13-data-row v13-restore-row">
                     <button
                       type="button"
-                      className="ya-btn ya-btn-secondary ya-btn-sm"
-                      onClick={() => fileInputRef.current?.click()}
+                      className="settings-nav-row"
                       disabled={validating || restoring}
+                      onClick={() => fileInputRef.current?.click()}
                     >
-                      {validating ? (
-                        <span className="ya-breathe" />
-                      ) : (
-                        <Upload size={14} strokeWidth={1.85} />
-                      )}
-                      <span>{validating ? '校验中…' : '选择 ZIP'}</span>
+                      <span className="settings-nav-ico">
+                        <RotateCcw size={16} strokeWidth={1.85} aria-hidden="true" />
+                      </span>
+                      <span className="route-grow backup-row-title">{validating ? '正在检查备份…' : '从备份恢复'}</span>
+                      <ChevronRight size={15} className="route-row-chev" aria-hidden="true" />
                     </button>
                     <input
                       ref={fileInputRef}
                       type="file"
                       accept=".zip,application/zip"
+                      aria-label="选择备份文件"
                       hidden
                       onChange={handleFileChange}
                     />
                   </div>
-
                   {backupError && (
-                    <div className="backup-feedback error">
-                      <AlertTriangle size={14} strokeWidth={2} />
+                    <div className="v13-data-row backup-feedback error" role="alert">
+                      <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
                       <span>{backupError}</span>
                     </div>
                   )}
-
                   {restoreSuccess && (
-                    <div className="backup-feedback ok">
-                      <CheckCircle2 size={14} strokeWidth={2} />
+                    <div className="v13-data-row backup-feedback ok" role="status">
+                      <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
                       <span>{restoreSuccess}</span>
                     </div>
                   )}
-
                   {validation && selectedFile && (
-                    <div className="backup-preview">
-                      <div className="backup-preview-head">
-                        校验通过 · {selectedFile.name}
-                      </div>
+                    <div className="v13-data-row v13-data-group v13-backup-preview">
+                      <strong className="backup-row-title">备份文件已通过检查</strong>
+                      <p className="v13-data-note">{selectedFile.name} · {formatTimestamp(validation.createdAt)}</p>
                       <div className="backup-stats">
-                        <span className="ya-badge primary">地点 {validation.places}</span>
-                        <span className="ya-badge primary">图片 {validation.images}</span>
-                        <span className="ya-badge neutral">待规划 {validation.basketItems}</span>
-                        <span className="ya-badge neutral">已保存路线 {validation.savedRoutes}</span>
-                        <span className="ya-badge neutral">地点合集 {validation.collections}</span>
-                        <span className="ya-badge neutral">常用出发点 {validation.departurePoints}</span>
-                      </div>
-                      <div className="backup-meta ya-mono">
-                        备份时间：{formatTimestamp(validation.createdAt)}
-                        <br />
-                        SHA-256：{validation.sha256.slice(0, 12)}…{validation.sha256.slice(-8)}
+                        <span>地点 {validation.places}</span>
+                        <span>照片 {validation.images}</span>
+                        <span>待规划 {validation.basketItems}</span>
+                        <span>路线 {validation.savedRoutes}</span>
+                        <span>合集 {validation.collections}</span>
+                        <span>常用出发点 {validation.departurePoints}</span>
                       </div>
                       <label className="backup-confirm-check">
                         <input
                           type="checkbox"
                           checked={confirmOverwrite}
-                          onChange={(e) => setConfirmOverwrite(e.target.checked)}
+                          onChange={(event) => setConfirmOverwrite(event.target.checked)}
                         />
-                        <span>我确认用这份备份整体覆盖当前资料库，包括地点、图片、路线、合集和常用出发点</span>
+                        <span>我确认用这份备份替换当前资料库。</span>
                       </label>
                       <div className="backup-preview-actions">
                         <button
                           type="button"
                           className="ya-btn ya-btn-ghost ya-btn-sm"
+                          disabled={restoring}
                           onClick={() => {
                             setValidation(null);
                             setSelectedFile(null);
@@ -2113,17 +1923,10 @@ export function SettingsModal({
                         <button
                           type="button"
                           className="ya-btn ya-btn-danger ya-btn-sm"
-                          disabled={!confirmOverwrite || restoring || importing}
-                          onClick={handleRestore}
+                          disabled={!confirmOverwrite || restoring || importing || importingKmlGpx}
+                          onClick={() => void handleRestore()}
                         >
-                          {restoring ? (
-                            <>
-                              <span className="ya-breathe" />
-                              <span>恢复中…</span>
-                            </>
-                          ) : (
-                            '确认覆盖恢复'
-                          )}
+                          {restoring ? '恢复中…' : '确认覆盖恢复'}
                         </button>
                       </div>
                     </div>
@@ -2131,99 +1934,157 @@ export function SettingsModal({
                 </div>
               </section>
 
-              {/* Restrained local persistent storage status (NEW-08) */}
-              {localFirst && (
-                <section className="settings-block">
-                  <div className="settings-block-title">本机存储状态</div>
-                  <div className="status-well ya-sunken v13-storage-status-list">
-                    <div className="v13-storage-kv">
-                      <span>持久保护</span>
-                      <span className="v13-storage-kv-val">
-                        <span
-                          className={`ya-dot ${
-                            storageStatus?.persisted
-                              ? 'success'
-                              : storageStatus?.supported
-                                ? 'frost'
-                                : 'neutral'
-                          }`}
-                        />
-                        <span>
-                          {!storageStatus
-                            ? '检测中…'
-                            : !storageStatus.supported
-                              ? '当前环境未开放接口'
-                              : storageStatus.persisted
-                                ? '已开启持久存储'
-                                : '标准存储（空间紧时可能清理）'}
-                        </span>
-                      </span>
+              <section className="settings-block v13-data-block">
+                <h3 className="v13-data-heading">从其他地图导入或导出</h3>
+                <div className="am-card v13-settings-card">
+                  <div className="v13-data-row v13-data-group">
+                    <div>
+                      <h4 className="backup-row-title">奥维 / 两步路 / Google 地图（KML / GPX）</h4>
+                      <p className="backup-row-sub">把其他地图 App 里存过的标点一键迁进来，或导出带走。</p>
                     </div>
-                    {storageStatus?.usageBytes !== null &&
-                      storageStatus?.quotaBytes !== null &&
-                      storageStatus && (
-                        <div className="v13-storage-kv">
-                          <span>本机占用</span>
-                          <span className="v13-storage-kv-val ya-mono">
-                            {formatByteSize(storageStatus.usageBytes)} /{' '}
-                            {formatByteSize(storageStatus.quotaBytes)}
-                          </span>
-                        </div>
-                      )}
-                    <div className="v13-storage-kv">
-                      <span>上次完整备份</span>
-                      <span className="v13-storage-kv-val ya-mono">
-                        {backupReminder?.lastExportedAt
-                          ? formatTimestamp(backupReminder.lastExportedAt)
-                          : '尚未导出'}
-                      </span>
+                    <div className="v13-data-actions">
+                      <button
+                        type="button"
+                        className="ya-btn v13-settings-secondary"
+                        disabled={importingKmlGpx || Boolean(exportingGeoFormat) || restoring}
+                        onClick={() => kmlGpxInputRef.current?.click()}
+                      >
+                        {importingKmlGpx ? '导入中…' : '导入点位'}
+                      </button>
+                      <button
+                        type="button"
+                        className="ya-btn v13-settings-secondary"
+                        disabled={Boolean(exportingGeoFormat) || importingKmlGpx || restoring}
+                        onClick={() => void handleKmlGpxExport('kml')}
+                      >
+                        {exportingGeoFormat === 'kml' ? '导出中…' : '导出 KML'}
+                      </button>
+                      <button
+                        type="button"
+                        className="ya-btn v13-settings-secondary"
+                        disabled={Boolean(exportingGeoFormat) || importingKmlGpx || restoring}
+                        onClick={() => void handleKmlGpxExport('gpx')}
+                      >
+                        {exportingGeoFormat === 'gpx' ? '导出中…' : '导出 GPX'}
+                      </button>
+                      <input
+                        ref={kmlGpxInputRef}
+                        type="file"
+                        accept=".kml,.gpx,application/vnd.google-earth.kml+xml,application/gpx+xml,application/xml,text/xml"
+                        aria-label="选择 KML 或 GPX 文件"
+                        hidden
+                        onChange={(event) => void handleKmlGpxImport(event)}
+                      />
                     </div>
-                    {storageStatus?.supported && !storageStatus.persisted && (
-                      <div className="v13-backup-reminder-actions">
-                        <button
-                          type="button"
-                          className="ya-btn ya-btn-ghost ya-btn-sm"
-                          disabled={requestingPersist}
-                          onClick={() => void handleRequestPersist()}
-                        >
-                          {requestingPersist ? '申请中…' : '重新申请持久存储'}
-                        </button>
+                    <label className="v13-geo-centroid-opt">
+                      <input
+                        type="checkbox"
+                        checked={includeCentroids}
+                        onChange={(event) => setIncludeCentroids(event.target.checked)}
+                      />
+                      <span>同时把轨迹或区域的中心点记为地点</span>
+                    </label>
+                    {kmlGpxFeedback && (
+                      <div role="status" className={`backup-feedback ${kmlGpxFeedback.error ? 'error' : 'ok'}`}>
+                        {kmlGpxFeedback.message}
                       </div>
                     )}
                   </div>
-                </section>
-              )}
-
-              {localFirst && onResetDemo && (
-                <section className="settings-block">
-                  <div className="settings-block-title">
-                    {runtimeMode === 'web_demo' ? '演示数据' : '示例数据'}
-                  </div>
-                  <div className="backup-well ya-sunken">
-                    <div className="backup-row">
-                      <div className="backup-row-title">
-                        {runtimeMode === 'web_demo' ? '重置演示数据' : '导入示例地点'}
-                      </div>
+                  <div className="v13-data-row v13-data-group">
+                    <div>
+                      <h4 className="backup-row-title">通用地理文件（GeoJSON）</h4>
+                      <p className="backup-row-sub">适合网页端或地图工具交换数据。</p>
+                    </div>
+                    <div className="v13-data-actions">
                       <button
                         type="button"
-                        className="ya-btn ya-btn-secondary ya-btn-sm"
-                        disabled={resettingDemo || restoring}
-                        onClick={() => void handleResetDemo()}
+                        className="ya-btn v13-settings-secondary"
+                        disabled={importing || exporting || restoring}
+                        onClick={() => geoJsonInputRef.current?.click()}
                       >
-                        {resettingDemo ? (
-                          <span className="ya-breathe" />
-                        ) : (
-                          <RotateCcw size={14} strokeWidth={1.85} />
-                        )}
-                        <span>
-                          {resettingDemo
-                            ? '处理中…'
-                            : runtimeMode === 'web_demo'
-                              ? '重置'
-                              : '导入'}
-                        </span>
+                        {importing ? '导入中…' : '导入'}
                       </button>
+                      <button
+                        type="button"
+                        className="ya-btn v13-settings-secondary"
+                        disabled={exporting || importing || restoring}
+                        onClick={() => void handleGeoJsonExport()}
+                      >
+                        {exporting ? '导出中…' : '导出'}
+                      </button>
+                      <input
+                        ref={geoJsonInputRef}
+                        type="file"
+                        accept=".geojson,.json,application/geo+json,application/json"
+                        aria-label="选择 GeoJSON 文件"
+                        hidden
+                        onChange={handleGeoJsonImport}
+                      />
                     </div>
+                    {geoJsonFeedback && (
+                      <div role="status" className={`backup-feedback ${geoJsonFeedback.error ? 'error' : 'ok'}`}>
+                        {geoJsonFeedback.message}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              {localFirst && (
+                <section className="settings-block v13-data-block">
+                  <h3 className="v13-data-heading">本机存储状态</h3>
+                  <div className="am-card v13-settings-card">
+                    <dl className="v13-storage-status-list">
+                      <div className="v13-data-row v13-storage-kv">
+                        <dt>防清理保护</dt>
+                        <dd>
+                          <span>
+                            {!storageStatus
+                              ? '正在检查…'
+                              : storageStatus.persisted
+                                ? '已开启'
+                                : '系统默认（建议定期导出备份）'}
+                          </span>
+                          {storageStatus?.supported && !storageStatus.persisted && (
+                            <button
+                              type="button"
+                              className="ya-btn v13-settings-secondary"
+                              disabled={requestingPersist}
+                              onClick={() => void handleRequestPersist()}
+                            >
+                              {requestingPersist ? '申请中…' : '尝试开启保护'}
+                            </button>
+                          )}
+                        </dd>
+                      </div>
+                      {storageStatus?.usageBytes != null && (
+                        <div className="v13-data-row v13-storage-kv">
+                          <dt>本机占用</dt>
+                          <dd>{formatStorageUsage(storageStatus.usageBytes)}</dd>
+                        </div>
+                      )}
+                      <div className="v13-data-row v13-storage-kv">
+                        <dt>上次备份</dt>
+                        <dd>{formatLastBackup(backupReminder?.daysSinceExport ?? null)}</dd>
+                      </div>
+                    </dl>
+                    {onResetDemo && (
+                      <div className="v13-data-row v13-restore-row">
+                        <button
+                          type="button"
+                          className="settings-nav-row"
+                          disabled={resettingDemo || restoring}
+                          onClick={() => void handleResetDemo()}
+                        >
+                          <span className="backup-row-title route-grow">
+                            {resettingDemo
+                              ? '处理中…'
+                              : runtimeMode === 'web_demo' ? '重置演示数据' : '导入示例地点'}
+                          </span>
+                          <ChevronRight size={15} className="route-row-chev" aria-hidden="true" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </section>
               )}
