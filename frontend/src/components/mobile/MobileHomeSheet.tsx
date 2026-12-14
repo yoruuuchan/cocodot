@@ -233,7 +233,6 @@ export function MobileHomeSheet({
   const [shareLocMenuOpen, setShareLocMenuOpen] = useState(false);
   const [shareLocBusy, setShareLocBusy] = useState<'image' | 'copy' | null>(null);
   const [shareLocCopied, setShareLocCopied] = useState(false);
-  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [importingDemo, setImportingDemo] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const shareLocCopiedTimerRef = useRef<number | null>(null);
@@ -264,7 +263,6 @@ export function MobileHomeSheet({
       setOpenMenuId(null);
       setRouteMenu(null);
       setShareLocMenuOpen(false);
-      setMoreMenuOpen(false);
       setEditingSubview(null);
       setMultiSelectMode(false);
       setSelectedEditIds(new Set());
@@ -276,7 +274,6 @@ export function MobileHomeSheet({
   useEffect(() => {
     setRouteMenu(null);
     setShareLocMenuOpen(false);
-    setMoreMenuOpen(false);
     if (editingSubview && editingSubview !== subview) {
       setEditingSubview(null);
       setMultiSelectMode(false);
@@ -289,17 +286,16 @@ export function MobileHomeSheet({
   }, [subview, editingSubview]);
 
   useEffect(() => {
-    if (!openMenuId && !shareLocMenuOpen && !moreMenuOpen) return;
+    if (!openMenuId && !shareLocMenuOpen) return;
     const onDocPointer = (e: PointerEvent) => {
       if (e.target instanceof Element && !e.target.closest('.am-more-wrap')) {
         setOpenMenuId(null);
         setShareLocMenuOpen(false);
-        setMoreMenuOpen(false);
       }
     };
     document.addEventListener('pointerdown', onDocPointer);
     return () => document.removeEventListener('pointerdown', onDocPointer);
-  }, [openMenuId, shareLocMenuOpen, moreMenuOpen]);
+  }, [openMenuId, shareLocMenuOpen]);
 
   useEffect(() => {
     return () => {
@@ -2051,7 +2047,7 @@ export function MobileHomeSheet({
                       }}
                     >
                       <ImageIcon size={15} strokeWidth={2} />
-                      <span>分享地点图片</span>
+                      <span>分享位置图片</span>
                     </button>
                     <button
                       type="button"
@@ -2081,51 +2077,20 @@ export function MobileHomeSheet({
                   </GlassMenu>
                 </div>
 
-                <div className="am-more-wrap am-share-loc-wrap">
+                <div className="am-split-pill-row">
+                  <button type="button" className="am-home-pill-btn half" onClick={onOpenFeedback}>
+                    <MessageSquareWarning size={18} strokeWidth={2.1} />
+                    <span>报告问题</span>
+                  </button>
                   <button
                     type="button"
-                    className="am-home-pill-btn"
-                    aria-haspopup="menu"
-                    aria-expanded={moreMenuOpen}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setOpenMenuId(null);
-                      setRouteMenu(null);
-                      setShareLocMenuOpen(false);
-                      setMoreMenuOpen((prev) => !prev);
-                    }}
+                    className="am-home-pill-btn half"
+                    disabled={checkingUpdate}
+                    onClick={() => void handleCheckUpdate()}
                   >
-                    <MessageSquareWarning size={18} strokeWidth={2.1} />
-                    <span>更多与帮助</span>
+                    {checkingUpdate ? <span className="ya-breathe" /> : <RefreshCw size={18} strokeWidth={2.1} />}
+                    <span>{checkingUpdate ? '检查中…' : '检查更新'}</span>
                   </button>
-
-                  <GlassMenu open={moreMenuOpen} className="am-popover-menu am-share-loc-menu">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="am-popover-item"
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        onOpenFeedback();
-                      }}
-                    >
-                      <MessageSquareWarning size={15} strokeWidth={2} />
-                      <span>报告问题</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="am-popover-item"
-                      disabled={checkingUpdate}
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        void handleCheckUpdate();
-                      }}
-                    >
-                      <RefreshCw size={15} strokeWidth={2} />
-                      <span>{checkingUpdate ? '检查中…' : '检查更新'}</span>
-                    </button>
-                  </GlassMenu>
                 </div>
 
                 <div className="am-version-footer">

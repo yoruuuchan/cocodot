@@ -261,7 +261,7 @@ function extractAmapErrorInfo(result: unknown): string {
   return '';
 }
 
-function mapAmapJsError(result: unknown, scene: '地点搜索' | '路径规划'): ApiClientError {
+function mapAmapJsError(result: unknown, scene: '地点搜索' | '路径规划' | '地址查询'): ApiClientError {
   const info = extractAmapErrorInfo(result);
   const upper = info.toUpperCase();
   if (upper.includes('INVALID_USER_SCODE')) {
@@ -460,39 +460,91 @@ export async function searchPoiDirect(
   };
 }
 
+export type AmapReverseGeocode = ReverseGeocode & {
+  landmark?: string;
+  road?: string;
+};
+
+function normalizeReverseGeocode(regeo: Record<string, unknown>): AmapReverseGeocode {
+  const comp = (regeo.addressComponent ?? {}) as Record<string, unknown>;
+  const province = asNonEmptyString(comp.province);
+  const activeArea = Array.isArray(regeo.aois) ? regeo.aois[0] : undefined;
+  const nearbyPoi = Array.isArray(regeo.pois)
+    ? regeo.pois.find((poi) => {
+        const distance = asFiniteNonNegativeNumber(poi?.distance);
+        return asNonEmptyString(poi?.name) && (distance === undefined || distance <= 100);
+      })
+    : undefined;
+  const streetNumber = comp.streetNumber as Record<string, unknown> | undefined;
+  const nearbyRoad = Array.isArray(regeo.roads) ? regeo.roads[0] : undefined;
+  const landmark = asNonEmptyString(activeArea?.name) ?? asNonEmptyString(nearbyPoi?.name);
+  const road = asNonEmptyString(streetNumber?.street) ?? asNonEmptyString(comp.street)
+    ?? asNonEmptyString(nearbyRoad?.name);
+  return {
+    address: asNonEmptyString(regeo.formattedAddress) ?? asNonEmptyString(regeo.formatted_address),
+    province,
+    city: asNonEmptyString(comp.city) ?? province,
+    district: asNonEmptyString(comp.district),
+    adcode: asNonEmptyString(comp.adcode),
+    ...(landmark ? { landmark } : {}),
+    ...(road ? { road } : {}),
+  };
+}
+
 export async function reverseGeocodeDirect(
   coordinate: CoordinateInput,
   signal?: AbortSignal,
-): Promise<ReverseGeocode> {
+): Promise<AmapReverseGeocode> {
   const { webServiceKey } = loadLocalAmapConfig();
   if (!webServiceKey) {
     throw new ApiClientError(
       503,
       'MAP_NOT_CONFIGURED',
-      '请先在「设置 → 高德地图 Key」填入 Web 服务 Key 以启用逆地理编码',
+      '配置高德地图 Key 后可查询地址',
     );
   }
   const gcj = toAmapGcj02(coordinate);
   const qs = new URLSearchParams({
     key: webServiceKey,
     location: `${gcj.lng.toFixed(6)},${gcj.lat.toFixed(6)}`,
-    extensions: 'base',
+    radius: '200',
+    extensions: 'all',
   });
-  const data = await getJson(`https://restapi.amap.com/v3/geocode/regeo?${qs.toString()}`, signal);
+  const data = await waitForAmap<Record<string, unknown>>(
+    async (complete) => complete(await getJson(`https://restapi.amap.com/v3/geocode/regeo?${qs}`, signal)),
+    signal,
+    reverseGeocodeTimeout,
+  );
   if (data.status !== '1') {
     throw new ApiClientError(502, 'MAP_UPSTREAM_ERROR', String(data.info || '逆地理编码失败'));
   }
-  const regeo = (data.regeocode ?? {}) as Record<string, unknown>;
-  const comp = (regeo.addressComponent ?? {}) as Record<string, unknown>;
-  const province = asNonEmptyString(comp.province);
-  const city = asNonEmptyString(comp.city) ?? province;
-  return {
-    address: asNonEmptyString(regeo.formatted_address),
-    province,
-    city,
-    district: asNonEmptyString(comp.district),
-    adcode: asNonEmptyString(comp.adcode),
-  };
+  return normalizeReverseGeocode((data.regeocode ?? {}) as Record<string, unknown>);
+}
+
+const reverseGeocodeTimeout = () => new ApiClientError(504, 'MAP_UPSTREAM_TIMEOUT', '高德地址查询超时');
+
+export async function reverseGeocodeViaJsSdk(
+  sdk: AmapSdk,
+  coordinate: CoordinateInput,
+  signal?: AbortSignal,
+): Promise<AmapReverseGeocode> {
+  const amap = await waitForAmap<any>(
+    async (complete) => complete(await loadAmapSdk(sdk)),
+    signal,
+    reverseGeocodeTimeout,
+  );
+  if (typeof amap.Geocoder !== 'function') {
+    await waitForAmap<void>(
+      (complete) => amap.plugin('AMap.Geocoder', complete),
+      signal,
+      reverseGeocodeTimeout,
+    );
+  }
+  if (typeof amap.Geocoder !== 'function') {
+    throw new ApiClientError(502, 'MAP_UPSTREAM_ERROR', '高德地址查询插件不可用，请重试');
+  }
+  const regeo = await getAddressViaJsGeocoder(amap, toAmapGcj02(coordinate), 'all', signal);
+  return normalizeReverseGeocode(regeo);
 }
 
 function amapEstimate(
@@ -649,7 +701,7 @@ async function estimateViaWebService(
 }
 
 function waitForAmap<T>(
-  start: (complete: (result: T) => void) => void,
+  start: (complete: (result: T) => void) => void | Promise<void>,
   signal?: AbortSignal,
   createTimeoutError: () => Error = () =>
     new ApiClientError(504, 'MAP_UPSTREAM_TIMEOUT', '高德路径规划超时，请检查网络后重试'),
@@ -669,7 +721,8 @@ function waitForAmap<T>(
     }
     signal?.addEventListener('abort', cancel, { once: true });
     try {
-      start((result) => finish(() => resolve(result)));
+      void Promise.resolve(start((result) => finish(() => resolve(result))))
+        .catch((error) => finish(() => reject(error)));
     } catch (error) {
       finish(() => reject(error));
     }
@@ -811,6 +864,28 @@ function parseTransferRoute(result: unknown): EphemeralRouteEstimate | null {
   });
 }
 
+async function getAddressViaJsGeocoder(
+  amap: any,
+  point: Gcj02,
+  extensions: 'base' | 'all',
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  signal?.throwIfAborted();
+  const geocoder = new amap.Geocoder(extensions === 'all' ? { extensions, radius: 200 } : { extensions });
+  const { status, result } = await waitForAmap<{ status: string; result: unknown }>(
+    (complete) => {
+      geocoder.getAddress(toAmapLngLat(amap, point), (geoStatus: string, geoResult: unknown) => {
+        complete({ status: geoStatus, result: geoResult });
+      });
+    },
+    signal,
+    reverseGeocodeTimeout,
+  );
+  const regeo = (result as { regeocode?: Record<string, unknown> } | null)?.regeocode;
+  if (status !== 'complete' || !regeo) throw mapAmapJsError(result, '地址查询');
+  return regeo;
+}
+
 async function resolveCityViaJsGeocoder(
   amap: any,
   origin: Gcj02,
@@ -820,21 +895,8 @@ async function resolveCityViaJsGeocoder(
     return null;
   }
   try {
-    const geocoder = new amap.Geocoder({ extensions: 'base' });
-    const { status, result } = await waitForAmap<{ status: string; result: unknown }>(
-      (complete) => {
-        geocoder.getAddress(toAmapLngLat(amap, origin), (geoStatus: string, geoResult: unknown) => {
-          complete({ status: geoStatus, result: geoResult });
-        });
-      },
-      signal,
-      () => new ApiClientError(504, 'MAP_UPSTREAM_TIMEOUT', '高德逆地理编码超时'),
-    );
-    if (status !== 'complete' || !result || typeof result !== 'object') {
-      return null;
-    }
-    const regeocode = (result as { regeocode?: Record<string, unknown> }).regeocode;
-    const comp = (regeocode?.addressComponent ?? {}) as Record<string, unknown>;
+    const regeo = await getAddressViaJsGeocoder(amap, origin, 'base', signal);
+    const comp = (regeo.addressComponent ?? {}) as Record<string, unknown>;
     return asNonEmptyString(comp.city) ?? asNonEmptyString(comp.province);
   } catch (err) {
     if (isAbortError(err)) throw err;

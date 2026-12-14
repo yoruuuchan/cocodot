@@ -160,9 +160,9 @@ function collectCardText(data: RouteExportData): string {
   return Array.from(new Set(parts.join(''))).join('');
 }
 
-async function ensureCardFontsLoaded(data: RouteExportData): Promise<void> {
+async function ensureCardFontsLoaded(data: RouteExportData, extra = ''): Promise<void> {
   if (typeof document === 'undefined' || !('fonts' in document)) return;
-  const sample = collectCardText(data);
+  const sample = collectCardText(data) + extra;
   await Promise.allSettled([
     document.fonts.load('400 14px "Geist"', sample),
     document.fonts.load('500 15px "Geist"', sample),
@@ -962,9 +962,8 @@ export async function renderRouteCardCanvas(
 
 /* ==================== Completion memorial card (LOOP-03) ==================== */
 
-/** Logical finish-card size; rendered at 2x so the shared image is 1080 x 1620. */
+/** Logical finish-card width. Height follows the actual number of stops. */
 export const FINISH_CARD_WIDTH = 540;
-export const FINISH_CARD_HEIGHT = 810;
 const FINISH_CARD_SCALE = 2;
 
 /**
@@ -1047,53 +1046,69 @@ export async function renderRouteFinishCardCanvas(
   const theme = options.theme ?? getActiveCardTheme();
   const model = composeRouteFinishCardModel(route, options);
   const shareData = options.hideExactCoordinates === false ? route : redactRouteShareData(route);
-  await ensureCardFontsLoaded(shareData);
+  await ensureCardFontsLoaded(shareData, '完赛于站点全程距离预计用时未记录这条路线的站点已从地点库移除全程完赛');
 
   const palette = PALETTES[theme];
   const canvas = document.createElement('canvas');
-  canvas.width = FINISH_CARD_WIDTH * FINISH_CARD_SCALE;
-  canvas.height = FINISH_CARD_HEIGHT * FINISH_CARD_SCALE;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Unable to initialize finish card context');
-  ctx.scale(FINISH_CARD_SCALE, FINISH_CARD_SCALE);
-  ctx.textBaseline = 'top';
 
   const outerPad = 24;
-  const cardW = FINISH_CARD_WIDTH - outerPad * 2;
-  const cardH = FINISH_CARD_HEIGHT - outerPad * 2;
   const pad = 28;
+  const cardW = FINISH_CARD_WIDTH - outerPad * 2;
   const contentX = outerPad + pad;
   const contentW = cardW - pad * 2;
 
+  const names = model.stopNames.slice(0, 16);
+  const titleLineHeight = 34;
+  const metaHeight = 48;
+  const statsHeight = 78;
+  const statsGap = 20;
+  const stopPad = 16;
+  const stopRowHeight = 28;
+  const stopListHeight = stopPad * 2 + Math.max(1, names.length) * stopRowHeight;
+  const footerGap = 18;
+  const footerHeight = 16;
+  setFont(ctx, 700, 26, 'ui');
+  const titleLines = wrapText(ctx, model.title, contentW).slice(0, 2);
+  const cardH = pad * 2 + titleLines.length * titleLineHeight + metaHeight +
+    statsHeight + statsGap + stopListHeight + footerGap + footerHeight;
+  const logicalHeight = outerPad * 2 + cardH;
+
+  canvas.width = FINISH_CARD_WIDTH * FINISH_CARD_SCALE;
+  canvas.height = logicalHeight * FINISH_CARD_SCALE;
+  ctx.scale(FINISH_CARD_SCALE, FINISH_CARD_SCALE);
+  ctx.textBaseline = 'top';
+
   // 1. Base plane + the same two soft washes the itinerary card uses
   ctx.fillStyle = palette.bgBase;
-  ctx.fillRect(0, 0, FINISH_CARD_WIDTH, FINISH_CARD_HEIGHT);
+  ctx.fillRect(0, 0, FINISH_CARD_WIDTH, logicalHeight);
 
   const topRightWash = ctx.createRadialGradient(
     FINISH_CARD_WIDTH * 0.86,
-    -FINISH_CARD_HEIGHT * 0.04,
+    -logicalHeight * 0.04,
     0,
     FINISH_CARD_WIDTH * 0.86,
-    -FINISH_CARD_HEIGHT * 0.04,
+    -logicalHeight * 0.04,
     FINISH_CARD_WIDTH * 0.85,
   );
   topRightWash.addColorStop(0, palette.washPrimary);
   topRightWash.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = topRightWash;
-  ctx.fillRect(0, 0, FINISH_CARD_WIDTH, FINISH_CARD_HEIGHT);
+  ctx.fillRect(0, 0, FINISH_CARD_WIDTH, logicalHeight);
 
   const bottomLeftWash = ctx.createRadialGradient(
     FINISH_CARD_WIDTH * 0.05,
-    FINISH_CARD_HEIGHT * 1.02,
+    logicalHeight * 1.02,
     0,
     FINISH_CARD_WIDTH * 0.05,
-    FINISH_CARD_HEIGHT * 1.02,
+    logicalHeight * 1.02,
     FINISH_CARD_WIDTH * 0.72,
   );
   bottomLeftWash.addColorStop(0, palette.washEmber);
   bottomLeftWash.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = bottomLeftWash;
-  ctx.fillRect(0, 0, FINISH_CARD_WIDTH, FINISH_CARD_HEIGHT);
+  ctx.fillRect(0, 0, FINISH_CARD_WIDTH, logicalHeight);
 
   drawRaisedRect(ctx, outerPad, outerPad, cardW, cardH, 28, palette.bgSurface, palette);
 
@@ -1101,23 +1116,20 @@ export async function renderRouteFinishCardCanvas(
 
   // 2. Route title
   setFont(ctx, 700, 26, 'ui');
-  const titleLines = wrapText(ctx, model.title, contentW).slice(0, 2);
   ctx.fillStyle = palette.ink1;
   for (const line of titleLines) {
     ctx.fillText(line, contentX, cursor);
-    cursor += 34;
+    cursor += titleLineHeight;
   }
 
   // 3. Mode + completion date
-  cursor += 8;
   setFont(ctx, 500, 12.5, 'ui');
   ctx.fillStyle = palette.ink3;
-  ctx.fillText(`${model.modeLabel} · 完赛于 ${model.finishedOnLabel}`, contentX, cursor);
-  cursor += 22 + 18;
+  ctx.fillText(`${model.modeLabel} · 完赛于 ${model.finishedOnLabel}`, contentX, cursor + 8);
+  cursor += metaHeight;
 
   // 4. Three restrained metrics
-  const statH = 78;
-  drawInsetRect(ctx, contentX, cursor, contentW, statH, 18, palette.bgSunken, palette);
+  drawInsetRect(ctx, contentX, cursor, contentW, statsHeight, 20, palette.bgSunken, palette);
   const metrics: Array<{ label: string; value: string; mono: boolean }> = [
     { label: '站点', value: model.stopCountLabel, mono: true },
     { label: '全程距离', value: model.distanceText ?? '未记录', mono: true },
@@ -1127,7 +1139,7 @@ export async function renderRouteFinishCardCanvas(
   const metricW = (contentW - 36 - metricGap * 2) / 3;
   metrics.forEach((metric, index) => {
     const x = contentX + 18 + index * (metricW + metricGap);
-    setFont(ctx, 500, 11, 'ui');
+    setFont(ctx, 500, 12, 'ui');
     ctx.fillStyle = palette.ink3;
     ctx.fillText(metric.label, x, cursor + 16);
     const size = fitFontSize(ctx, metric.value, metricW, [19, 17, 15, 13], metric.mono ? 'mono' : 'ui');
@@ -1135,46 +1147,47 @@ export async function renderRouteFinishCardCanvas(
     ctx.fillStyle = palette.ink1;
     ctx.fillText(truncateToWidth(ctx, metric.value, metricW), x, cursor + 36);
   });
-  cursor += statH + 20;
+  cursor += statsHeight + statsGap;
 
-  // 5. Stop list well, sized to absorb the remaining height
-  const footerTextY = outerPad + cardH - pad - 14;
-  const wellBottom = footerTextY - 18;
-  const wellH = Math.max(120, wellBottom - cursor);
-  drawInsetRect(ctx, contentX, cursor, contentW, wellH, 18, palette.bgSunken, palette);
+  // 5. List the actual stops at a readable row height.
+  drawInsetRect(ctx, contentX, cursor, contentW, stopListHeight, 20, palette.bgSunken, palette);
+  const nodeX = contentX + 22;
+  const nameX = nodeX + 14;
+  const nameWidth = contentX + contentW - stopPad - nameX;
+  const firstRowY = cursor + stopPad + stopRowHeight / 2;
+  ctx.textBaseline = 'middle';
 
-  const rowPadX = 18;
-  const rowMaxW = contentW - rowPadX * 2 - 18;
-  const names = model.stopNames.slice(0, 16);
+  if (names.length > 1) {
+    ctx.beginPath();
+    ctx.moveTo(nodeX, firstRowY);
+    ctx.lineTo(nodeX, firstRowY + (names.length - 1) * stopRowHeight);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = palette.line2;
+    ctx.stroke();
+  }
   if (names.length === 0) {
     setFont(ctx, 500, 13, 'ui');
     ctx.fillStyle = palette.ink3;
-    ctx.fillText('这条路线的站点已从地点库移除', contentX + rowPadX, cursor + 20);
-  } else {
-    const rowHeight = Math.min(34, Math.max(22, (wellH - 32) / names.length));
-    const blockH = rowHeight * names.length;
-    let rowY = cursor + Math.max(16, (wellH - blockH) / 2) + rowHeight / 2;
-    ctx.textBaseline = 'middle';
-    for (const name of names) {
-      ctx.save();
-      ctx.fillStyle = palette.primary500;
-      ctx.beginPath();
-      ctx.arc(contentX + rowPadX + 3, rowY, 2.6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-      setFont(ctx, 500, 14, 'ui');
-      ctx.fillStyle = palette.ink1;
-      ctx.fillText(truncateToWidth(ctx, name, rowMaxW), contentX + rowPadX + 16, rowY);
-      rowY += rowHeight;
-    }
-    ctx.textBaseline = 'top';
+    ctx.fillText('这条路线的站点已从地点库移除', contentX + stopPad, firstRowY);
   }
+  setFont(ctx, 500, 14, 'ui');
+  names.forEach((name, index) => {
+    const rowY = firstRowY + index * stopRowHeight;
+    ctx.fillStyle = palette.primary500;
+    ctx.beginPath();
+    ctx.arc(nodeX, rowY, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = palette.ink1;
+    ctx.fillText(truncateToWidth(ctx, name, nameWidth), nameX, rowY);
+  });
+  ctx.textBaseline = 'top';
+  const footerTextY = cursor + stopListHeight + footerGap;
 
   // 6. Quiet footer: completion state on the left, brand mark on the right
-  setFont(ctx, 600, 11.5, 'ui');
+  setFont(ctx, 600, 12, 'ui');
   ctx.fillStyle = palette.primary700;
   ctx.fillText('全程完赛', contentX, footerTextY);
-  setFont(ctx, 400, 11.5, 'ui');
+  setFont(ctx, 400, 12, 'ui');
   ctx.fillStyle = palette.ink3;
   const brandW = ctx.measureText(APP_NAME).width;
   ctx.fillText(APP_NAME, contentX + contentW - brandW, footerTextY);
