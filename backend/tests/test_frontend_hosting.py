@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from urbex.app import create_app
 
 INDEX = "<!doctype html><title>Frontend test</title>"
+DOWNLOAD_INDEX = "<!doctype html><title>CocoDot Android download</title>"
 HTML = {"Accept": "text/html"}
 
 
@@ -40,6 +41,45 @@ def test_frontend_dist_serves_the_spa_and_leaves_api_and_sdk_routes_available(se
 def test_backend_starts_before_the_frontend_is_built(client):
     assert client.get("/").status_code == 404
     assert client.get(f"{API}/health").json() == {"status": "ok"}
+
+
+def test_download_urls_serve_the_download_page_and_fresh_manifest(settings):
+    dist = settings.frontend_dist
+    download = dist / "download"
+    download.mkdir(parents=True)
+    (dist / "index.html").write_text(INDEX, encoding="utf-8")
+    (download / "index.html").write_text(DOWNLOAD_INDEX, encoding="utf-8")
+    (download / "release-manifest.json").write_text('{"version": "1.3.0"}', encoding="utf-8")
+
+    with TestClient(create_app(settings)) as client:
+        canonical = client.get("/download?wechat=1", headers=HTML)
+        assert canonical.url.path == "/download/"
+        assert canonical.url.params["wechat"] == "1"
+        for page in (canonical, client.get("/download/"), client.get("/download/index.html")):
+            assert page.status_code == 200 and page.text == DOWNLOAD_INDEX
+            assert page.headers["content-type"].startswith("text/html")
+            assert page.headers["cache-control"] == "no-cache"
+
+        manifest = client.get("/download/release-manifest.json", headers=HTML)
+        assert manifest.status_code == 200 and manifest.json() == {"version": "1.3.0"}
+        assert manifest.headers["content-type"].startswith("application/json")
+        assert manifest.headers["cache-control"] == "no-cache"
+        revalidated = client.get(
+            "/download/release-manifest.json",
+            headers={"If-None-Match": manifest.headers["etag"]},
+        )
+        assert revalidated.status_code == 304
+        assert revalidated.headers["cache-control"] == "no-cache"
+
+
+def test_missing_download_files_do_not_fall_back_to_the_spa(settings):
+    dist = settings.frontend_dist
+    (dist / "download").mkdir(parents=True)
+    (dist / "index.html").write_text(INDEX, encoding="utf-8")
+
+    with TestClient(create_app(settings)) as client:
+        for path in ("/download", "/download/", "/download/index.html", "/download/missing"):
+            assert client.get(path, headers=HTML).status_code == 404
 
 
 def test_airspace_endpoint_is_gone_for_signed_in_users(client):

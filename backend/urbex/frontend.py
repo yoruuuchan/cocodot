@@ -10,7 +10,8 @@ from starlette.types import Scope
 from .maps import AMAP_PROXY_PATH
 
 RESERVED_ROOTS = {"api", AMAP_PROXY_PATH.lstrip("/")}
-ASSET_ROOTS = {"assets", "fonts"}
+ASSET_ROOTS = {"assets", "download", "fonts"}
+DOWNLOAD_MANIFEST = Path("download/release-manifest.json")
 
 
 class FrontendFiles(StaticFiles):
@@ -32,6 +33,8 @@ class FrontendFiles(StaticFiles):
                 raise
             response = await super().get_response("index.html", scope)
 
-        if response.headers.get("content-type", "").startswith("text/html"):
+        if requested == DOWNLOAD_MANIFEST or response.headers.get("content-type", "").startswith(
+            "text/html"
+        ):
             response.headers["Cache-Control"] = "no-cache"
         return response

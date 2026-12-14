@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertTriangle, Check, ChevronDown, Copy, ExternalLink, Eye, EyeOff, KeyRound, Save, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, Copy, ExternalLink, Eye, EyeOff, X } from 'lucide-react';
 import { GITHUB_REPO_URL, type MapConfig } from '../api/types';
 import {
   clearLocalAmapKeys,
@@ -38,6 +38,7 @@ export function AmapKeyGuideModal({
   const [securityJsCode, setSecurityJsCode] = useState('');
   const [webServiceKey, setWebServiceKey] = useState('');
   const [keyVisible, setKeyVisible] = useState(false);
+  const [securityCodeVisible, setSecurityCodeVisible] = useState(false);
   const [preferredEngine, setPreferredEngine] = useState<PreferredMapEngine>('auto');
   const [guideOpen, setGuideOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -46,6 +47,10 @@ export function AmapKeyGuideModal({
   const [copied, setCopied] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const errorRef = useRef<HTMLParagraphElement | null>(null);
+  const titleId = useId();
+  const guideId = useId();
+  const advancedId = useId();
 
   const clearPendingCloseTimer = () => {
     if (closeTimerRef.current !== null) {
@@ -75,11 +80,16 @@ export function AmapKeyGuideModal({
     setWebServiceKey(cfg.webServiceKey);
     setPreferredEngine(cfg.preferredEngine);
     setKeyVisible(false);
+    setSecurityCodeVisible(false);
     setGuideOpen(!mapConfig?.sdk);
     setAdvancedOpen(false);
     setSavedNotice(false);
     setValidationError(null);
   }, [open, mapConfig?.sdk]);
+
+  useEffect(() => {
+    if (validationError) errorRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [validationError]);
 
   const commitSave = (
     nextEngine: PreferredMapEngine,
@@ -155,6 +165,8 @@ export function AmapKeyGuideModal({
     setWebJsKey('');
     setSecurityJsCode('');
     setWebServiceKey('');
+    setKeyVisible(false);
+    setSecurityCodeVisible(false);
     setPreferredEngine('auto');
     clearLocalAmapKeys({ preferredEngine: 'auto' });
     resetAmapSdkCache();
@@ -195,7 +207,7 @@ export function AmapKeyGuideModal({
         >
           <motion.section
             className={`am-key-guide-sheet ${isMobile ? 'mobile' : 'desktop'}`}
-            aria-label="高德地图配置"
+            aria-labelledby={titleId}
             role="dialog"
             aria-modal="true"
             initial={isMobile ? { y: 48, opacity: 0 } : { scale: 0.96, opacity: 0 }}
@@ -204,13 +216,21 @@ export function AmapKeyGuideModal({
             transition={GLASS_SPRING}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="am-feedback-head">
-              <div className="am-feedback-title-wrap">
-                <span className="am-feedback-ico">
-                  <KeyRound size={17} strokeWidth={2} />
-                </span>
-                <h2 className="am-feedback-title">高德地图配置</h2>
-              </div>
+            {isMobile && (
+              <motion.button
+                type="button"
+                className="am-key-grabber"
+                aria-label="收起高德地图设置"
+                onClick={onClose}
+                onPanEnd={(_, { offset }) => {
+                  if (offset.y > 32) onClose();
+                }}
+              >
+                <span className="am-grabber-bar" aria-hidden="true" />
+              </motion.button>
+            )}
+            <div className="settings-head am-key-head">
+              <h2 id={titleId} className="settings-title">高德地图设置</h2>
               <button
                 type="button"
                 className="am-circle-close"
@@ -223,263 +243,283 @@ export function AmapKeyGuideModal({
             </div>
 
             <div className="am-key-guide-scroll">
-              {isUsingAmap ? (
-                <div className="am-card am-key-active-banner">
+              <div className="am-card am-key-panel">
+                <div className="am-key-active-banner">
                   <span className="am-key-active-left">
-                    <span className="ya-dot success" />
-                    <span>已启用高德地图</span>
+                    <span className={isUsingAmap ? 'ya-dot success' : 'ya-dot neutral'} aria-hidden="true" />
+                    <span>{isUsingAmap ? '已启用高德地图' : '当前使用开源底图'}</span>
                   </span>
-                  <button
-                    type="button"
-                    className="am-link-blue-btn"
-                    onClick={handleSwitchToOpenMap}
-                  >
-                    切回开源底图
-                  </button>
-                </div>
-              ) : (
-                <div className="am-card am-key-active-banner">
-                  <span className="am-key-active-left">
-                    <span className="ya-dot primary" />
-                    <span>当前使用 OpenFreeMap 开源矢量底图</span>
-                  </span>
-                </div>
-              )}
-
-              {validationError && (
-                <p className="form-error-banner" role="alert">
-                  <AlertTriangle size={14} strokeWidth={2} />
-                  <span>{validationError}</span>
-                </p>
-              )}
-
-              {/* Key & Security Code Form */}
-              <div className="am-card am-key-form">
-                <div className="am-key-form-head">
-                  <span className="am-key-step-head">
-                    <strong>Web 端 Key (JS API)</strong>
-                  </span>
-                  {hasSavedInput && (
+                  {isUsingAmap && (
                     <button
                       type="button"
-                      className="am-link-blue-btn"
-                      onClick={handleClearKeys}
+                      className="am-key-text-button"
+                      onClick={handleSwitchToOpenMap}
                     >
-                      清空
+                      切回开源底图
                     </button>
                   )}
                 </div>
-
-                <div className="am-key-secret-field">
-                  <label className="am-feedback-field">
-                    <span>Key</span>
-                    <input
-                      type={keyVisible ? 'text' : 'password'}
-                      className="ya-input ya-mono"
-                      placeholder="输入高德 Key"
-                      autoComplete="off"
-                      spellCheck={false}
-                      value={webJsKey}
-                      onChange={(e) => {
-                        setWebJsKey(e.target.value);
-                        if (validationError) setValidationError(null);
-                      }}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    className="am-key-reveal-btn"
-                    aria-pressed={keyVisible}
-                    aria-label={keyVisible ? '隐藏 Key' : '显示 Key'}
-                    onClick={() => setKeyVisible((v) => !v)}
-                  >
-                    {keyVisible ? <EyeOff size={14} strokeWidth={2} /> : <Eye size={14} strokeWidth={2} />}
-                    <span>{keyVisible ? '隐藏' : '显示'}</span>
-                  </button>
-                </div>
-
-                <label className="am-feedback-field">
-                  <span>安全密钥</span>
-                  <input
-                    type="password"
-                    className="ya-input ya-mono"
-                    placeholder="输入安全密钥"
-                    value={securityJsCode}
-                    onChange={(e) => {
-                      setSecurityJsCode(e.target.value);
-                      if (validationError) setValidationError(null);
+                <form
+                  className="am-key-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    handlePrimarySave();
+                  }}
+                >
+                  <KeyInput
+                    label="Web 端 Key"
+                    toggleLabel="Key"
+                    placeholder="粘贴高德 Web 端 Key"
+                    value={webJsKey}
+                    visible={keyVisible}
+                    onToggle={() => setKeyVisible((value) => !value)}
+                    onChange={(value) => {
+                      setWebJsKey(value);
+                      setValidationError(null);
                     }}
                   />
-                </label>
-
-                <button
-                  type="button"
-                  className="am-detail-primary-cta compact"
-                  onClick={handlePrimarySave}
-                >
-                  {savedNotice ? <Check size={16} strokeWidth={2.4} /> : <Save size={15} strokeWidth={2.2} />}
-                  <span>{savedNotice ? '已保存' : '保存并启用'}</span>
-                </button>
-
-                <p className="am-key-privacy-note">
-                  仅保存在本机浏览器 / 设备本地，清空后可随时退回 OpenFreeMap 开源底图。
-                </p>
-              </div>
-
-              {/* Collapsible key tutorial (expanded by default only when not yet configured) */}
-              <div className="am-card am-key-advanced-card">
-                <button
-                  type="button"
-                  className="am-key-advanced-toggle"
-                  aria-expanded={guideOpen}
-                  onClick={() => setGuideOpen((v) => !v)}
-                >
-                  <span>如何获取 Key</span>
-                  <ChevronDown
-                    size={16}
-                    strokeWidth={2}
-                    className={`am-key-advanced-chevron ${guideOpen ? 'open' : ''}`}
+                  <KeyInput
+                    label="安全密钥"
+                    placeholder="粘贴安全密钥"
+                    value={securityJsCode}
+                    visible={securityCodeVisible}
+                    onToggle={() => setSecurityCodeVisible((value) => !value)}
+                    onChange={(value) => {
+                      setSecurityJsCode(value);
+                      setValidationError(null);
+                    }}
                   />
-                </button>
-
-                {guideOpen && (
-                  <div className="am-key-advanced-body">
-                    <ol className="am-key-simple-list">
-                      <li>登录高德开放平台并完成个人实名认证</li>
-                      <li>进入「我的应用」→「创建新应用」</li>
-                      <li>
-                        点「添加 Key」，平台选 <strong>Web 端 (JS API)</strong>，复制{' '}
-                        <strong>Key</strong> 和 <strong>安全密钥</strong>
-                      </li>
-                    </ol>
-                    <a
-                      href="https://lbs.amap.com/"
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      className="am-key-portal-btn"
-                      onClick={(e) => handleOpenLink(e, 'https://lbs.amap.com/')}
-                    >
-                      <span>前往高德开放平台</span>
-                      <ExternalLink size={14} strokeWidth={2.1} />
-                    </a>
-                  </div>
-                )}
-              </div>
-
-              {/* Collapsible developer-oriented advanced options */}
-              <div className="am-card am-key-advanced-card">
-                <button
-                  type="button"
-                  className="am-key-advanced-toggle"
-                  aria-expanded={advancedOpen}
-                  onClick={() => setAdvancedOpen((v) => !v)}
-                >
-                  <span>高级选项</span>
-                  <ChevronDown
-                    size={16}
-                    strokeWidth={2}
-                    className={`am-key-advanced-chevron ${advancedOpen ? 'open' : ''}`}
-                  />
-                </button>
-
-                {advancedOpen && (
-                  <div className="am-key-advanced-body">
-                    <div className="am-key-adv-section">
-                      <div className="am-key-adv-head">
-                        <h4 className="am-key-adv-title">底图渲染引擎</h4>
-                      </div>
-                      <div className="am-engine-pills">
-                        {(
-                          [
-                            { id: 'auto', label: '自动' },
-                            { id: 'open', label: '开源矢量底图' },
-                            { id: 'amap', label: '仅高德 JS API' },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            className={`am-chip ${preferredEngine === opt.id ? 'selected' : ''}`}
-                            onClick={() => {
-                              setPreferredEngine(opt.id);
-                              if (validationError) setValidationError(null);
-                            }}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                      <p className="am-key-field-hint">
-                        自动模式下填写个人高德 Key 后立即热切高德，清空或选「开源矢量底图」时使用 OpenFreeMap。
-                      </p>
-                    </div>
-
-                    <div className="am-key-adv-section">
-                      <div className="am-key-adv-head">
-                        <h4 className="am-key-adv-title">Web 服务 Key</h4>
-                        <span className="am-key-adv-tag">仅安卓端原生直连</span>
-                      </div>
-                      <input
-                        type="text"
-                        className="am-flat-input ya-mono"
-                        placeholder="高德「Web 服务」平台 Key（纯网页端留空）"
-                        aria-label="高德 Web 服务 Key"
-                        value={webServiceKey}
-                        onChange={(e) => setWebServiceKey(e.target.value)}
-                      />
-                      <p className="am-key-field-hint">
-                        用于 POI 搜索、逆地理编码与实时算路。
-                      </p>
-                      <button
-                        type="button"
-                        className="am-key-adv-save-btn"
-                        onClick={handleAdvancedSave}
-                      >
-                        保存高级配置
+                  {validationError && (
+                    <p ref={errorRef} className="am-key-error" role="alert">
+                      <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
+                      <span>{validationError}</span>
+                    </p>
+                  )}
+                  <button type="submit" className="ya-btn v13-settings-primary">
+                    {savedNotice && <Check size={16} strokeWidth={2.2} aria-hidden="true" />}
+                    <span>{savedNotice ? '已保存' : '保存并启用'}</span>
+                  </button>
+                  <div className="am-key-form-note">
+                    <p className="am-key-privacy-note">仅存于当前设备，随时可清空切回开源底图。</p>
+                    {hasSavedInput && (
+                      <button type="button" className="am-key-text-button" onClick={handleClearKeys}>
+                        清空
                       </button>
-                    </div>
+                    )}
+                  </div>
+                </form>
+              </div>
 
-                    <div className="am-key-adv-section">
-                      <div className="am-key-adv-head">
-                        <h4 className="am-key-adv-title">自部署服务端环境变量</h4>
-                      </div>
-                      <p className="am-key-field-hint">
-                        私有自部署写入后端 .env 即生效；公开 Demo 默认关闭服务端代理，由访客在本机按需自填 Key。
-                      </p>
-                      <div className="am-code-card am-key-adv-code">
-                        <div className="am-code-head">
-                          <span className="ya-mono">.env</span>
-                          <button
-                            type="button"
-                            className="am-code-copy"
-                            onClick={() => void handleCopySnippet()}
-                          >
-                            {copied ? <Check size={13} /> : <Copy size={13} />}
-                            <span>{copied ? '已复制' : '复制'}</span>
-                          </button>
-                        </div>
-                        <pre className="am-code-pre ya-mono">{ENV_SNIPPET}</pre>
-                      </div>
+              <div className="am-card am-key-panel">
+                <div className="am-key-disclosure">
+                  <button
+                    type="button"
+                    className="am-key-advanced-toggle"
+                    aria-expanded={guideOpen}
+                    aria-controls={guideId}
+                    onClick={() => setGuideOpen((v) => !v)}
+                  >
+                    <span>如何获取 Key</span>
+                    <ChevronDown
+                      size={16}
+                      strokeWidth={2}
+                      className={`am-key-advanced-chevron ${guideOpen ? 'open' : ''}`}
+                    />
+                  </button>
+
+                  {guideOpen && (
+                    <div id={guideId} className="am-key-advanced-body am-key-tutorial">
+                      <ol className="am-key-simple-list" role="list">
+                        {[
+                          '登录高德开放平台，完成个人认证。',
+                          '新建应用，添加 Key 时选择「Web 端 (JS API)」。',
+                          '复制 Key 和安全密钥，粘贴到上方对应的输入框。',
+                        ].map((step, index) => (
+                          <li key={step}>
+                            <span className="am-key-step-num" aria-hidden="true">{index + 1}</span>
+                            <span>{step}</span>
+                          </li>
+                        ))}
+                      </ol>
                       <a
-                        href={`${GITHUB_REPO_URL}/blob/main/docs/amap-key-guide.md`}
+                        href="https://lbs.amap.com/"
                         target="_blank"
                         rel="noreferrer noopener"
-                        className="am-inline-link am-key-doc-link"
-                        onClick={(e) =>
-                          handleOpenLink(e, `${GITHUB_REPO_URL}/blob/main/docs/amap-key-guide.md`)
-                        }
+                        className="ya-btn v13-settings-secondary"
+                        onClick={(e) => handleOpenLink(e, 'https://lbs.amap.com/')}
                       >
-                        <span>查看开发者接入文档</span>
-                        <ExternalLink size={13} strokeWidth={2} />
+                        <span>前往高德开放平台</span>
+                        <ExternalLink size={14} strokeWidth={2.1} />
                       </a>
                     </div>
-                  </div>
-                )}
+                  )}
+                </div>
+
+                <div className="am-key-disclosure">
+                  <button
+                    type="button"
+                    className="am-key-advanced-toggle"
+                    aria-expanded={advancedOpen}
+                    aria-controls={advancedId}
+                    onClick={() => setAdvancedOpen((v) => !v)}
+                  >
+                    <span>高级选项</span>
+                    <ChevronDown
+                      size={16}
+                      strokeWidth={2}
+                      className={`am-key-advanced-chevron ${advancedOpen ? 'open' : ''}`}
+                    />
+                  </button>
+
+                  {advancedOpen && (
+                    <div id={advancedId} className="am-key-advanced-body">
+                      <div className="am-key-adv-section">
+                        <div className="am-key-adv-head">
+                          <h3 className="am-key-adv-title">底图引擎</h3>
+                        </div>
+                        <div className="am-engine-pills">
+                          {(
+                            [
+                              { id: 'auto', label: '自动' },
+                              { id: 'open', label: '开源底图' },
+                              { id: 'amap', label: '仅高德 JS API' },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              className={`am-chip ${preferredEngine === opt.id ? 'selected' : ''}`}
+                              aria-pressed={preferredEngine === opt.id}
+                              onClick={() => {
+                                setPreferredEngine(opt.id);
+                                if (validationError) setValidationError(null);
+                              }}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="am-key-field-hint">
+                          自动模式优先使用已配置的高德地图，也可以手动选用开源底图。
+                        </p>
+                      </div>
+
+                      <div className="am-key-adv-section">
+                        <div className="am-key-adv-head">
+                          <h3 className="am-key-adv-title">Web 服务 Key</h3>
+                          <span className="am-key-adv-tag">仅安卓端</span>
+                        </div>
+                        <input
+                          type="text"
+                          className="am-flat-input ya-mono"
+                          placeholder="粘贴高德 Web 服务 Key"
+                          aria-label="高德 Web 服务 Key"
+                          autoComplete="off"
+                          spellCheck={false}
+                          value={webServiceKey}
+                          onChange={(e) => setWebServiceKey(e.target.value)}
+                        />
+                        <p className="am-key-field-hint">
+                          用于搜索地点、查询地址和规划路线。
+                        </p>
+                        <button
+                          type="button"
+                          className="ya-btn v13-settings-secondary"
+                          onClick={handleAdvancedSave}
+                        >
+                          保存高级配置
+                        </button>
+                      </div>
+
+                      <div className="am-key-adv-section">
+                        <div className="am-key-adv-head">
+                          <h3 className="am-key-adv-title">自部署配置</h3>
+                        </div>
+                        <p className="am-key-field-hint">
+                          自己搭建服务器时，可把下面的示例复制到服务端的 .env 文件。
+                        </p>
+                        <div className="am-code-card am-key-adv-code">
+                          <div className="am-code-head">
+                            <span className="ya-mono">.env</span>
+                            <button
+                              type="button"
+                              className="am-code-copy"
+                              onClick={() => void handleCopySnippet()}
+                            >
+                              {copied ? <Check size={13} /> : <Copy size={13} />}
+                              <span>{copied ? '已复制' : '复制'}</span>
+                            </button>
+                          </div>
+                          <pre className="am-code-pre ya-mono">{ENV_SNIPPET}</pre>
+                        </div>
+                        <a
+                          href={`${GITHUB_REPO_URL}/blob/main/docs/amap-key-guide.md`}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                          className="am-inline-link am-key-doc-link"
+                          onClick={(e) =>
+                            handleOpenLink(e, `${GITHUB_REPO_URL}/blob/main/docs/amap-key-guide.md`)
+                          }
+                        >
+                          <span>查看开发者接入文档</span>
+                          <ExternalLink size={13} strokeWidth={2} />
+                        </a>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </motion.section>
         </motion.div>
       )}
     </AnimatePresence>
+  );
+}
+
+function KeyInput({
+  label,
+  toggleLabel = label,
+  placeholder,
+  value,
+  visible,
+  onToggle,
+  onChange,
+}: {
+  label: string;
+  toggleLabel?: string;
+  placeholder: string;
+  value: string;
+  visible: boolean;
+  onToggle: () => void;
+  onChange: (value: string) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="am-key-field">
+      <label htmlFor={id}>{label}</label>
+      <div className="am-key-input-wrap">
+        <input
+          id={id}
+          type={visible ? 'text' : 'password'}
+          className="am-key-input ya-mono"
+          placeholder={placeholder}
+          autoComplete="off"
+          spellCheck={false}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+        <button
+          type="button"
+          className="am-key-eye"
+          aria-pressed={visible}
+          aria-controls={id}
+          aria-label={visible ? `隐藏 ${toggleLabel}` : `显示 ${toggleLabel}`}
+          onClick={onToggle}
+        >
+          {visible ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+        </button>
+      </div>
+    </div>
   );
 }
