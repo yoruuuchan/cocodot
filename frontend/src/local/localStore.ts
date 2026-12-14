@@ -30,7 +30,6 @@ import type {
   PlaceStatus,
   PlaceSummary,
   PoiPage,
-  ReverseGeocode,
   RouteDetail,
   RouteDraft,
   RouteLeg,
@@ -50,7 +49,9 @@ import {
 import {
   createRouteLegEstimator,
   reverseGeocodeDirect,
+  reverseGeocodeViaJsSdk,
   searchPoiDirect,
+  type AmapReverseGeocode,
 } from './amapDirect';
 import {
   hasExplicitlyClearedAmapKeys,
@@ -1112,6 +1113,11 @@ async function postGatewayJson<T>(path: string, body: Record<string, unknown>): 
 
 export function setCachedServerMapConfig(cfg: MapConfig | null): void {
   serverMapConfigCache = cfg;
+}
+
+function getLocalAmapSdk(config: ReturnType<typeof loadLocalAmapConfig>): MapConfig['sdk'] {
+  if (!hasLocalAmapJsKey(config)) return null;
+  return { version: '2.0', key: config.webJsKey, securityProxyPath: '/_AMapService' };
 }
 
 export function getLocalMapEngineStatus(): LocalMapEngineStatus {
@@ -2557,8 +2563,9 @@ export const localStore = {
   async getMapConfig(): Promise<MapConfig> {
     const localCfg = loadLocalAmapConfig();
     const webServiceReady = hasLocalAmapWebServiceKey(localCfg);
+    const localSdk = getLocalAmapSdk(localCfg);
 
-    // Explicit open-source map preference always wins over local or server Amap credentials.
+    // Keep the open basemap while allowing explicitly configured address lookup credentials.
     if (localCfg.preferredEngine === 'open') {
       return {
         mode: 'live',
@@ -2566,38 +2573,32 @@ export const localStore = {
         satelliteLayers: [],
         sdk: null,
         placeSearchAvailable: webServiceReady,
-        reverseGeocodeAvailable: webServiceReady,
+        reverseGeocodeAvailable: webServiceReady || Boolean(localSdk),
         duplicateRadiusMeters: 250,
       };
     }
 
     // User-provided local Amap JS Key + securityJsCode (Android APK or Web Demo BYO Key).
-    if (hasLocalAmapJsKey(localCfg)) {
+    if (localSdk) {
       return {
         mode: 'live',
         baseMap: { id: 'amap-vector', name: '高德标准地图', kind: 'vector', coordinateSystem: 'GCJ02' },
         satelliteLayers: [
           { id: 'amap-satellite', name: '高德卫星影像', kind: 'satellite', coordinateSystem: 'GCJ02' },
         ],
-        sdk: {
-          version: '2.0',
-          key: localCfg.webJsKey,
-          securityProxyPath: '/_AMapService',
-        },
+        sdk: localSdk,
         placeSearchAvailable: true,
-        reverseGeocodeAvailable: webServiceReady,
+        reverseGeocodeAvailable: true,
         duplicateRadiusMeters: 250,
       };
     }
 
     // Hosted server Amap SDK when available and user has not explicitly cleared keys.
-    // AMap.PlaceSearch reuses the JS SDK (via /_AMapService/v3/place/text), while reverse
-    // geocode still requires a local Web Service key.
     if (!isNativeApp() && !hasExplicitlyClearedAmapKeys() && serverMapConfigCache?.sdk) {
       return {
         ...serverMapConfigCache,
         placeSearchAvailable: true,
-        reverseGeocodeAvailable: webServiceReady,
+        reverseGeocodeAvailable: true,
       };
     }
 
@@ -2621,8 +2622,32 @@ export const localStore = {
     return searchPoiDirect(params, signal, config.sdk);
   },
 
-  async reverseGeocode(coordinate: CoordinateInput, signal?: AbortSignal): Promise<ReverseGeocode> {
-    return reverseGeocodeDirect(coordinate, signal);
+  async reverseGeocode(coordinate: CoordinateInput, signal?: AbortSignal): Promise<AmapReverseGeocode> {
+    signal?.throwIfAborted();
+    const localCfg = loadLocalAmapConfig();
+    const sdk = getLocalAmapSdk(localCfg) ?? (await this.getMapConfig()).sdk;
+    if (!sdk) return reverseGeocodeDirect(coordinate, signal);
+
+    if (hasLocalAmapWebServiceKey(localCfg)) {
+      // Leave time for the JS result when the direct service stalls or browser CORS blocks it.
+      const direct = new AbortController();
+      const cancelDirect = () => direct.abort(signal?.reason);
+      signal?.throwIfAborted();
+      signal?.addEventListener('abort', cancelDirect, { once: true });
+      const timer = globalThis.setTimeout(cancelDirect, 1500);
+      try {
+        const result = await reverseGeocodeDirect(coordinate, direct.signal);
+        if (result.address || result.landmark || result.road || result.province || result.city || result.district) {
+          return result;
+        }
+      } catch {
+        signal?.throwIfAborted();
+      } finally {
+        globalThis.clearTimeout(timer);
+        signal?.removeEventListener('abort', cancelDirect);
+      }
+    }
+    return reverseGeocodeViaJsSdk(sdk, coordinate, signal);
   },
 
   async exportGeoJson(): Promise<Blob> {

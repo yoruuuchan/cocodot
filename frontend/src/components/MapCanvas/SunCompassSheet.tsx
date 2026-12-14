@@ -2,6 +2,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Sun, X } from 'lucide-react';
+import { motion, type MotionStyle } from 'motion/react';
+import { LiquidGlassSegmented, type LiquidGlassSegmentedOption } from '../glass/LiquidGlassSegmented';
+import type { useMobileSnapSheet } from '../mobile/useMobileSnapSheet';
 import {
   buildSunOverlayGeometry,
   computeSunCompass,
@@ -30,10 +33,18 @@ import {
 interface SunCompassSheetProps {
   anchor: AirspaceReferenceTarget;
   zoom: number;
-  isMobile: boolean;
+  mobileSheet?: ReturnType<typeof useMobileSnapSheet>;
+  rightInsetPx: number;
   onOverlayChange: (overlay: MapSunOverlay) => void;
   onClose: () => void;
 }
+
+type DateMode = 'today' | 'tomorrow' | 'custom';
+const DATE_OPTIONS: LiquidGlassSegmentedOption<DateMode>[] = [
+  { value: 'today', label: '今天' },
+  { value: 'tomorrow', label: '明天' },
+  { value: 'custom', label: '选日期' },
+];
 
 const DIAL_CENTER = 72;
 const DIAL_RADIUS = 53;
@@ -60,7 +71,7 @@ function CompassDial({ path, position }: { path: SunPathSample[]; position: SunP
   const [x, y] = orbitPoint(position.azimuthDeg, position.altitudeDeg);
   const [bearingX, bearingY] = dialPoint(position.azimuthDeg, DIAL_RADIUS);
   return (
-    <svg className="map-sun-dial" viewBox="0 0 144 144" role="img" aria-label="太阳轨迹与真北方向">
+    <svg className="map-sun-dial" viewBox="-8 -8 160 160" role="img" aria-label="太阳轨迹与真北方向">
       <circle className="map-sun-dial-field" cx={72} cy={72} r={DIAL_RADIUS} />
       <circle className="map-sun-dial-ring" cx={72} cy={72} r={DIAL_RADIUS / 2} />
       <path className="map-sun-dial-axis" d="M72 19v106M19 72h106" />
@@ -75,7 +86,9 @@ function CompassDial({ path, position }: { path: SunPathSample[]; position: SunP
   );
 }
 
-export function SunCompassSheet({ anchor, zoom, isMobile, onOverlayChange, onClose }: SunCompassSheetProps) {
+export function SunCompassSheet({ anchor, zoom, mobileSheet, rightInsetPx, onOverlayChange, onClose }: SunCompassSheetProps) {
+  const collapsed = mobileSheet?.snap === 'collapsed' && !mobileSheet.isMoving;
+  const showTimetable = !mobileSheet || mobileSheet.snap === 'expanded';
   const [clock, setClock] = useState(sunClockNow);
   const today = sunDateLabel(new Date());
   const tomorrow = sunDateLabel(new Date(), 1);
@@ -86,7 +99,7 @@ export function SunCompassSheet({ anchor, zoom, isMobile, onOverlayChange, onClo
   const { wgsLat, wgsLng } = anchor;
   const day = useMemo(() => sunCalendarDay(clock.day), [clock.day]);
   const latitudeScale = Math.max(0.1, Math.cos(wgsLat * Math.PI / 180));
-  const radiusMeters = Math.min(100_000, (isMobile ? 250 : 480) * latitudeScale * 2 ** (14 - zoom));
+  const radiusMeters = Math.min(100_000, (mobileSheet ? 250 : 480) * latitudeScale * 2 ** (14 - zoom));
 
   const daily = useMemo(() => computeSunCompass(wgsLat, wgsLng, sunMinuteDate(day, 720), {
     utcOffsetMinutes: day.utcOffsetMinutes,
@@ -145,27 +158,71 @@ export function SunCompassSheet({ anchor, zoom, isMobile, onOverlayChange, onClo
     ? formatSunEvent(day, start) + '–' + formatSunEvent(day, end) : '无';
 
   const { times } = daily;
+  const altitude = position.altitudeDeg.toFixed(1) + '°';
+  const azimuth = position.azimuthDeg.toFixed(1) + '°';
+  const sheetStyle = mobileSheet ? {
+    '--am-snap-height': mobileSheet.heightPx,
+    '--am-snap-dock': mobileSheet.dock,
+    '--am-snap-coverage': mobileSheet.coverage,
+  } as MotionStyle : { right: rightInsetPx + 18 };
   return createPortal(
-    <section className="map-sun-sheet" data-glass-tier="veil" role="dialog" aria-label="Coco 光影罗盘">
+    <motion.section
+      id="coco-sun-sheet"
+      className="map-sun-sheet"
+      data-snap={mobileSheet?.snap}
+      data-moving={mobileSheet?.isMoving || undefined}
+      data-collapsed={collapsed || undefined}
+      data-glass-tier="veil"
+      style={sheetStyle}
+      role="dialog"
+      aria-modal={false}
+      aria-labelledby="coco-sun-title"
+    >
+      {mobileSheet && <div className="am-sheet-frost" aria-hidden="true" />}
       <header className="map-sun-header">
-        <span className="am-feedback-ico" aria-hidden="true"><Sun size={19} strokeWidth={1.8} /></span>
-        <div className="map-sun-title">
-          <h2 className="am-feedback-title">Coco 光影罗盘</h2>
-          <p>{anchor.label}</p>
-        </div>
-        <button className="am-circle-close" type="button" ref={closeButton} data-glass-tier="dew"
-          aria-label="关闭光影罗盘" onClick={onClose}><X size={18} strokeWidth={2.2} /></button>
-      </header>
-      <div className="map-sun-body">
-        <div className="map-sun-date">
-          <div className="map-tool-section-nav" role="group" aria-label="罗盘日期">
-            <button type="button" className="map-tool-segment" aria-pressed={!showCustom && dateMode === 'today'}
-              onClick={() => selectDay(today)}>今天</button>
-            <button type="button" className="map-tool-segment" aria-pressed={!showCustom && dateMode === 'tomorrow'}
-              onClick={() => selectDay(tomorrow)}>明天</button>
-            <button type="button" className="map-tool-segment" aria-pressed={showCustom || dateMode === 'custom'}
-              onClick={() => setShowCustom(true)}>自定义日期</button>
+        {mobileSheet && (
+          <button
+            {...mobileSheet.grabberProps}
+            type="button"
+            className="map-sun-grabber"
+            aria-label={mobileSheet.snap === 'half' ? '展开全部光影时刻' : '切换至半屏光影罗盘'}
+            aria-controls="coco-sun-details"
+            aria-expanded={!collapsed}
+          >
+            <span className="am-grabber-bar" aria-hidden="true" />
+          </button>
+        )}
+        <div className="map-sun-header-row">
+          {!collapsed && <span className="am-feedback-ico" aria-hidden="true"><Sun size={19} strokeWidth={1.8} /></span>}
+          <div className="map-sun-title">
+            <h2 id="coco-sun-title" className="am-feedback-title">Coco 光影罗盘</h2>
+            {collapsed ? (
+              <p><span className="ya-mono">{sunClockText(minute)}</span> {position.phaseLabel}</p>
+            ) : <p>{anchor.label}</p>}
           </div>
+          {collapsed && (
+            <dl className="map-sun-summary" aria-label="太阳位置">
+              <div><dt>太阳高度</dt><dd className="ya-mono">{altitude}</dd></div>
+              <div><dt>真北方位</dt><dd className="ya-mono">{azimuth}</dd></div>
+            </dl>
+          )}
+          <button className="am-circle-close" type="button" ref={closeButton} data-glass-tier="dew"
+            aria-label="关闭光影罗盘" onClick={onClose}><X size={18} strokeWidth={2.2} /></button>
+        </div>
+      </header>
+      <div id="coco-sun-details" className="map-sun-body" ref={mobileSheet?.scrollRef} hidden={collapsed}>
+        <div className="map-sun-date">
+          <LiquidGlassSegmented
+            options={DATE_OPTIONS}
+            value={showCustom ? 'custom' : dateMode}
+            ariaLabel="罗盘日期"
+            className="map-sun-date-options"
+            svgRefraction={false}
+            onChange={(mode) => {
+              if (mode === 'custom') setShowCustom(true);
+              else selectDay(mode === 'today' ? today : tomorrow);
+            }}
+          />
           {(showCustom || dateMode === 'custom') && (
             <input className="map-sun-date-input" type="date" aria-label="自定义日期" ref={dateInput} value={clock.day}
               min="0001-01-01" max="9999-12-31"
@@ -213,21 +270,23 @@ export function SunCompassSheet({ anchor, zoom, isMobile, onOverlayChange, onClo
         <div className="map-sun-visual">
           <CompassDial path={daily.path} position={position} />
           <dl className="map-sun-metrics">
-            <div><dt>太阳高度</dt><dd className="ya-mono">{position.altitudeDeg.toFixed(1)}°</dd></div>
-            <div><dt>真北方位</dt><dd className="ya-mono">{position.azimuthDeg.toFixed(1)}°</dd></div>
+            <div><dt>太阳高度</dt><dd className="ya-mono">{altitude}</dd></div>
+            <div><dt>真北方位</dt><dd className="ya-mono">{azimuth}</dd></div>
           </dl>
         </div>
         {times.polarState !== 'normal' && <p className="map-tool-hint">{times.polarState === 'polar_day' ? '极昼' : '极夜'}</p>}
-        <dl className="map-sun-timetable" aria-label="日出日落与黄金蓝调时间">
-          <div><dt>日出</dt><dd className="ya-mono">{formatSunEvent(day, times.sunrise)}</dd></div>
-          <div><dt>日落</dt><dd className="ya-mono">{formatSunEvent(day, times.sunset)}</dd></div>
-          <div><dt>晨间蓝调</dt><dd className="ya-mono">{formatWindow(times.morningBlueHour)}</dd></div>
-          <div><dt>傍晚蓝调</dt><dd className="ya-mono">{formatWindow(times.eveningBlueHour)}</dd></div>
-          <div><dt>晨间黄金</dt><dd className="ya-mono">{formatWindow(times.morningGoldenHour)}</dd></div>
-          <div><dt>傍晚黄金</dt><dd className="ya-mono">{formatWindow(times.eveningGoldenHour)}</dd></div>
-        </dl>
+        {showTimetable && (
+          <dl className="map-sun-timetable" aria-label="日出日落与黄金蓝调时间">
+            <div><dt>日出</dt><dd className="ya-mono">{formatSunEvent(day, times.sunrise)}</dd></div>
+            <div><dt>日落</dt><dd className="ya-mono">{formatSunEvent(day, times.sunset)}</dd></div>
+            <div><dt>晨间蓝调</dt><dd className="ya-mono">{formatWindow(times.morningBlueHour)}</dd></div>
+            <div><dt>傍晚蓝调</dt><dd className="ya-mono">{formatWindow(times.eveningBlueHour)}</dd></div>
+            <div><dt>晨间黄金</dt><dd className="ya-mono">{formatWindow(times.morningGoldenHour)}</dd></div>
+            <div><dt>傍晚黄金</dt><dd className="ya-mono">{formatWindow(times.eveningGoldenHour)}</dd></div>
+          </dl>
+        )}
       </div>
-    </section>,
+    </motion.section>,
     document.body,
   );
 }

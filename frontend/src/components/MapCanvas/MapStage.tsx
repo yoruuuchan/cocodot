@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { AnimatePresence, motion, useReducedMotion, type MotionValue } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion, useTransform, type MotionValue } from 'motion/react';
 import {
   Activity,
   ChevronRight,
@@ -36,6 +36,7 @@ import { GLASS_SPRING } from '../../utils/glassOptics';
 import { getPreciseLocation } from '../../utils/location';
 import { Magnetic } from '../glass/Magnetic';
 import { LiquidGlassLayer } from '../glass/LiquidGlassLayer';
+import { useMobileSnapSheet } from '../mobile/useMobileSnapSheet';
 import {
   AirspaceReferenceSheet,
   type AirspaceReferenceTarget,
@@ -86,6 +87,8 @@ interface MapStageProps {
     opacity: MotionValue<number>;
   };
   hideMobileControls?: boolean;
+  sunSheetOpen: boolean;
+  onSunSheetOpenChange: (open: boolean) => void;
   droneHudActive?: boolean;
   userWgsCoord?: { lng: number; lat: number } | null;
   onExitDroneHud?: () => void;
@@ -118,6 +121,8 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
     mobileControlsBottomPx,
     mobileHomeControls,
     hideMobileControls = false,
+    sunSheetOpen,
+    onSunSheetOpenChange,
     droneHudActive = false,
     userWgsCoord = null,
     onExitDroneHud,
@@ -147,7 +152,10 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
   const [layerMenuOpen, setLayerMenuOpen] = useState(false);
   const [layerMode, setLayerMode] = useState<MapLayerMode>('vector');
   const [airspaceSheetOpen, setAirspaceSheetOpen] = useState(false);
-  const [sunSheetOpen, setSunSheetOpen] = useState(false);
+  const mobileSunActive = isMobile && sunSheetOpen;
+  const sunSheet = useMobileSnapSheet(mobileSunActive);
+  const sunControlsTransform = useTransform(sunSheet.liftPx, (lift) => `translate3d(0, ${-lift}px, 0)`);
+  const sunControlsVisibility = useTransform(sunSheet.mapControlsOpacity, (opacity) => opacity === 0 ? 'hidden' : 'visible');
   const [sunOverlay, setSunOverlay] = useState<MapSunOverlay | null>(null);
   const [mapViewport, setMapViewport] = useState<MapViewport | null>(null);
   const airspace = useAirspaceOverlays(mapViewport);
@@ -195,10 +203,11 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
   const mountedRef = useRef(true);
   const locateSeqRef = useRef(0);
 
-  const closeSunSheet = useCallback(() => {
-    setSunSheetOpen(false);
-    setSunOverlay(null);
-  }, []);
+  const closeSunSheet = useCallback(() => onSunSheetOpenChange(false), [onSunSheetOpenChange]);
+
+  useEffect(() => {
+    if (!sunSheetOpen) setSunOverlay(null);
+  }, [sunSheetOpen]);
   const closeAirspaceSheet = useCallback(() => setAirspaceSheetOpen(false), []);
   const handleViewportChange = useCallback((next: MapViewport) => {
     setMapViewport((previous) => previous
@@ -412,8 +421,12 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
     glassHaptics.selection();
     setLayerMenuOpen(false);
     closeAirspaceSheet();
-    if (sunSheetOpen) closeSunSheet();
-    else setSunSheetOpen(true);
+    if (sunSheetOpen) {
+      closeSunSheet();
+    } else {
+      sunSheet.setSnap('half');
+      onSunSheetOpenChange(true);
+    }
   };
 
   const handleReloadMap = useCallback(() => {
@@ -554,6 +567,15 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
         ? Math.min(bottomInsetPx + 16, 440)
         : 92;
 
+  const activeMobileControls = mobileSunActive
+    ? { transform: sunControlsTransform, opacity: sunSheet.mapControlsOpacity }
+    : mobileHomeControls;
+  const mapBottomInset = mobileSunActive ? sunSheet.settledHeightPx : bottomInsetPx;
+  const toggleLayerMenu = () => {
+    closeSunSheet();
+    setLayerMenuOpen((open) => !open);
+  };
+
   return (
     <div
       className="map-stage"
@@ -583,7 +605,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
           theme={theme}
           isMobile={isMobile}
           rightInsetPx={rightInsetPx}
-          bottomInsetPx={bottomInsetPx}
+          bottomInsetPx={mapBottomInset}
           onSelectPlace={onSelectPlace}
           onClearSelection={onClearSelection}
           onMapPick={onMapPick}
@@ -617,7 +639,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
           theme={theme}
           isMobile={isMobile}
           rightInsetPx={rightInsetPx}
-          bottomInsetPx={bottomInsetPx}
+          bottomInsetPx={mapBottomInset}
           onSelectPlace={onSelectPlace}
           onClearSelection={onClearSelection}
           onMapPick={onMapPick}
@@ -709,21 +731,22 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
             className="am-map-fab-stack"
             data-tour="map-controls"
             data-glass-host=""
-            data-follows-home-sheet={mobileHomeControls ? '' : undefined}
-            data-home-translate={mobileHomeControls?.transform ? '' : undefined}
+            data-follows-home-sheet={activeMobileControls ? '' : undefined}
+            data-home-translate={activeMobileControls?.transform ? '' : undefined}
             style={{
-              bottom: mobileHomeControls?.transform
+              bottom: activeMobileControls?.transform
                 ? 'calc(14px + env(safe-area-inset-bottom))'
-                : mobileHomeControls?.bottom ?? `calc(${resolvedMobileBottom}px + env(safe-area-inset-bottom))`,
-              transform: mobileHomeControls?.transform,
-              opacity: mobileHomeControls?.opacity,
+                : activeMobileControls?.bottom ?? `calc(${resolvedMobileBottom}px + env(safe-area-inset-bottom))`,
+              transform: activeMobileControls?.transform,
+              opacity: activeMobileControls?.opacity,
+              visibility: mobileSunActive ? sunControlsVisibility : undefined,
             }}
           >
             <LiquidGlassLayer tier="prism" live={false} sharedScene />
             <button
               type="button"
               className={`am-map-fab-btn ${isLayerControlActive ? 'active' : ''}`}
-              onClick={() => setLayerMenuOpen((v) => !v)}
+              onClick={toggleLayerMenu}
               title="地图模式"
               aria-label="地图模式"
             >
@@ -737,6 +760,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
               title="光影罗盘"
               aria-label="光影罗盘"
               aria-expanded={sunSheetOpen}
+              aria-controls={sunSheetOpen ? 'coco-sun-sheet' : undefined}
             >
               <Sun size={19} strokeWidth={1.85} />
             </button>
@@ -784,7 +808,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
                 type="button"
                 data-glass-tier="dew"
                 className={`map-ctrl-btn ya-glass-strong ${isLayerControlActive ? 'active' : ''}`}
-                onClick={() => setLayerMenuOpen((v) => !v)}
+                onClick={toggleLayerMenu}
                 title="地图模式"
                 aria-label="切换地图模式"
               >
@@ -896,6 +920,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
               title="光影罗盘"
               aria-label="光影罗盘"
               aria-expanded={sunSheetOpen}
+              aria-controls={sunSheetOpen ? 'coco-sun-sheet' : undefined}
             >
               <Sun size={18} strokeWidth={1.75} />
             </button>
@@ -950,7 +975,8 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
         <SunCompassSheet
           anchor={sunAnchor}
           zoom={mapViewport?.zoom ?? latestCameraRef.current.zoom}
-          isMobile={isMobile}
+          rightInsetPx={rightInsetPx}
+          mobileSheet={isMobile ? sunSheet : undefined}
           onOverlayChange={setSunOverlay}
           onClose={closeSunSheet}
         />

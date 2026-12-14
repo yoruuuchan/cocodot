@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { APP_NAME, PLACE_STATUS_LABELS, type PlaceDetail, type PlaceStatus } from '../api/types';
 import { resolvePlaceCategoryVisual } from '../components/MapCanvas/markerStyle';
+import type { AmapReverseGeocode } from '../local/amapDirect';
 import type { RouteCardFormat, RouteCardTheme } from './routeCardCanvas';
 import { getActiveCardTheme, redactCoordinateText } from './routeCardCanvas';
 import { amapMarkerUrl } from './routeExport';
@@ -32,8 +33,6 @@ interface LocationCardPalette {
   ink2: string;
   ink3: string;
   divider: string;
-  badgeBg: string;
-  badgeText: string;
   pillBg: string;
   pillText: string;
   cardShadow: string;
@@ -57,8 +56,6 @@ const PALETTES: Record<RouteCardTheme, LocationCardPalette> = {
     ink2: '#475467',
     ink3: '#7a869a',
     divider: 'rgba(15, 23, 42, 0.08)',
-    badgeBg: 'rgba(255, 255, 255, 0.88)',
-    badgeText: '#1d4ed8',
     pillBg: 'rgba(47, 110, 247, 0.1)',
     pillText: '#2558d4',
     cardShadow: 'rgba(15, 23, 42, 0.1)',
@@ -80,8 +77,6 @@ const PALETTES: Record<RouteCardTheme, LocationCardPalette> = {
     ink2: '#b6c0d8',
     ink3: '#7a87a6',
     divider: 'rgba(255, 255, 255, 0.09)',
-    badgeBg: 'rgba(15, 23, 42, 0.72)',
-    badgeText: '#93c5fd',
     pillBg: 'rgba(96, 165, 250, 0.16)',
     pillText: '#93c5fd',
     cardShadow: 'rgba(0, 0, 0, 0.52)',
@@ -99,23 +94,70 @@ const CARD_W = LOGICAL_WIDTH - OUTER_PAD * 2;
 const INNER_PAD = 24;
 const CONTENT_X = CARD_X + INNER_PAD;
 const CONTENT_W = CARD_W - INNER_PAD * 2;
-const MAP_H = 196;
+const MAP_H = 132;
+const UNKNOWN_LOCATION_TITLE = '当前位置（未获取地名）';
 
 export function formatLocationCaptureTime(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function getLocationCardTitle(data: LocationCardData, hideExactCoordinates = true): string {
-  return hideExactCoordinates ? '我的当前位置' : data.title || '我的当前位置';
+export function describeLocationCardPlace(geo?: AmapReverseGeocode): Pick<LocationCardData, 'title' | 'region' | 'address'> {
+  const address = geo?.address?.trim() || null;
+  const administrativeAreas = [...new Set(
+    [geo?.province, geo?.city, geo?.district]
+      .map((area) => area?.trim())
+      .filter((area): area is string => Boolean(area)),
+  )];
+  let localAddress = address ?? '';
+  for (const area of administrativeAreas) {
+    if (localAddress.startsWith(area)) localAddress = localAddress.slice(area.length).trimStart();
+  }
+  return {
+    title: geo?.landmark?.trim() || geo?.road?.trim() || localAddress ||
+      administrativeAreas.at(-1) || address || UNKNOWN_LOCATION_TITLE,
+    region: administrativeAreas.length ? administrativeAreas.join(' · ') : null,
+    address,
+  };
+}
+
+export function getLocationCardTitle(data: Pick<LocationCardData, 'title'>, hideExactCoordinates = true): string {
+  const title = hideExactCoordinates ? redactCoordinateText(data.title) : data.title.trim();
+  return title || UNKNOWN_LOCATION_TITLE;
+}
+
+export function composeLocationCardModel(data: LocationCardData, hideExactCoordinates = true) {
+  const clean = (value: string | null) => hideExactCoordinates
+    ? redactCoordinateText(value ?? '')
+    : value?.trim() ?? '';
+  const title = getLocationCardTitle(data, hideExactCoordinates);
+  const region = clean(data.region);
+  const address = clean(data.address);
+  const placeLines = [...new Set([region, address])].filter((value) => value && value !== title);
+  const accuracy = data.accuracyMeters !== null && Number.isFinite(data.accuracyMeters)
+    ? `±${Math.max(1, Math.round(data.accuracyMeters))} 米`
+    : '未获取';
+  const detailRows: [string, string][] = hideExactCoordinates ? [] : [
+    ['高德坐标 (GCJ-02)', `${data.gcj02.lat.toFixed(6)}, ${data.gcj02.lng.toFixed(6)}`],
+    ['标准坐标 (WGS-84)', `${data.wgs84.lat.toFixed(6)}, ${data.wgs84.lng.toFixed(6)}`],
+    ['定位精度', accuracy],
+  ];
+  return {
+    title,
+    placeLines,
+    hint: title === UNKNOWN_LOCATION_TITLE && placeLines.length === 0 ? '暂时查不到地名，可稍后再试' : null,
+    timeLabel: `记录于 ${formatLocationCaptureTime(data.capturedAt)}`,
+    detailRows,
+  };
 }
 
 export function buildLocationCardFileName(
-  data: LocationCardData,
+  data: Pick<LocationCardData, 'title'>,
   ext: RouteCardFormat,
   hideExactCoordinates = true,
 ): string {
-  const cleaned = getLocationCardTitle(data, hideExactCoordinates)
+  const name = hideExactCoordinates ? '我的当前位置' : getLocationCardTitle(data, false);
+  const cleaned = name
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -176,12 +218,13 @@ function wrapText(
 
 async function ensureFonts(title: string, subtitle: string): Promise<void> {
   if (typeof document === 'undefined' || !('fonts' in document)) return;
-  const sample = `${title}${subtitle}${APP_NAME}当前位置高德坐标标准定位精度记录时间0123456789.,°±mNE`;
+  const sample = `${title}${subtitle}${APP_NAME}当前位置高德坐标标准定位精度记录于未获取米0123456789.,°±()GCJWS-`;
   await Promise.allSettled([
-    document.fonts.load('700 24px "Noto Sans SC"', sample),
-    document.fonts.load('600 15px "Noto Sans SC"', sample),
-    document.fonts.load('400 14px "Noto Sans SC"', sample),
-    document.fonts.load('500 13px "Geist Mono"', sample),
+    document.fonts.load(`700 24px ${FONT_UI}`, sample),
+    document.fonts.load(`500 13px ${FONT_UI}`, sample),
+    document.fonts.load(`400 14px ${FONT_UI}`, sample),
+    document.fonts.load(`500 12.5px ${FONT_MONO}`, sample),
+    document.fonts.load(`600 13.5px ${FONT_MONO}`, sample),
   ]);
   await document.fonts.ready;
 }
@@ -193,8 +236,6 @@ function drawMinimapHero(
   y: number,
   w: number,
   h: number,
-  data: LocationCardData,
-  hideExactCoordinates: boolean,
 ) {
   ctx.save();
   roundedRectPath(ctx, x, y, w, h, 20);
@@ -224,32 +265,27 @@ function drawMinimapHero(
     ctx.stroke();
   }
 
-  // The public preview uses a fixed illustration independent of the exact location.
-  const roadShift = hideExactCoordinates
-    ? 0
-    : (Math.abs(Math.sin(data.gcj02.lng * 12.9898 + data.gcj02.lat * 78.233)) - 0.5) * 34;
-
   ctx.strokeStyle = p.mapRoadSoft;
   ctx.lineWidth = 5;
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(x - 16, y + h * 0.72 + roadShift * 0.4);
-  ctx.quadraticCurveTo(x + w * 0.45, y + h * 0.46 - roadShift * 0.3, x + w + 16, y + h * 0.62);
+  ctx.moveTo(x - 16, y + h * 0.72);
+  ctx.quadraticCurveTo(x + w * 0.45, y + h * 0.46, x + w + 16, y + h * 0.62);
   ctx.stroke();
 
   ctx.beginPath();
-  ctx.moveTo(x + w * 0.24 - roadShift * 0.3, y - 12);
-  ctx.quadraticCurveTo(x + w * 0.38, y + h * 0.52, x + w * 0.3 + roadShift * 0.4, y + h + 12);
+  ctx.moveTo(x + w * 0.24, y - 12);
+  ctx.quadraticCurveTo(x + w * 0.38, y + h * 0.52, x + w * 0.3, y + h + 12);
   ctx.stroke();
 
   ctx.strokeStyle = p.mapRoad;
   ctx.lineWidth = 7;
   ctx.beginPath();
-  ctx.moveTo(x - 18, y + h * 0.34 - roadShift * 0.25);
-  ctx.quadraticCurveTo(x + w * 0.52, y + h * 0.54, x + w + 18, y + h * 0.28 + roadShift * 0.35);
+  ctx.moveTo(x - 18, y + h * 0.34);
+  ctx.quadraticCurveTo(x + w * 0.52, y + h * 0.54, x + w + 18, y + h * 0.28);
   ctx.stroke();
 
-  // Concentric accuracy radar rings + glowing live blue pin
+  // The pin illustration is independent of the device coordinates.
   const cx = x + w / 2;
   const cy = y + h / 2 + 4;
 
@@ -279,73 +315,42 @@ function drawMinimapHero(
   ctx.arc(cx, cy, 8.5, 0, Math.PI * 2);
   ctx.fill();
 
-  // Top-left live location pill badge
-  const badgeText = '当前位置';
-  ctx.font = `600 12px ${FONT_UI}`;
-  const badgeW = ctx.measureText(badgeText).width + 32;
-  roundedRectPath(ctx, x + 14, y + 14, badgeW, 28, 14);
-  ctx.fillStyle = p.badgeBg;
-  ctx.fill();
-  ctx.fillStyle = p.pinBlue;
-  ctx.beginPath();
-  ctx.arc(x + 27, y + 28, 3.8, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = p.badgeText;
-  ctx.textBaseline = 'middle';
-  ctx.fillText(badgeText, x + 36, y + 28.5);
-
-  // Top-right accuracy badge (when available)
-  if (!hideExactCoordinates && data.accuracyMeters !== null && Number.isFinite(data.accuracyMeters)) {
-    const accText = `精度 ±${Math.max(1, Math.round(data.accuracyMeters))}m`;
-    ctx.font = `500 11.5px ${FONT_MONO}`;
-    const accW = ctx.measureText(accText).width + 20;
-    roundedRectPath(ctx, x + w - accW - 14, y + 14, accW, 28, 14);
-    ctx.fillStyle = p.badgeBg;
-    ctx.fill();
-    ctx.fillStyle = p.ink2;
-    ctx.fillText(accText, x + w - accW - 4, y + 28.5);
-  }
-
   ctx.restore();
 }
 
 function drawCoordinates(
   ctx: CanvasRenderingContext2D,
   palette: LocationCardPalette,
-  data: LocationCardData,
+  rows: [string, string][],
   y: number,
-  height: number,
+  rowHeight: number,
 ) {
+  const height = rows.length * rowHeight;
   roundedRectPath(ctx, CONTENT_X, y, CONTENT_W, height, 18);
   ctx.fillStyle = palette.bgWell;
   ctx.fill();
 
   const wellX = CONTENT_X + 18;
   const wellRight = CONTENT_X + CONTENT_W - 18;
-  const rows = [
-    ['高德坐标 (GCJ-02)', `${data.gcj02.lat.toFixed(6)}, ${data.gcj02.lng.toFixed(6)}`],
-    ['标准坐标 (WGS-84)', `${data.wgs84.lat.toFixed(6)}, ${data.wgs84.lng.toFixed(6)}`],
-    ['记录时间', formatLocationCaptureTime(data.capturedAt)],
-  ];
   ctx.save();
   ctx.textBaseline = 'middle';
   ctx.strokeStyle = palette.divider;
   ctx.lineWidth = 1;
   rows.forEach(([label, value], index) => {
-    const rowY = y + 21 + index * 43;
+    const rowY = y + (index + 0.5) * rowHeight;
     if (index > 0) {
       ctx.beginPath();
-      ctx.moveTo(wellX, rowY - 21.5);
-      ctx.lineTo(wellRight, rowY - 21.5);
+      ctx.moveTo(wellX, rowY - rowHeight / 2);
+      ctx.lineTo(wellRight, rowY - rowHeight / 2);
       ctx.stroke();
     }
     ctx.font = `500 13px ${FONT_UI}`;
-    ctx.fillStyle = palette.ink3;
+    ctx.fillStyle = palette.ink2;
     ctx.textAlign = 'left';
     ctx.fillText(label, wellX, rowY);
 
-    ctx.font = index < 2 ? `600 13.5px ${FONT_MONO}` : `500 13px ${FONT_MONO}`;
-    ctx.fillStyle = index < 2 ? palette.ink1 : palette.ink2;
+    ctx.font = `600 13.5px ${FONT_MONO}`;
+    ctx.fillStyle = palette.ink1;
     ctx.textAlign = 'right';
     ctx.fillText(value, wellRight, rowY);
   });
@@ -360,11 +365,8 @@ export async function renderLocationCardBlob(
   const theme = options?.theme ?? getActiveCardTheme();
   const hideExactCoordinates = options?.hideExactCoordinates ?? true;
   const p = PALETTES[theme];
-  const title = getLocationCardTitle(data, hideExactCoordinates);
-  const region = hideExactCoordinates ? redactCoordinateText(data.region ?? '') : data.region;
-  const address = !hideExactCoordinates && data.address !== title ? data.address : null;
-  const subLine = [region, address].filter(Boolean).join(' · ');
-  await ensureFonts(title, subLine);
+  const { title, placeLines, hint, timeLabel, detailRows } = composeLocationCardModel(data, hideExactCoordinates);
+  await ensureFonts(title, placeLines.join('') + (hint ?? ''));
 
   // Measure dynamic text heights first
   const probeCanvas = document.createElement('canvas');
@@ -376,21 +378,13 @@ export async function renderLocationCardBlob(
   const titleHeight = titleLines.length * 33;
 
   probeCtx.font = `400 14px ${FONT_UI}`;
-  const subLines = subLine ? wrapText(probeCtx, subLine, CONTENT_W, 2) : [];
+  const subLines = (hint ? [hint] : placeLines).flatMap((line) => wrapText(probeCtx, line, CONTENT_W, Infinity));
   const subHeight = subLines.length > 0 ? subLines.length * 21 + 6 : 0;
 
-  const coordCardH = 128;
-  const footerH = 40;
-  const cardInnerH =
-    INNER_PAD + // top pad
-    MAP_H +
-    22 + // gap below map
-    titleHeight +
-    subHeight +
-    (hideExactCoordinates ? 0 : 20 + coordCardH) +
-    18 + // gap before footer
-    footerH +
-    16; // bottom pad
+  const rowHeight = 42;
+  const detailsHeight = detailRows.length ? 16 + detailRows.length * rowHeight : 0;
+  const footerHeight = 40;
+  const cardInnerH = INNER_PAD + titleHeight + subHeight + 16 + MAP_H + detailsHeight + 12 + footerHeight;
 
   const logicalHeight = OUTER_PAD * 2 + cardInnerH;
   const scale = 2;
@@ -423,11 +417,7 @@ export async function renderLocationCardBlob(
 
   let cursorY = OUTER_PAD + INNER_PAD;
 
-  // 1. Stylized minimap hero
-  drawMinimapHero(ctx, p, CONTENT_X, cursorY, CONTENT_W, MAP_H, data, hideExactCoordinates);
-  cursorY += MAP_H + 22;
-
-  // 2. Title + region/address
+  // Lead with the location, then keep the same illustration in both privacy states.
   ctx.font = `700 24px ${FONT_UI}`;
   ctx.fillStyle = p.ink1;
   ctx.textBaseline = 'top';
@@ -446,31 +436,32 @@ export async function renderLocationCardBlob(
     }
   }
 
-  if (!hideExactCoordinates) {
-    drawCoordinates(ctx, p, data, cursorY + 20, coordCardH);
-    cursorY += 20 + coordCardH;
+  cursorY += 16;
+  drawMinimapHero(ctx, p, CONTENT_X, cursorY, CONTENT_W, MAP_H);
+  cursorY += MAP_H;
+  if (detailRows.length) {
+    drawCoordinates(ctx, p, detailRows, cursorY + 16, rowHeight);
+    cursorY += detailsHeight;
   }
-  cursorY += 18;
+  cursorY += 12;
 
-  // 4. Clean footer bar
+  // Show the capture time in both share states.
   ctx.strokeStyle = p.divider;
   ctx.beginPath();
   ctx.moveTo(CONTENT_X, cursorY + 0.5);
   ctx.lineTo(CONTENT_X + CONTENT_W, cursorY + 0.5);
   ctx.stroke();
 
-  const footerMidY = cursorY + 24;
-  ctx.font = `500 12.5px ${FONT_UI}`;
-  ctx.fillStyle = p.ink3;
+  const footerMidY = cursorY + 20;
+  ctx.fillStyle = p.ink2;
   ctx.textBaseline = 'middle';
-  ctx.fillText(APP_NAME, CONTENT_X, footerMidY);
+  ctx.font = `500 12.5px ${FONT_MONO}`;
+  ctx.fillText(timeLabel, CONTENT_X, footerMidY);
 
-  if (!hideExactCoordinates) {
-    ctx.textAlign = 'right';
-    ctx.fillStyle = p.pillText;
-    ctx.font = `500 12px ${FONT_UI}`;
-    ctx.fillText('支持高德 / GPS 坐标直达', CONTENT_X + CONTENT_W, footerMidY);
-  }
+  ctx.textAlign = 'right';
+  ctx.fillStyle = p.ink3;
+  ctx.font = `500 12.5px ${FONT_UI}`;
+  ctx.fillText(APP_NAME, CONTENT_X + CONTENT_W, footerMidY);
 
   const mime = format === 'jpg' ? 'image/jpeg' : 'image/png';
   const quality = format === 'jpg' ? 0.92 : undefined;

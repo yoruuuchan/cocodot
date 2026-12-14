@@ -78,7 +78,7 @@ import { useAppPreferences } from './utils/appPreferences';
 import { formatNowHHMM, wgs84ToGcj02Display } from './utils/format';
 import { glassHaptics } from './utils/glassHaptics';
 import { getPreciseLocation, getQuickLocationSilent } from './utils/location';
-import type { LocationCardData } from './utils/locationCardCanvas';
+import { describeLocationCardPlace, type LocationCardData } from './utils/locationCardCanvas';
 import { openAppSettings } from './utils/nativeBridge';
 import {
   canAutoStartOnboarding,
@@ -218,6 +218,7 @@ export function App() {
     },
     [mobileRouteVisual],
   );
+  const [sunSheetOpen, setSunSheetOpen] = useState(false);
   const [mobileHomeSnap, setMobileHomeSnap] = useState<MobileHomeSnap>('collapsed');
   const [mobileHomeHeightPx, setMobileHomeHeightPx] = useState(initialMobileHomeVisualState.heightPx);
   const [mobileHomeControlsHidden, setMobileHomeControlsHidden] = useState(false);
@@ -386,6 +387,8 @@ export function App() {
   useIncomingShare({
     enabled: authState === 'authenticated',
     onShare: (share) => {
+      setSettingsOpen(false);
+      setSunSheetOpen(false);
       setFilterOpen(false);
       if (isMobile) {
         setIncomingShare(share);
@@ -688,57 +691,34 @@ export function App() {
     const [gcjLng, gcjLat] = wgs84ToGcj02Display(wgsLng, wgsLat);
     mapRef.current?.flyTo(gcjLng, gcjLat, 16);
 
-    let address: string | null = null;
-    let region: string | null = null;
+    const capturedAt = new Date();
+    let place = describeLocationCardPlace();
     const revController = new AbortController();
-    const revTimer = window.setTimeout(() => revController.abort(), 3500);
+    const revTimer = window.setTimeout(() => revController.abort(), 5000);
     try {
       const geo = await api.reverseGeocode(
         { lng: wgsLng, lat: wgsLat, coordinateSystem: 'WGS84' },
         revController.signal,
       );
-      address = geo.address?.trim() || null;
-      const parts: string[] = [];
-      for (const item of [geo.province, geo.city, geo.district]) {
-        const clean = item?.trim();
-        if (clean && !parts.includes(clean)) parts.push(clean);
-      }
-      region = parts.length > 0 ? parts.join(' · ') : null;
+      place = describeLocationCardPlace(geo);
     } catch {
-      // Reverse geocode is optional (offline / no web service key)
+      // Keep a time-stamped location card available when address lookup fails.
     } finally {
       window.clearTimeout(revTimer);
     }
 
-    let title = '我的当前位置';
-    if (address) {
-      let shortTitle = address;
-      if (region) {
-        for (const prefix of region.split(' · ')) {
-          if (shortTitle.startsWith(prefix) && shortTitle.length - prefix.length >= 3) {
-            shortTitle = shortTitle.slice(prefix.length);
-          }
-        }
-      }
-      title = shortTitle.trim() || address;
-    } else if (region) {
-      title = region;
-    }
-
-    const amapUrl = amapMarkerUrl(title, {
+    const amapUrl = amapMarkerUrl(place.title, {
       lng: gcjLng,
       lat: gcjLat,
       coordinateSystem: 'GCJ02',
     });
 
     return {
-      title,
-      address,
-      region,
+      ...place,
       gcj02: { lng: gcjLng, lat: gcjLat },
       wgs84: { lng: wgsLng, lat: wgsLat },
       accuracyMeters,
-      capturedAt: new Date(),
+      capturedAt,
       amapUrl,
     };
   }, [userWgsCoord]);
@@ -1581,24 +1561,28 @@ export function App() {
           : isMobile && isHomeSurface
             ? mobileHomeHeightPx
             : 0;
-  const hideMobileMapControls =
-    (!isActivelyPicking && !isHomeSurface && surface.kind !== 'detail' && surface.kind !== 'routes') ||
-    (!isActivelyPicking && isHomeSurface && mobileHomeControlsHidden) ||
-    (!isActivelyPicking && surface.kind === 'detail' && mobileDetailControlsHidden) ||
-    (!isActivelyPicking && surface.kind === 'routes' && mobileRouteControlsHidden) ||
-    filterOpen ||
-    mobileAddOpen ||
-    settingsOpen ||
-    feedbackOpen ||
-    keyGuideOpen ||
-    routeExport !== null ||
-    locationShareCard !== null;
+  const foregroundModalOpen =
+    filterOpen || mobileAddOpen || settingsOpen || feedbackOpen || keyGuideOpen ||
+    routeExport !== null || locationShareCard !== null || lightboxIndex !== null;
+  const showSunSheet = sunSheetOpen && !foregroundModalOpen && !isActivelyPicking && !droneHudActive;
+  const mobileSunActive = isMobile && showSunSheet;
+  useEffect(() => {
+    if (sunSheetOpen && !showSunSheet) setSunSheetOpen(false);
+  }, [sunSheetOpen, showSunSheet]);
+
+  const hideMobileMapControls = foregroundModalOpen || (!isActivelyPicking && !mobileSunActive && (
+    (isHomeSurface && mobileHomeControlsHidden) ||
+    (surface.kind === 'detail' && mobileDetailControlsHidden) ||
+    (surface.kind === 'routes' && mobileRouteControlsHidden) ||
+    (!isHomeSurface && surface.kind !== 'detail' && surface.kind !== 'routes')
+  ));
 
   const shouldStartOnboarding = canAutoStartOnboarding({
     authState,
     earthDiveActive: droneHudActive,
     overlayOpen:
       !isHomeSurface ||
+      showSunSheet ||
       isActivelyPicking ||
       filterOpen ||
       mobileAddOpen ||
@@ -1664,7 +1648,11 @@ export function App() {
   }
 
   return (
-    <div className="app-shell" data-drone-hud={droneHudActive ? 'true' : undefined}>
+    <div
+      className="app-shell"
+      data-drone-hud={droneHudActive ? 'true' : undefined}
+      data-mobile-sun-active={mobileSunActive || undefined}
+    >
       {/* Full-viewport interactive map — always the first thing you see */}
       <MapStage
         ref={mapRef}
@@ -1699,6 +1687,8 @@ export function App() {
                   : undefined
         }
         hideMobileControls={hideMobileMapControls}
+        sunSheetOpen={showSunSheet}
+        onSunSheetOpenChange={setSunSheetOpen}
         droneHudActive={droneHudActive}
         userWgsCoord={userWgsCoord}
         onExitDroneHud={() => setDroneHudActive(false)}
@@ -1778,7 +1768,7 @@ export function App() {
       {/* Mobile Home Bottom Sheet */}
       {isMobile && !pickingOnMap && !droneHudActive && surface.kind === 'none' && (
         <MobileHomeSheet
-          hidden={mobileSettingsOpen}
+          hidden={mobileSettingsOpen || mobileSunActive}
           snap={mobileHomeSnap}
           onSnapChange={setMobileHomeSnap}
           searchText={searchText}

@@ -4,12 +4,15 @@ import type { AmapSdk, Gcj02, RoutePlan } from '../src/api/types';
 import {
   createRouteLegEstimator,
   hasEphemeralRouteData,
+  reverseGeocodeViaJsSdk,
   routeViaJsSdk,
   stripEphemeralRouteEstimate,
   stripEphemeralRoutePlan,
 } from '../src/local/amapDirect';
 import { resetLocalAmapConfig, saveLocalAmapConfig } from '../src/local/amapKeys';
 import { resetAmapSdkCache } from '../src/local/amapSdk';
+import { toAmapGcj02 } from '../src/local/coords';
+import { localStore } from '../src/local/localStore';
 import { installMemoryLocalStorage } from './testHelpers';
 
 const TEST_SDK: AmapSdk = {
@@ -28,6 +31,7 @@ interface MockRoutingHooks {
   onWalking?: (origin: unknown, dest: unknown, opts: Record<string, unknown>, cb: RouteCallback) => void;
   onTransfer?: (origin: unknown, dest: unknown, opts: Record<string, unknown>, cb: RouteCallback) => void;
   onGeocoder?: (point: unknown, cb: RouteCallback) => void;
+  deferGeocoder?: boolean;
 }
 
 function installMockAmapRouting(hooks: MockRoutingHooks) {
@@ -35,6 +39,7 @@ function installMockAmapRouting(hooks: MockRoutingHooks) {
   const drivingOpts: Array<Record<string, unknown>> = [];
   const walkingOpts: Array<Record<string, unknown>> = [];
   const transferOpts: Array<Record<string, unknown>> = [];
+  const geocoderOpts: Array<Record<string, unknown>> = [];
 
   class MockLngLat {
     constructor(
@@ -76,12 +81,22 @@ function installMockAmapRouting(hooks: MockRoutingHooks) {
     }
   }
 
+  class MockGeocoder {
+    constructor(opts: Record<string, unknown>) {
+      geocoderOpts.push(opts);
+    }
+    getAddress(point: unknown, cb: RouteCallback) {
+      hooks.onGeocoder?.(point, cb);
+    }
+  }
+
   const mockAmap: Record<string, unknown> = {
     LngLat: MockLngLat,
     DrivingPolicy: { LEAST_TIME: 0 },
     TransferPolicy: { LEAST_TIME: 0 },
     plugin: (name: string, complete: () => void) => {
       pluginsLoaded.push(name);
+      if (name === 'AMap.Geocoder') mockAmap.Geocoder = MockGeocoder;
       complete();
     },
     Driving: MockDriving,
@@ -89,13 +104,7 @@ function installMockAmapRouting(hooks: MockRoutingHooks) {
     Transfer: MockTransfer,
   };
 
-  if (hooks.onGeocoder) {
-    mockAmap.Geocoder = class MockGeocoder {
-      getAddress(point: unknown, cb: RouteCallback) {
-        hooks.onGeocoder?.(point, cb);
-      }
-    };
-  }
+  if (hooks.onGeocoder && !hooks.deferGeocoder) mockAmap.Geocoder = MockGeocoder;
 
   Object.defineProperty(globalThis, 'window', {
     value: {
@@ -108,10 +117,10 @@ function installMockAmapRouting(hooks: MockRoutingHooks) {
     writable: true,
   });
 
-  return { pluginsLoaded, drivingOpts, walkingOpts, transferOpts, MockLngLat };
+  return { pluginsLoaded, drivingOpts, walkingOpts, transferOpts, geocoderOpts, MockLngLat };
 }
 
-describe('AMap JS SDK full-mode routing and ToS ephemeral boundary (OPT-05)', () => {
+describe('AMap JS SDK routes and address lookup', () => {
   beforeEach(() => {
     installMemoryLocalStorage();
     resetLocalAmapConfig();
@@ -125,6 +134,72 @@ describe('AMap JS SDK full-mode routing and ToS ephemeral boundary (OPT-05)', ()
     resetAmapSdkCache();
     delete (globalThis as Record<string, unknown>).window;
     delete (globalThis as Record<string, unknown>).document;
+  });
+
+  it('resolves an address with only JS credentials and loads the plugin on demand', async () => {
+    saveLocalAmapConfig({ webJsKey: TEST_SDK.key, securityJsCode: 'test-security-code', webServiceKey: '' });
+    const point = { lng: 106.565, lat: 29.555, coordinateSystem: 'WGS84' } as const;
+    const { pluginsLoaded, geocoderOpts } = installMockAmapRouting({
+      deferGeocoder: true,
+      onGeocoder: (sent, cb) => {
+        const { lng, lat } = toAmapGcj02(point);
+        expect(sent).toMatchObject({ lng, lat });
+        cb('complete', {
+          regeocode: {
+            formattedAddress: '重庆市南岸区合成街道86号',
+            addressComponent: { province: '重庆市', city: [], district: '南岸区', adcode: '500108' },
+            pois: [{ name: '较远地标', distance: 171 }, { name: '合成商圈', distance: '18' }],
+            roads: [{ name: '合成街道' }],
+          },
+        });
+      },
+    });
+
+    expect(await localStore.getMapConfig()).toMatchObject({ sdk: TEST_SDK, reverseGeocodeAvailable: true });
+    // The open basemap may still use credentials the user supplied for address lookup.
+    saveLocalAmapConfig({ preferredEngine: 'open' });
+    expect(await localStore.getMapConfig()).toMatchObject({ sdk: null, reverseGeocodeAvailable: true });
+    expect(await localStore.reverseGeocode(point)).toEqual({
+      address: '重庆市南岸区合成街道86号', province: '重庆市', city: '重庆市',
+      district: '南岸区', adcode: '500108', landmark: '合成商圈', road: '合成街道',
+    });
+    expect(pluginsLoaded).toEqual(['AMap.Geocoder']);
+    expect(geocoderOpts[0]).toMatchObject({ extensions: 'all' });
+  });
+
+  it('keeps the direct service preferred and uses the JS SDK if direct lookup fails', async () => {
+    saveLocalAmapConfig({
+      webJsKey: TEST_SDK.key, securityJsCode: 'test-security-code', webServiceKey: 'test-service-key',
+    });
+    const geocode = vi.fn<NonNullable<MockRoutingHooks['onGeocoder']>>((_point, cb) => {
+      cb('complete', { regeocode: { formattedAddress: '浏览器解析地址' } });
+    });
+    installMockAmapRouting({ onGeocoder: geocode });
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({
+        status: '1', regeocode: { formatted_address: '直连解析地址', roads: [{ name: '合成街道' }] },
+      }))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    await expect(localStore.reverseGeocode(ORIGIN)).resolves.toMatchObject({
+      address: '直连解析地址', road: '合成街道',
+    });
+    expect(geocode).not.toHaveBeenCalled();
+    await expect(localStore.reverseGeocode(ORIGIN)).resolves.toMatchObject({ address: '浏览器解析地址' });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(geocode).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows the caller to abort while a JS SDK address callback is outstanding', async () => {
+    let sdkCallback: RouteCallback | undefined;
+    installMockAmapRouting({ onGeocoder: (_point, cb) => { sdkCallback = cb; } });
+    const controller = new AbortController();
+    const lookup = reverseGeocodeViaJsSdk(TEST_SDK, ORIGIN, controller.signal);
+    const rejected = expect(lookup).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(sdkCallback).toBeDefined());
+    controller.abort();
+    await rejected;
+    sdkCallback?.('complete', { regeocode: { formattedAddress: '迟到的结果' } });
   });
 
   it('routes driving, walking, and transit via AMap JS SDK with real distance, duration, segments, and ephemeral polyline', async () => {

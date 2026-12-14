@@ -100,7 +100,7 @@ describe('amapKeys, amapSdk hot-reload, and mapConfig (CD-12 + A1 Demo)', () => 
     expect(byoCfg.sdk?.key).toBe('visitor-amap-key');
     expect(byoCfg.baseMap.id).toBe('amap-vector');
     expect(byoCfg.placeSearchAvailable).toBe(true);
-    expect(byoCfg.reverseGeocodeAvailable).toBe(false);
+    expect(byoCfg.reverseGeocodeAvailable).toBe(true);
 
     // 3. User pins engine to open map while keeping keys -> stays on open map
     saveLocalAmapConfig({ preferredEngine: 'open' });
@@ -108,19 +108,21 @@ describe('amapKeys, amapSdk hot-reload, and mapConfig (CD-12 + A1 Demo)', () => 
     expect(pinnedOpen.sdk).toBeNull();
     expect(pinnedOpen.baseMap.id).toBe('open-freemap');
     expect(pinnedOpen.placeSearchAvailable).toBe(false);
+    expect(pinnedOpen.reverseGeocodeAvailable).toBe(true);
     expect(getLocalMapEngineStatus().activeEngine).toBe('open');
 
     // 4. User forces "amap" without keys -> safe fallback with missingForcedAmapKey diagnostic
     clearLocalAmapKeys({ preferredEngine: 'amap' });
     const forcedMissing = await localStore.getMapConfig();
     expect(forcedMissing.sdk).toBeNull();
+    expect(forcedMissing.reverseGeocodeAvailable).toBe(false);
     const status = getLocalMapEngineStatus();
     expect(status.preferredEngine).toBe('amap');
     expect(status.activeEngine).toBe('open');
     expect(status.missingForcedAmapKey).toBe(true);
   });
 
-  it('unlocks JS SDK placeSearchAvailable while keeping reverseGeocodeAvailable gated on local webServiceKey', async () => {
+  it('enables both place search and address lookup with the hosted JS SDK', async () => {
     setCachedServerMapConfig({
       mode: 'live',
       baseMap: { id: 'amap', name: '高德地图', kind: 'vector', coordinateSystem: 'GCJ02' },
@@ -133,9 +135,8 @@ describe('amapKeys, amapSdk hot-reload, and mapConfig (CD-12 + A1 Demo)', () => 
 
     const cfg = await localStore.getMapConfig();
     expect(cfg.sdk?.key).toBe('server-js-key');
-    // JS SDK PlaceSearch works via /_AMapService/v3/place/text, while reverseGeocode still needs webServiceKey
     expect(cfg.placeSearchAvailable).toBe(true);
-    expect(cfg.reverseGeocodeAvailable).toBe(false);
+    expect(cfg.reverseGeocodeAvailable).toBe(true);
 
     // Explicit clear should also stop falling back to cached server SDK
     clearLocalAmapKeys({ preferredEngine: 'auto' });
@@ -143,6 +144,7 @@ describe('amapKeys, amapSdk hot-reload, and mapConfig (CD-12 + A1 Demo)', () => 
     expect(afterClear.sdk).toBeNull();
     expect(afterClear.baseMap.id).toBe('open-freemap');
     expect(afterClear.placeSearchAvailable).toBe(false);
+    expect(afterClear.reverseGeocodeAvailable).toBe(false);
   });
 
   it('hot-reloads AMap JS SDK script and security config when key or securityJsCode changes', async () => {

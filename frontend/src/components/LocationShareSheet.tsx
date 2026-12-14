@@ -112,11 +112,7 @@ function LocationShareContent({
   const placeModel = isPlaceCard
     ? composePlaceNameCardModel(payload.data, hideExactCoordinates)
     : null;
-  const mapUrl = hideExactCoordinates
-    ? null
-    : isPlaceCard
-      ? payload.data.amapUrl
-      : payload.data.amapUrl;
+  const mapUrl = hideExactCoordinates ? null : payload.data.amapUrl;
 
   useEffect(() => {
     let cancelled = false;
@@ -164,7 +160,8 @@ function LocationShareContent({
     if (!currentImage || busyAction) return;
     setBusyAction(true);
     try {
-      const msg = await shareImageFile(currentImage.blob, buildFileName(), title);
+      const shareTitle = !isPlaceCard && hideExactCoordinates ? '我的当前位置' : title;
+      const msg = await shareImageFile(currentImage.blob, buildFileName(), shareTitle);
       if (msg) {
         glassHaptics.confirm();
         onNotify?.(msg, 'ok');
@@ -188,9 +185,11 @@ function LocationShareContent({
         />
         <div className="v12-share-privacy">
           <div>
-            <span id={privacyId}>隐藏精确坐标（发公域）</span>
+            <span id={privacyId}>隐藏经纬度坐标</span>
             <p id={`${privacyId}-description`}>
-              {isPlaceCard ? '只保留地点名、分类、区域与笔记' : '仅保留区县等区域信息'}
+              {isPlaceCard
+                ? '只显示地点名、分类、区域和笔记'
+                : '开启后保留位置名称、地址和记录时间，隐藏经纬度与定位精度。'}
             </p>
           </div>
           <LiquidGlassSwitch
