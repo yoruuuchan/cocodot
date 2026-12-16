@@ -19,9 +19,14 @@ from .route_models import RouteEstimate, RouteMode
 LOGGER = logging.getLogger(__name__)
 AMAP_REST = "https://restapi.amap.com"
 AMAP_JS = "https://webapi.amap.com"
+AMAP_MCP_URL = "https://mcp.amap.com/mcp"
 AMAP_PROXY_PATH = "/_AMapService"
 AMAP_PROXY_LIMIT = 120
 AMAP_PROXY_WINDOW = 60
+AMAP_MCP_LIMIT = 30
+AMAP_MCP_WINDOW = 60
+MCP_ALLOWED_TOOLS = frozenset({"maps_weather", "maps_around_search", "maps_text_search"})
+MCP_FORBIDDEN_KEYS = frozenset({"key", "apikey", "api_key", "jscode", "sig"})
 PROXY_ENDPOINTS = {
     "v4/map/styles": f"{AMAP_JS}/v4/map/styles",
     "v3/log/init": f"{AMAP_REST}/v3/log/init",
@@ -173,6 +178,87 @@ def parse_poi(item) -> Poi | None:
         coordinate=to_wgs84(coordinate),
         amap_coordinate=coordinate,
     )
+
+
+def parse_mcp_payload(response: httpx.Response, *, secrets: Sequence[str]) -> dict:
+    """Parse Streamable HTTP MCP JSON or SSE responses while blocking any secret reflection."""
+    raw_bytes = response.content
+    for secret in secrets:
+        if secret and secret.encode("utf-8") in raw_bytes:
+            raise ApiError(
+                502, ErrorCode.MAP_UPSTREAM_ERROR, "Amap MCP returned an unsafe response"
+            )
+
+    content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    raw_text = response.text.strip()
+    parsed: dict | None = None
+
+    if content_type == "text/event-stream" or raw_text.startswith(("event:", "data:")):
+        data_lines: list[str] = []
+        candidates: list[dict] = []
+
+        def flush_event() -> None:
+            if not data_lines:
+                return
+            joined = "\n".join(data_lines).strip()
+            data_lines.clear()
+            if not joined or joined == "[DONE]":
+                return
+            try:
+                obj = json.loads(joined)
+            except ValueError:
+                return
+            if isinstance(obj, dict):
+                candidates.append(obj)
+
+        for line in raw_text.splitlines():
+            stripped = line.strip()
+            if not stripped:
+                flush_event()
+            elif stripped.startswith("data:"):
+                data_lines.append(stripped[5:].lstrip())
+        flush_event()
+
+        for item in reversed(candidates):
+            if "result" in item or "error" in item:
+                parsed = item
+                break
+        if parsed is None and candidates:
+            parsed = candidates[-1]
+    else:
+        try:
+            obj = response.json()
+        except ValueError:
+            raise ApiError(
+                502, ErrorCode.MAP_UPSTREAM_ERROR, "Amap MCP returned invalid JSON"
+            ) from None
+        if isinstance(obj, dict):
+            parsed = obj
+
+    if not isinstance(parsed, dict):
+        raise ApiError(
+            502, ErrorCode.MAP_UPSTREAM_ERROR, "Amap MCP returned an unexpected response"
+        )
+
+    serialized = json.dumps(parsed, ensure_ascii=False)
+    for secret in secrets:
+        if secret and secret in serialized:
+            raise ApiError(
+                502, ErrorCode.MAP_UPSTREAM_ERROR, "Amap MCP returned an unsafe response"
+            )
+    return parsed
+
+
+def _needs_mcp_initialize(response: httpx.Response, parsed: dict | None) -> bool:
+    if response.status_code in {400, 404}:
+        body_lower = response.text.lower()
+        if any(token in body_lower for token in ("session", "initialize", "mcp-session-id")):
+            return True
+    if isinstance(parsed, dict) and isinstance(parsed.get("error"), dict):
+        msg = str(parsed["error"].get("message", "")).lower()
+        if any(token in msg for token in ("session", "initialize", "not initialized")):
+            return True
+    return False
 
 
 class AmapProvider:
@@ -344,3 +430,142 @@ class AmapProvider:
         if callback and is_jsonp_callback(response.content, callback):
             response.headers["content-type"] = "application/javascript"
         return response
+
+    def _post_mcp(
+        self,
+        api_key: str,
+        body: dict,
+        *,
+        session_id: str | None = None,
+    ) -> httpx.Response:
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
+        if session_id:
+            headers["Mcp-Session-Id"] = session_id
+        try:
+            response = self.client.post(
+                AMAP_MCP_URL,
+                params={"key": api_key},
+                headers=headers,
+                json=body,
+            )
+        except httpx.TimeoutException:
+            raise ApiError(
+                504, ErrorCode.MAP_UPSTREAM_TIMEOUT, "Amap MCP did not respond in time"
+            ) from None
+        except httpx.RequestError:
+            raise ApiError(
+                502, ErrorCode.MAP_UPSTREAM_ERROR, "Amap MCP could not be reached"
+            ) from None
+        if response.status_code == 429:
+            raise ApiError(
+                429, ErrorCode.MAP_QUOTA_EXCEEDED, "Amap quota or frequency limit reached"
+            )
+        return response
+
+    def mcp_call(self, payload: dict) -> dict:
+        """
+        Controlled stateless passthrough to AMap Streamable HTTP MCP.
+
+        COMPLIANCE BOUNDARY (AMap Terms of Service §3.5 / §7.3):
+        Zero caching and zero disk persistence. Only allowlisted read-only tools are forwarded,
+        using the server-side `amap_web_service_key` exclusively.
+        """
+        if self.settings.public_demo:
+            raise ApiError(
+                404, ErrorCode.NOT_FOUND, "Amap MCP proxy is disabled in public demo mode"
+            )
+        api_key = self.settings.amap_web_service_key.get_secret_value().strip()
+        if not api_key:
+            raise ApiError(503, ErrorCode.MAP_NOT_CONFIGURED, "Amap Web Service is not configured")
+
+        if not isinstance(payload, dict):
+            raise ApiError(400, ErrorCode.REQUEST_ERROR, "MCP payload must be a JSON object")
+        if any(str(k).lower() in MCP_FORBIDDEN_KEYS for k in payload):
+            raise ApiError(
+                400, ErrorCode.REQUEST_ERROR, "Client-supplied Amap keys are not allowed"
+            )
+
+        jsonrpc = payload.get("jsonrpc", "2.0")
+        if jsonrpc != "2.0":
+            raise ApiError(400, ErrorCode.REQUEST_ERROR, "Only JSON-RPC 2.0 is supported")
+
+        method = payload.get("method")
+        if method != "tools/call":
+            raise ApiError(400, ErrorCode.REQUEST_ERROR, "Only MCP method tools/call is allowed")
+
+        params = payload.get("params")
+        if not isinstance(params, dict):
+            raise ApiError(400, ErrorCode.REQUEST_ERROR, "MCP params must be an object")
+        if any(str(k).lower() in MCP_FORBIDDEN_KEYS for k in params):
+            raise ApiError(
+                400, ErrorCode.REQUEST_ERROR, "Client-supplied Amap keys are not allowed"
+            )
+
+        tool_name = params.get("name")
+        if not isinstance(tool_name, str) or tool_name not in MCP_ALLOWED_TOOLS:
+            raise ApiError(
+                400,
+                ErrorCode.REQUEST_ERROR,
+                "Requested MCP tool is not allowlisted",
+            )
+
+        raw_arguments = params.get("arguments")
+        if raw_arguments is None:
+            arguments: dict = {}
+        elif isinstance(raw_arguments, dict):
+            if any(str(k).lower() in MCP_FORBIDDEN_KEYS for k in raw_arguments):
+                raise ApiError(
+                    400, ErrorCode.REQUEST_ERROR, "Client-supplied Amap keys are not allowed"
+                )
+            arguments = dict(raw_arguments)
+        else:
+            raise ApiError(400, ErrorCode.REQUEST_ERROR, "MCP tool arguments must be an object")
+
+        request_id = payload.get("id", 1)
+        if not isinstance(request_id, (str, int)) or isinstance(request_id, bool):
+            request_id = 1
+
+        rpc_body = {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "tools/call",
+            "params": {"name": tool_name, "arguments": arguments},
+        }
+        secrets = (
+            api_key,
+            self.settings.amap_web_service_private_key.get_secret_value().strip(),
+            self.settings.amap_js_security_code.get_secret_value().strip(),
+        )
+
+        response = self._post_mcp(api_key, rpc_body)
+        parsed: dict | None = None
+        if response.is_success:
+            parsed = parse_mcp_payload(response, secrets=secrets)
+
+        if _needs_mcp_initialize(response, parsed):
+            init_body = {
+                "jsonrpc": "2.0",
+                "id": "init",
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": {"name": "cocodot", "version": "1.3.1"},
+                },
+            }
+            init_resp = self._post_mcp(api_key, init_body)
+            if not init_resp.is_success:
+                raise ApiError(502, ErrorCode.MAP_UPSTREAM_ERROR, "Amap MCP initialization failed")
+            session_id = init_resp.headers.get("mcp-session-id")
+            response = self._post_mcp(api_key, rpc_body, session_id=session_id)
+            if not response.is_success:
+                raise ApiError(502, ErrorCode.MAP_UPSTREAM_ERROR, "Amap MCP rejected the request")
+            parsed = parse_mcp_payload(response, secrets=secrets)
+        elif not response.is_success:
+            raise ApiError(502, ErrorCode.MAP_UPSTREAM_ERROR, "Amap MCP rejected the request")
+
+        assert parsed is not None
+        return parsed

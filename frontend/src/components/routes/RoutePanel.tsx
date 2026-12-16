@@ -43,6 +43,7 @@ import type {
   Basket,
   CoordinateInput,
   PlaceCollection,
+  PlaceDetail,
   PlaceSummary,
   RouteDetail,
   RouteDraft,
@@ -79,6 +80,7 @@ import { GlassMenu } from '../glass/GlassMenu';
 import { LiquidGlassLayer } from '../glass/LiquidGlassLayer';
 import { TextMorph } from '../glass/TextMorph';
 import { OrderedRouteStops } from './OrderedRouteStops';
+import { CitywalkPlannerSheet, type CitywalkAppliedPlan } from './CitywalkPlannerSheet';
 import { RouteExportSheet } from './RouteExportSheet';
 import { RouteFinishSheet } from './RouteFinishSheet';
 import { RoutePointPicker } from './RoutePointPicker';
@@ -160,6 +162,8 @@ interface Props {
   onSavedRouteDeleted?: (routeId: string) => void;
   /** LOOP-04: receives the collection created from a saved route. */
   onCollectionSaved?: (collection: PlaceCollection) => void;
+  /** v1.3.1: refreshes place library when Citywalk planner saves AMap-discovered stops. */
+  onPlacesCreated?: (places: PlaceDetail[]) => Promise<void> | void;
   registerBackHandler?: (handler: (() => boolean) | null) => void;
   onClose: () => void;
 }
@@ -338,6 +342,7 @@ export function RoutePanel({
   onSavedRouteUpdated,
   onSavedRouteDeleted,
   onCollectionSaved,
+  onPlacesCreated,
   registerBackHandler,
   onClose,
 }: Props) {
@@ -384,6 +389,7 @@ export function RoutePanel({
   const [visitedPrompt, setVisitedPrompt] = useState<{ placeId: string; name: string } | null>(null);
   const [visitedOverrides, setVisitedOverrides] = useState<ReadonlySet<string>>(() => new Set());
   const [finishOpen, setFinishOpen] = useState(false);
+  const [citywalkOpen, setCitywalkOpen] = useState(false);
   const finishCardShownRef = useRef<string | null>(null);
   // Mobile 3-stop continuous liquid-glass sheet state
   const [viewportH, setViewportH] = useState(() =>
@@ -718,6 +724,55 @@ export function RoutePanel({
       onClose={onCloseExport}
     />
   );
+  const applyCitywalkPlan = useCallback(
+    async (applied: CitywalkAppliedPlan) => {
+      if (applied.createdPlaces.length > 0) {
+        await onPlacesCreated?.(applied.createdPlaces);
+      }
+      const hasExistingOrigin = Boolean(editor.origin?.amapCoordinate);
+      let nextOrigin = hasExistingOrigin ? editor.origin : null;
+      let nextStops = applied.stops.slice(0, ROUTE_STOP_LIMIT);
+      if (!hasExistingOrigin && applied.stops.length >= 2) {
+        nextOrigin = applied.stops[0];
+        nextStops = applied.stops.slice(1, ROUTE_STOP_LIMIT + 1);
+      }
+      const nextEditor: Editor = {
+        ...editor,
+        id: undefined,
+        name: applied.title,
+        mode: applied.mode,
+        origin: nextOrigin,
+        stops: nextStops,
+        endKind: 'last_stop',
+        destination: null,
+      };
+      clearPlan();
+      setPick(null);
+      setNavigationFallback(null);
+      autoFittedKeyRef.current = null;
+      setEditor(nextEditor);
+      setView('edit');
+      const nextDraft = draftFromEditor(nextEditor);
+      if (nextDraft) {
+        void calculate(nextDraft, true);
+      }
+    },
+    [editor, onPlacesCreated, clearPlan, calculate],
+  );
+
+  const citywalkPlannerSheet = (
+    <CitywalkPlannerSheet
+      open={citywalkOpen}
+      isMobile={isMobile}
+      places={places}
+      initialMode={editor.mode}
+      origin={editor.origin}
+      onApplyPlan={applyCitywalkPlan}
+      onNotify={onNotify}
+      onClose={() => setCitywalkOpen(false)}
+    />
+  );
+
   const routeFinishSheet = (
     <RouteFinishSheet
       isMobile={isMobile}
@@ -1201,6 +1256,10 @@ export function RoutePanel({
 
   const handleBackRef = useRef<() => boolean>(() => false);
   handleBackRef.current = () => {
+    if (citywalkOpen) {
+      setCitywalkOpen(false);
+      return true;
+    }
     if (pendingDeleteRoute !== null) {
       if (!busy) setPendingDeleteRoute(null);
       return true;
@@ -1370,6 +1429,24 @@ export function RoutePanel({
         />
       ) : view === 'saved' ? (
         <div className="am-route-section-stack">
+          <button
+            type="button"
+            className="v13-cw-entry-btn"
+            onClick={() => {
+              glassHaptics.selection();
+              setCitywalkOpen(true);
+            }}
+          >
+            <span className="v13-cw-entry-ico" aria-hidden="true">
+              <Sparkles size={17} strokeWidth={2} />
+            </span>
+            <span className="v13-cw-entry-copy">
+              <span className="v13-cw-entry-title">Citywalk 灵感排程</span>
+              <span className="v13-cw-entry-sub">结合实时天气、日落光线与高德周边自动排顺路行程</span>
+            </span>
+            <ChevronRight size={16} strokeWidth={2} className="am-muted-chevron" />
+          </button>
+
           {!isMobile && (
             <div className="am-route-inline-actions">
               <button
@@ -1486,6 +1563,24 @@ export function RoutePanel({
         </div>
       ) : view === 'edit' ? (
         <fieldset className="am-route-section-stack am-route-fieldset" disabled={busy}>
+          <button
+            type="button"
+            className="v13-cw-entry-btn"
+            onClick={() => {
+              glassHaptics.selection();
+              setCitywalkOpen(true);
+            }}
+          >
+            <span className="v13-cw-entry-ico" aria-hidden="true">
+              <Sparkles size={17} strokeWidth={2} />
+            </span>
+            <span className="v13-cw-entry-copy">
+              <span className="v13-cw-entry-title">Citywalk 灵感排程</span>
+              <span className="v13-cw-entry-sub">结合实时天气、日落光线与高德周边自动排顺路行程</span>
+            </span>
+            <ChevronRight size={16} strokeWidth={2} className="am-muted-chevron" />
+          </button>
+
           {/* 1. Unified Journey Card: Origin -> Ordered Stops -> Destination */}
           <section className="am-route-group">
             <div className="am-route-group-head">
@@ -2238,6 +2333,8 @@ export function RoutePanel({
         {routeExportSheet}
 
         {routeFinishSheet}
+
+        {citywalkPlannerSheet}
       </>
     );
   }
@@ -2315,6 +2412,8 @@ export function RoutePanel({
       {routeExportSheet}
 
       {routeFinishSheet}
+
+      {citywalkPlannerSheet}
     </>
   );
 }

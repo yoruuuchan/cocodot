@@ -10,16 +10,20 @@ import {
   saveLocalAmapConfig,
   type PreferredMapEngine,
 } from '../local/amapKeys';
+import { resetAmapMcpSession } from '../local/amapMcp';
 import { resetAmapSdkCache } from '../local/amapSdk';
 import { GLASS_SPRING } from '../utils/glassOptics';
 import { openExternalUrl } from '../utils/nativeBridge';
 import { copyTextToClipboard } from '../utils/sharing';
+
+export const AMAP_PRIVACY_POLICY_URL = 'https://lbs.amap.com/pages/privacy/';
 
 interface AmapKeyGuideModalProps {
   open: boolean;
   isMobile: boolean;
   mapConfig: MapConfig | null;
   onConfigSaved?: () => void;
+  onOpenPrivacy?: () => void;
   onClose: () => void;
 }
 
@@ -32,6 +36,7 @@ export function AmapKeyGuideModal({
   isMobile,
   mapConfig,
   onConfigSaved,
+  onOpenPrivacy,
   onClose,
 }: AmapKeyGuideModalProps) {
   const [webJsKey, setWebJsKey] = useState('');
@@ -105,8 +110,9 @@ export function AmapKeyGuideModal({
       webServiceKey: trimmedWebServiceKey,
       preferredEngine: nextEngine,
     });
-    // Force clean AMap SDK reload so key/security code changes hot-switch without restarting.
+    // Force clean AMap SDK & MCP session reload so key/security code changes hot-switch without restarting.
     resetAmapSdkCache();
+    resetAmapMcpSession();
     setSavedNotice(true);
     onConfigSaved?.();
     clearPendingCloseTimer();
@@ -170,6 +176,7 @@ export function AmapKeyGuideModal({
     setPreferredEngine('auto');
     clearLocalAmapKeys({ preferredEngine: 'auto' });
     resetAmapSdkCache();
+    resetAmapMcpSession();
     onConfigSaved?.();
   };
 
@@ -295,6 +302,41 @@ export function AmapKeyGuideModal({
                       <span>{validationError}</span>
                     </p>
                   )}
+                  <p className="am-key-consent-note">
+                    保存高德 Key 即表示你已阅读并同意应用内
+                    {onOpenPrivacy ? (
+                      <button
+                        type="button"
+                        className="am-key-inline-link"
+                        onClick={() => {
+                          onClose();
+                          onOpenPrivacy();
+                        }}
+                      >
+                        《隐私说明》
+                      </button>
+                    ) : (
+                      <a
+                        href={`${import.meta.env.BASE_URL}legal/PRIVACY.md`}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="am-key-inline-link"
+                      >
+                        《隐私说明》
+                      </a>
+                    )}
+                    与高德软件有限公司的
+                    <a
+                      href={AMAP_PRIVACY_POLICY_URL}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      className="am-key-inline-link"
+                      onClick={(e) => handleOpenLink(e, AMAP_PRIVACY_POLICY_URL)}
+                    >
+                      《高德地图开放平台隐私权政策》
+                    </a>
+                    。
+                  </p>
                   <button type="submit" className="ya-btn v13-settings-primary">
                     {savedNotice && <Check size={16} strokeWidth={2.2} aria-hidden="true" />}
                     <span>{savedNotice ? '已保存' : '保存并启用'}</span>
@@ -407,7 +449,7 @@ export function AmapKeyGuideModal({
                       <div className="am-key-adv-section">
                         <div className="am-key-adv-head">
                           <h3 className="am-key-adv-title">Web 服务 Key</h3>
-                          <span className="am-key-adv-tag">仅安卓端</span>
+                          <span className="am-key-adv-tag">可选 · 解锁高德 MCP 天气与周边</span>
                         </div>
                         <input
                           type="text"
@@ -420,7 +462,7 @@ export function AmapKeyGuideModal({
                           onChange={(e) => setWebServiceKey(e.target.value)}
                         />
                         <p className="am-key-field-hint">
-                          用于搜索地点、查询地址和规划路线。
+                          填完即自动启用高德 MCP（实时天气、周边好店发现与地点校对），无需另填 MCP Key；同时也用于地点搜索、地址反查与算路。
                         </p>
                         <button
                           type="button"

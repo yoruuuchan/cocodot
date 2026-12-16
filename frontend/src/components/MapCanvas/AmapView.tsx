@@ -25,6 +25,11 @@ interface AmapViewProps extends MapCanvasCommonProps {
   onGeolocateResult?: (coord: CoordinateInput) => void;
 }
 
+export function resolveAmapMapStyle(theme: 'akari' | 'yoru', fpv3dBuildings = false): string {
+  if (fpv3dBuildings) return 'amap://styles/dark';
+  return theme === 'yoru' ? 'amap://styles/darkblue' : 'amap://styles/normal';
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -247,7 +252,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
           rotateEnable: false,
           pitchEnable: false,
           skyColor: '#091426',
-          mapStyle: theme === 'yoru' ? 'amap://styles/darkblue' : 'amap://styles/whitesmoke',
+          mapStyle: resolveAmapMapStyle(theme, false),
           showBuildingBlock: true,
           WebGLParams: getAmapWebglOptions(glassEnabled),
         });
@@ -474,12 +479,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
   useEffect(() => {
     if (!map) return;
     try {
-      const style = fpv3dBuildings
-        ? 'amap://styles/dark'
-        : theme === 'yoru'
-          ? 'amap://styles/darkblue'
-          : 'amap://styles/whitesmoke';
-      map.setMapStyle(style);
+      map.setMapStyle(resolveAmapMapStyle(theme, fpv3dBuildings));
     } catch {
       // ignore if map is still booting
     }

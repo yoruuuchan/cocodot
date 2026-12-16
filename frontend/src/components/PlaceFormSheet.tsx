@@ -13,6 +13,7 @@ import {
   ImagePlus,
   Info,
   Link2,
+  ListChecks,
   MapPin,
   Plus,
   RefreshCw,
@@ -53,6 +54,7 @@ import { GlassConfirmDialog } from './glass/GlassConfirmDialog';
 import { supportsChromiumBackdropSvg } from './glass/liquidGlassOptics';
 import type { MobileAddDraftPrefill } from './mobile/MobileAddPlaceSheet';
 import '../styles/v13-intake.css';
+import '../styles/v13-citywalk.css';
 
 export const PRESET_SCENE_TAGS = [
   '雨天',
@@ -366,6 +368,7 @@ interface PlaceFormSheetProps {
     place: PlaceDetail,
     options: { imageSummary?: string; isNew: boolean },
   ) => void;
+  onOpenBatchGuideImport?: () => void;
   onClose: () => void;
 }
 
@@ -441,6 +444,7 @@ export function PlaceFormSheet({
   onInspectExistingPlace,
   onDeletePlace,
   onSaved,
+  onOpenBatchGuideImport,
   onClose,
 }: PlaceFormSheetProps) {
   const canSearchPoi = Boolean(mapConfig?.placeSearchAvailable);
@@ -1199,6 +1203,24 @@ export function PlaceFormSheet({
         )}
 
         <div className="form-scroll" ref={scrollContainerRef}>
+          {mode === 'create' && onOpenBatchGuideImport && (
+            <button
+              type="button"
+              className="v13-cw-entry-btn"
+              onClick={() => {
+                glassHaptics.selection();
+                onOpenBatchGuideImport();
+              }}
+            >
+              <span className="v13-cw-entry-ico" aria-hidden="true">
+                <ListChecks size={17} strokeWidth={2} />
+              </span>
+              <span className="v13-cw-entry-copy">
+                <span className="v13-cw-entry-title">整篇攻略批量拆店</span>
+                <span className="v13-cw-entry-sub">粘贴小红书或豆包探店清单，高德校对后一次入库</span>
+              </span>
+            </button>
+          )}
           {isMobile && formError && (
             <div className="form-error-banner" role="alert">
               <span className="ya-dot error" />

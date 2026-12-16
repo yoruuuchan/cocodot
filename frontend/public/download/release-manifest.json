@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
   "appName": "CocoDot",
-  "version": "1.3.0",
-  "versionCode": 4,
-  "tag": "v1.3.0",
-  "releasedAt": "2026-12-14",
+  "version": "1.3.1",
+  "versionCode": 5,
+  "tag": "v1.3.1",
+  "releasedAt": "2026-12-16",
   "minAndroid": "Android 8.0 及以上",
   "license": "AGPL-3.0-only",
-  "summary": "收藏地点和照片，离线看地图，规划下一趟路线。",
+  "summary": "收藏地点和照片，用高德 MCP 看天气顺路排程，离线看光影，规划下一趟 Citywalk。",
   "repoUrl": "https://github.com/yoruuuchan/urbex-route",
   "releasesUrl": "https://github.com/yoruuuchan/urbex-route/releases",
-  "releasePageUrl": "https://github.com/yoruuuchan/urbex-route/releases/tag/v1.3.0",
+  "releasePageUrl": "https://github.com/yoruuuchan/urbex-route/releases/tag/v1.3.1",
   "additionalPermissionUrl": "https://github.com/yoruuuchan/urbex-route/blob/main/ADDITIONAL_PERMISSION.md",
   "variants": [
     {
@@ -21,12 +21,12 @@
       "available": true,
       "recommended": true,
       "description": "适合常规安卓手机。借助谷歌定位服务，可更快找到你的位置。",
-      "fileName": "CocoDot-v1.3.0-android-gms.apk",
+      "fileName": "CocoDot-v1.3.1-android-gms.apk",
       "sizeText": "约 13.2 MB",
-      "downloadUrl": "https://github.com/yoruuuchan/urbex-route/releases/download/v1.3.0/CocoDot-v1.3.0-android-gms.apk",
+      "downloadUrl": "https://github.com/yoruuuchan/urbex-route/releases/download/v1.3.1/CocoDot-v1.3.1-android-gms.apk",
       "directDownload": true,
       "ctaLabel": "下载安装包",
-      "sha256": "c450b7d92f5f712b0f98eb3096112a939df984c9246d066690755e6db9c28b04",
+      "sha256": "070007d1042e669c42d6bc381c2f5c44a255b0b3b7f1ed0926463a666e0b6ea8",
       "sha256Note": "也可在 GitHub 发布页查看此安装包的校验值。"
     },
     {
@@ -37,12 +37,12 @@
       "available": true,
       "recommended": false,
       "description": "适合没有谷歌框架的安卓手机，直接使用手机自带的定位功能。",
-      "fileName": "CocoDot-v1.3.0-android-foss.apk",
+      "fileName": "CocoDot-v1.3.1-android-foss.apk",
       "sizeText": "约 11.8 MB",
-      "downloadUrl": "https://github.com/yoruuuchan/urbex-route/releases/download/v1.3.0/CocoDot-v1.3.0-android-foss.apk",
+      "downloadUrl": "https://github.com/yoruuuchan/urbex-route/releases/download/v1.3.1/CocoDot-v1.3.1-android-foss.apk",
       "directDownload": true,
       "ctaLabel": "下载安装包",
-      "sha256": "261d433fc4711ff23c143b244fe8da3fca39b7e22290f5a2a22720e137bd6305",
+      "sha256": "33d6d0a101ea822d5ca5fbb7be9893f136b20e184104d04340cc8fea44579a42",
       "sha256Note": "也可在 GitHub 发布页查看此安装包的校验值。"
     }
   ]

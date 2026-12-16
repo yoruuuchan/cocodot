@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 from contextlib import asynccontextmanager
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import httpx
@@ -13,14 +13,15 @@ from fastapi import (
     Query,
     Request,
     Response,
+    Security,
     UploadFile,
 )
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import backups, feedback, images, links, places
-from .auth import COOKIE_NAME, Auth, require_session
+from .auth import COOKIE_NAME, Auth, cookie_scheme, require_session
 from .config import IMAGE_UPLOAD_BYTES, Settings
 from .coordinates import to_amap, to_wgs84
 from .errors import (
@@ -38,7 +39,15 @@ from .frontend import FrontendFiles
 from .http_boundary import API_PREFIX, HttpBoundary, handle_server_error
 from .library_api import library_router
 from .link_metadata import fetch_metadata
-from .maps import AMAP_PROXY_LIMIT, AMAP_PROXY_PATH, AMAP_PROXY_WINDOW, AmapProvider, MapProvider
+from .maps import (
+    AMAP_MCP_LIMIT,
+    AMAP_MCP_WINDOW,
+    AMAP_PROXY_LIMIT,
+    AMAP_PROXY_PATH,
+    AMAP_PROXY_WINDOW,
+    AmapProvider,
+    MapProvider,
+)
 from .models import (
     AccessStatus,
     AreaText,
@@ -118,6 +127,12 @@ def create_app(
         ErrorCode.MAP_QUOTA_EXCEEDED,
         "Too many Amap SDK proxy requests from this IP address",
     )
+    amap_mcp_limit = IpRateLimit(
+        AMAP_MCP_LIMIT,
+        AMAP_MCP_WINDOW,
+        ErrorCode.MAP_QUOTA_EXCEEDED,
+        "Too many Amap MCP requests from this IP address",
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -159,6 +174,15 @@ def create_app(
     def require_map_access(request: Request) -> None:
         if not settings.public_demo:
             require_session(request, request.cookies.get(COOKIE_NAME))
+
+    def require_mcp_access(
+        request: Request, token: Annotated[str | None, Security(cookie_scheme)]
+    ) -> None:
+        if settings.public_demo:
+            raise ApiError(
+                404, ErrorCode.NOT_FOUND, "Amap MCP proxy is disabled in public demo mode"
+            )
+        require_session(request, token)
 
     @public.get("/health", tags=["System"], operation_id="health")
     def health() -> Health:
@@ -531,6 +555,26 @@ def create_app(
     def reverse_geocode(request: Request, coordinate: QueryCoordinate) -> ReverseGeocode:
         """Look up an optional address. Absent address components are null."""
         return request.app.state.map_provider.reverse(to_amap(coordinate))
+
+    @public.post(
+        "/maps/mcp",
+        tags=["Map"],
+        operation_id="proxyAmapMcp",
+        dependencies=[Depends(require_mcp_access)],
+        responses=responses(
+            ORIGIN,
+            TOO_LARGE,
+            (400, "Disallowed MCP method, tool, or payload"),
+            (401, "A site session is required"),
+            (404, "Amap MCP proxy is disabled in public demo mode"),
+            *MAP_ERRORS,
+        ),
+    )
+    def proxy_amap_mcp(body: dict[str, Any], request: Request) -> JSONResponse:
+        """Stateless, allowlisted Amap Streamable HTTP MCP passthrough for authenticated sessions."""
+        amap_mcp_limit.check(request.client.host if request.client else "local")
+        result = request.app.state.amap.mcp_call(body)
+        return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
 
     @private.get(
         "/backups/export",

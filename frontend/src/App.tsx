@@ -33,6 +33,8 @@ import { BasketPanel } from './components/BasketPanel';
 import { FeedbackSheet } from './components/FeedbackSheet';
 import { FilterPopover, countActiveFilters, type ActiveFilters } from './components/FilterPopover';
 import { FloatingControls } from './components/FloatingControls';
+import { GuideBatchImportSheet } from './components/GuideBatchImportSheet';
+import type { BuiltInLegalDocumentFile } from './components/LegalMarkdown';
 import { ImageLightbox } from './components/ImageLightbox';
 import { LibraryPanel, type LibrarySection } from './components/LibraryPanel';
 import { setGlassEnginePaused } from './components/liquid-glass/engine';
@@ -65,7 +67,7 @@ import {
   type MobileRouteSnap,
   type MobileRouteVisualState,
 } from './components/routes/RoutePanel';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsModal, type SettingsPage } from './components/SettingsModal';
 import { ToastStack, type ToastMessage } from './components/ToastStack';
 import { useKeyboardViewportSync } from './hooks/useKeyboardInset';
 import {
@@ -241,6 +243,10 @@ export function App() {
   const [incomingShare, setIncomingShare] = useState<NormalizedIncomingShare | null>(null);
   const [createPrefill, setCreatePrefill] = useState<MobileAddDraftPrefill | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialPage, setSettingsInitialPage] = useState<SettingsPage>('root');
+  const [settingsInitialLegalDoc, setSettingsInitialLegalDoc] =
+    useState<BuiltInLegalDocumentFile | null>(null);
+  const [batchImportOpen, setBatchImportOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [onboardingHandled, setOnboardingHandled] = useState(() => readOnboardingStatus() !== null);
   const onboardingOriginalSnap = useRef<MobileHomeSnap | null>(null);
@@ -288,6 +294,7 @@ export function App() {
   const routeBackHandlerRef = useRef<(() => boolean) | null>(null);
   const homeBackHandlerRef = useRef<(() => boolean) | null>(null);
   const mobileAddBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const batchImportBackHandlerRef = useRef<(() => boolean) | null>(null);
 
   useEffect(() => {
     if (!settingsOpen) {
@@ -301,6 +308,7 @@ export function App() {
   const glassSleeping =
     (mobileSettingsOpen && !settingsGlassOverlayActive) ||
     mobileAddOpen ||
+    batchImportOpen ||
     feedbackOpen ||
     keyGuideOpen ||
     locationShareCard !== null ||
@@ -452,6 +460,7 @@ export function App() {
       setSettingsOpen(false);
       setFilterOpen(false);
       setMobileAddOpen(false);
+      setBatchImportOpen(false);
       setFeedbackOpen(false);
       setKeyGuideOpen(false);
       setLocationShareCard(null);
@@ -1319,6 +1328,7 @@ export function App() {
     routeExportOpen: routeExport !== null,
     feedbackOpen,
     settingsOpen,
+    batchImportOpen,
     mobileAddOpen,
     filterOpen,
     droneHudActive,
@@ -1336,6 +1346,7 @@ export function App() {
     routeExportOpen: routeExport !== null,
     feedbackOpen,
     settingsOpen,
+    batchImportOpen,
     mobileAddOpen,
     filterOpen,
     droneHudActive,
@@ -1391,6 +1402,12 @@ export function App() {
           settingsSubBack.click();
         } else {
           setSettingsOpen(false);
+        }
+        return;
+      }
+      if (s.batchImportOpen) {
+        if (!batchImportBackHandlerRef.current?.()) {
+          setBatchImportOpen(false);
         }
         return;
       }
@@ -1562,7 +1579,7 @@ export function App() {
             ? mobileHomeHeightPx
             : 0;
   const foregroundModalOpen =
-    filterOpen || mobileAddOpen || settingsOpen || feedbackOpen || keyGuideOpen ||
+    filterOpen || mobileAddOpen || batchImportOpen || settingsOpen || feedbackOpen || keyGuideOpen ||
     routeExport !== null || locationShareCard !== null || lightboxIndex !== null;
   const showSunSheet = sunSheetOpen && !foregroundModalOpen && !isActivelyPicking && !droneHudActive;
   const mobileSunActive = isMobile && showSunSheet;
@@ -1587,6 +1604,7 @@ export function App() {
       filterOpen ||
       mobileAddOpen ||
       incomingShare !== null ||
+      batchImportOpen ||
       settingsOpen ||
       feedbackOpen ||
       keyGuideOpen ||
@@ -1947,6 +1965,14 @@ export function App() {
           onInspectExistingPlace={(placeId) => openPlaceDetail(placeId)}
           onDeletePlace={handleDeletePlace}
           onSaved={(saved, opts) => void handleFormSaved(saved, opts)}
+          onOpenBatchGuideImport={() => {
+            setPickMode(false);
+            setDraftPin(null);
+            setPickedFormCoord(null);
+            setCreatePrefill(null);
+            setSurface({ kind: 'none' });
+            setBatchImportOpen(true);
+          }}
           onClose={() => {
             setPickMode(false);
             setDraftPin(null);
@@ -2019,6 +2045,12 @@ export function App() {
           onCollectionSaved={(c) =>
             setCollections((cur) => [c, ...cur.filter((x) => x.id !== c.id)])
           }
+          onPlacesCreated={async () => {
+            await Promise.all([
+              fetchPlaces(debouncedSearch, activeFilters, { syncAll: true }),
+              api.getPlaceFilters().then(setFilterOptions),
+            ]);
+          }}
           registerBackHandler={(handler) => {
             routeBackHandlerRef.current = handler;
           }}
@@ -2066,6 +2098,8 @@ export function App() {
         <SettingsModal
           mapConfig={mapConfig}
           placeCount={allPlaces.length}
+          initialPage={settingsInitialPage}
+          initialOpenLegalDoc={settingsInitialLegalDoc}
           onRestored={handleRestored}
           onOpenLibrary={
             !isMobile
@@ -2105,7 +2139,11 @@ export function App() {
           onNotify={(text, tone) => pushToast(text, { tone })}
           onGlassOverlayActiveChange={setSettingsGlassOverlayActive}
           onLogout={handleLogout}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => {
+            setSettingsOpen(false);
+            setSettingsInitialPage('root');
+            setSettingsInitialLegalDoc(null);
+          }}
         />
       )}
 
@@ -2170,9 +2208,35 @@ export function App() {
         }}
         onMarkMyLocation={handleMarkMyLocation}
         onOpenKeyGuide={() => setKeyGuideOpen(true)}
+        onOpenBatchGuideImport={() => setBatchImportOpen(true)}
         registerBackHandler={(handler) => {
           mobileAddBackHandlerRef.current = handler;
         }}
+      />
+
+      {/* Multi-Place Guide Batch Import Sheet */}
+      <GuideBatchImportSheet
+        open={batchImportOpen}
+        isMobile={isMobile}
+        mapConfig={mapConfig}
+        existingPlaces={allPlaces}
+        onImported={async (created) => {
+          await Promise.all([
+            fetchPlaces(debouncedSearch, activeFilters, { syncAll: true }),
+            api.getPlaceFilters().then(setFilterOptions),
+          ]);
+          if (created.length === 1) {
+            const first = created[0];
+            mapRef.current?.flyTo(first.amapCoordinate.lng, first.amapCoordinate.lat, 15.5);
+          } else if (created.length > 1) {
+            fitCoordinates(created.map((p) => p.amapCoordinate));
+          }
+        }}
+        onNotify={(text, tone) => pushToast(text, { tone })}
+        registerBackHandler={(handler) => {
+          batchImportBackHandlerRef.current = handler;
+        }}
+        onClose={() => setBatchImportOpen(false)}
       />
 
       {/* Location Share Card Modal */}
@@ -2204,6 +2268,11 @@ export function App() {
         open={keyGuideOpen}
         isMobile={isMobile}
         mapConfig={mapConfig}
+        onOpenPrivacy={() => {
+          setSettingsInitialPage('about');
+          setSettingsInitialLegalDoc('PRIVACY.md');
+          setSettingsOpen(true);
+        }}
         onConfigSaved={() => {
           void api.getMapConfig().then((cfg) => {
             setMapConfig(cfg);

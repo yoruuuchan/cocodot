@@ -13,6 +13,7 @@ import {
   ImagePlus,
   KeyRound,
   Link2,
+  ListChecks,
   MapPin,
   PenLine,
   RefreshCw,
@@ -84,6 +85,7 @@ interface MobileAddPlaceSheetProps {
   onPickOnMap: () => void;
   onMarkMyLocation: () => Promise<void>;
   onOpenKeyGuide?: () => void;
+  onOpenBatchGuideImport?: () => void;
   registerBackHandler?: (handler: (() => boolean) | null) => void;
   incomingShare?: NormalizedIncomingShare | null;
   onConsumeIncomingShare?: () => void;
@@ -206,6 +208,7 @@ export function MobileAddPlaceSheet({
   onPickOnMap,
   onMarkMyLocation,
   onOpenKeyGuide,
+  onOpenBatchGuideImport,
   registerBackHandler,
   incomingShare,
   onConsumeIncomingShare,
@@ -1360,6 +1363,28 @@ export function MobileAddPlaceSheet({
 
                   {/* Directly actionable search/photo/map/manual creation methods */}
                   <div className="am-card am-grouped-list">
+                    {onOpenBatchGuideImport && (
+                      <div className="am-list-row-wrap">
+                        <button
+                          type="button"
+                          className="am-list-row"
+                          onClick={() => {
+                            glassHaptics.selection();
+                            handleClose();
+                            onOpenBatchGuideImport();
+                          }}
+                        >
+                          <span className="am-action-icon-circle">
+                            <ListChecks size={18} strokeWidth={1.9} />
+                          </span>
+                          <span className="am-list-main">
+                            <span className="am-list-title">整篇攻略批量拆店</span>
+                          </span>
+                          <ChevronRight size={16} strokeWidth={2} className="am-muted-chevron" />
+                        </button>
+                      </div>
+                    )}
+
                     <div className="am-list-row-wrap">
                       <button
                         type="button"

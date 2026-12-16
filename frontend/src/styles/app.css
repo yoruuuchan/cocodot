@@ -5833,6 +5833,7 @@
   display: block !important;
   visibility: visible !important;
   opacity: 1 !important;
+  white-space: nowrap;
   z-index: 5;
 }
 
@@ -5857,6 +5858,12 @@
 }
 
 @media (max-width: 859px) {
+  .amap-view-host .amap-logo,
+  .amap-view-host .amap-copyright {
+    bottom: max(12px, calc(env(safe-area-inset-bottom, 0px) * 0.6)) !important;
+    z-index: 12;
+  }
+
   .amap-source-attribution {
     top: max(10px, env(safe-area-inset-top));
     left: 12px;

@@ -27,6 +27,8 @@ import {
   Database,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FolderOpen,
   KeyRound,
   LogOut,
@@ -37,6 +39,7 @@ import {
   RotateCcw,
   ScrollText,
   Share2,
+  Sparkles,
   X,
 } from 'lucide-react';
 import {
@@ -58,6 +61,14 @@ import {
   type RouteMode,
 } from '../api/types';
 import { isNativeApp } from '../local/amapKeys';
+import {
+  clearLocalAiConfig,
+  fetchAvailableAiModels,
+  hasLocalAiConfig,
+  loadLocalAiConfig,
+  maskSecret,
+  saveLocalAiConfig,
+} from '../local/aiConfig';
 import {
   exportPlacesToGpx,
   exportPlacesToKml,
@@ -109,10 +120,15 @@ import { LegalMarkdown, type BuiltInLegalDocumentFile } from './LegalMarkdown';
 import type { LibrarySection } from './LibraryPanel';
 import '../styles/v12-settings-share.css';
 import '../styles/v13-intake.css';
+import '../styles/v13-citywalk.css';
+
+export type SettingsPage = 'root' | 'data' | 'map' | 'ai' | 'about' | 'recommend';
 
 interface SettingsModalProps {
   mapConfig: MapConfig | null;
   placeCount?: number;
+  initialPage?: SettingsPage;
+  initialOpenLegalDoc?: BuiltInLegalDocumentFile | null;
   onRestored: () => Promise<void>;
   onOpenLibrary?: (section: LibrarySection) => void;
   onGeoJsonImported: () => Promise<void>;
@@ -126,12 +142,11 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-type SettingsPage = 'root' | 'data' | 'map' | 'about' | 'recommend';
-
 const PAGE_TITLES: Record<SettingsPage, string> = {
   root: '设置',
   data: '数据与备份',
   map: '地图与服务',
+  ai: 'AI 助手（可选）',
   about: '关于与开源许可',
   recommend: '推荐 CocoDot',
 };
@@ -917,9 +932,11 @@ function SettingsRecommend({
 }
 
 function SettingsAbout({
+  initialOpenLegalDoc,
   onNotify,
   onDialogActiveChange,
 }: {
+  initialOpenLegalDoc?: BuiltInLegalDocumentFile | null;
   onNotify: SettingsModalProps['onNotify'];
   onDialogActiveChange?: (active: boolean) => void;
 }) {
@@ -927,9 +944,20 @@ function SettingsAbout({
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [releaseTag, setReleaseTag] = useState<string | null>(null);
   const [flavor, setFlavor] = useState<DistributionFlavor | null>(null);
-  const [openDocs, setOpenDocs] = useState<Partial<Record<BuiltInLegalDocumentFile, boolean>>>({});
+  const [openDocs, setOpenDocs] = useState<Partial<Record<BuiltInLegalDocumentFile, boolean>>>(() =>
+    initialOpenLegalDoc ? { [initialOpenLegalDoc]: true } : {},
+  );
   const docRefs = useRef<Partial<Record<BuiltInLegalDocumentFile, HTMLDetailsElement | null>>>({});
   const downloadPageUrl = useMemo(() => resolveDownloadPageUrl(), []);
+
+  useEffect(() => {
+    if (!initialOpenLegalDoc) return;
+    setOpenDocs((prev) => ({ ...prev, [initialOpenLegalDoc]: true }));
+    const frame = window.requestAnimationFrame(() => {
+      docRefs.current[initialOpenLegalDoc]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [initialOpenLegalDoc]);
 
   useEffect(() => () => updateRequest.current?.abort(), []);
   useLayoutEffect(() => {
@@ -1082,9 +1110,309 @@ function SettingsAbout({
   );
 }
 
+export function SettingsAiSection({
+  onNotify,
+  onConfiguredChange,
+}: {
+  onNotify?: (text: string, tone?: 'ok' | 'info' | 'error') => void;
+  onConfiguredChange?: (configured: boolean) => void;
+}) {
+  const initial = useMemo(() => loadLocalAiConfig(), []);
+  const [baseUrl, setBaseUrl] = useState(initial.baseUrl);
+  const [apiKey, setApiKey] = useState(initial.apiKey);
+  const [model, setModel] = useState(initial.model);
+  const [keyVisible, setKeyVisible] = useState(false);
+  const [configured, setConfigured] = useState(() => hasLocalAiConfig(initial));
+  const [savedMask, setSavedMask] = useState(() => maskSecret(initial.apiKey));
+  const [error, setError] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [modelFetchNote, setModelFetchNote] = useState<string | null>(null);
+  const baseUrlId = useId();
+  const apiKeyId = useId();
+  const modelId = useId();
+  const timerRef = useRef<number | null>(null);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      fetchAbortRef.current?.abort();
+    };
+  }, []);
+
+  const handleFetchModels = async () => {
+    fetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+    setError(null);
+    setModelFetchNote(null);
+    setFetchingModels(true);
+    try {
+      const models = await fetchAvailableAiModels(
+        { baseUrl, apiKey },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setAvailableModels(models);
+      if (!model.trim() && models.length === 1) {
+        setModel(models[0]);
+        setModelFetchNote(`已拉取并填入模型：${models[0]}`);
+      } else {
+        setModelFetchNote(`已拉取 ${models.length} 个模型，点选即可填入`);
+      }
+      glassHaptics.confirm();
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      glassHaptics.reject();
+      setError(err instanceof Error ? err.message : '拉取模型失败，请手动填写模型名称');
+    } finally {
+      if (fetchAbortRef.current === controller) {
+        fetchAbortRef.current = null;
+      }
+      if (!controller.signal.aborted) {
+        setFetchingModels(false);
+      }
+    }
+  };
+
+  const handleSave = (event: React.FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    const trimmedBase = baseUrl.trim();
+    const trimmedKey = apiKey.trim();
+    const trimmedModel = model.trim();
+
+    if (!trimmedBase && !trimmedKey && !trimmedModel) {
+      clearLocalAiConfig();
+      setConfigured(false);
+      setSavedMask('');
+      onConfiguredChange?.(false);
+      glassHaptics.confirm();
+      onNotify?.('已清空 AI 接口配置', 'info');
+      return;
+    }
+
+    if (!trimmedBase || !trimmedKey || !trimmedModel) {
+      glassHaptics.reject();
+      setError('请完整填写接口地址、API Key 和模型名称，或点击「清空」恢复默认');
+      return;
+    }
+
+    try {
+      const saved = saveLocalAiConfig({
+        baseUrl: trimmedBase,
+        apiKey: trimmedKey,
+        model: trimmedModel,
+      });
+      setBaseUrl(saved.baseUrl);
+      setApiKey(saved.apiKey);
+      setModel(saved.model);
+      const isReady = hasLocalAiConfig(saved);
+      setConfigured(isReady);
+      setSavedMask(maskSecret(saved.apiKey));
+      onConfiguredChange?.(isReady);
+      setSavedNotice(true);
+      glassHaptics.confirm();
+      onNotify?.('已保存 AI 助手配置（仅存当前设备）', 'ok');
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setSavedNotice(false);
+      }, 1600);
+    } catch (err) {
+      glassHaptics.reject();
+      setError(err instanceof Error ? err.message : '保存失败，请检查接口地址格式');
+    }
+  };
+
+  const handleClear = () => {
+    fetchAbortRef.current?.abort();
+    fetchAbortRef.current = null;
+    setFetchingModels(false);
+    setAvailableModels([]);
+    setModelFetchNote(null);
+    setError(null);
+    setBaseUrl('');
+    setApiKey('');
+    setModel('');
+    setKeyVisible(false);
+    setConfigured(false);
+    setSavedMask('');
+    setSavedNotice(false);
+    clearLocalAiConfig();
+    onConfiguredChange?.(false);
+    glassHaptics.selection();
+    onNotify?.('已清空 AI 助手配置，可继续零门槛离线使用', 'info');
+  };
+
+  const hasAnyInput = Boolean(baseUrl.trim() || apiKey.trim() || model.trim());
+
+  return (
+    <section className="settings-block v13-data-block">
+      <div className="am-card am-key-panel v13-ai-card">
+        <div className="am-key-active-banner">
+          <span className="am-key-active-left">
+            <span className={configured ? 'ya-dot success' : 'ya-dot neutral'} aria-hidden="true" />
+            <span>{configured ? '已配置个人模型接口' : '未配置（照常可用基础功能）'}</span>
+          </span>
+          {configured && savedMask && (
+            <span className="v13-ai-mask ya-mono">{savedMask}</span>
+          )}
+        </div>
+
+        <p className="v13-ai-intro">
+          <strong>不填也能用攻略拆店和高德 MCP 排程</strong>；填自己的模型接口后，可解锁一句话排程与精细拆店，密钥仅存当前设备，绝不写入备份。
+        </p>
+
+        <form className="am-key-form" onSubmit={handleSave}>
+          <div className="am-key-field">
+            <label htmlFor={baseUrlId}>接口地址（Base URL，OpenAI 兼容）</label>
+            <input
+              id={baseUrlId}
+              type="url"
+              className="am-flat-input ya-mono"
+              placeholder="https://api.openai.com/v1"
+              autoComplete="off"
+              spellCheck={false}
+              value={baseUrl}
+              onChange={(event) => {
+                setBaseUrl(event.target.value);
+                if (availableModels.length > 0) setAvailableModels([]);
+                if (modelFetchNote) setModelFetchNote(null);
+                if (error) setError(null);
+              }}
+            />
+          </div>
+
+          <div className="am-key-field">
+            <label htmlFor={apiKeyId}>API Key</label>
+            <div className="am-key-input-wrap">
+              <input
+                id={apiKeyId}
+                type={keyVisible ? 'text' : 'password'}
+                className="am-key-input ya-mono"
+                placeholder="粘贴你的模型 API Key"
+                autoComplete="off"
+                spellCheck={false}
+                value={apiKey}
+                onChange={(event) => {
+                  setApiKey(event.target.value);
+                  if (error) setError(null);
+                }}
+              />
+              <button
+                type="button"
+                className="am-key-eye"
+                aria-pressed={keyVisible}
+                aria-controls={apiKeyId}
+                aria-label={keyVisible ? '隐藏 API Key' : '显示 API Key'}
+                onClick={() => setKeyVisible((v) => !v)}
+              >
+                {keyVisible ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+              </button>
+            </div>
+          </div>
+
+          <div className="am-key-field">
+            <div className="v13-ai-field-head">
+              <label htmlFor={modelId}>模型名称（Model）</label>
+              <button
+                type="button"
+                className="v13-ai-fetch-btn"
+                disabled={fetchingModels || !baseUrl.trim() || !apiKey.trim()}
+                onClick={() => void handleFetchModels()}
+              >
+                <RefreshCw
+                  size={13}
+                  strokeWidth={2.2}
+                  className={fetchingModels ? 'v13-spin' : undefined}
+                  aria-hidden="true"
+                />
+                <span>{fetchingModels ? '拉取中…' : '拉取模型'}</span>
+              </button>
+            </div>
+            <input
+              id={modelId}
+              type="text"
+              className="am-flat-input ya-mono"
+              placeholder="如 gpt-4o-mini、deepseek-chat"
+              autoComplete="off"
+              spellCheck={false}
+              value={model}
+              onChange={(event) => {
+                setModel(event.target.value);
+                if (error) setError(null);
+              }}
+            />
+            {modelFetchNote && (
+              <p className="v13-ai-model-caption" role="status">
+                {modelFetchNote}
+              </p>
+            )}
+            {availableModels.length > 0 && (
+              <div
+                className="v13-ai-model-list"
+                role="listbox"
+                aria-label="已拉取的可用模型"
+              >
+                {availableModels.map((item) => {
+                  const active = model.trim() === item;
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      className={`v13-ai-model-chip ya-mono${active ? ' is-active' : ''}`}
+                      onClick={() => {
+                        setModel(item);
+                        if (error) setError(null);
+                        glassHaptics.selection();
+                      }}
+                    >
+                      {active && <Check size={13} strokeWidth={2.4} aria-hidden="true" />}
+                      <span>{item}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {error && (
+            <p className="am-key-error" role="alert">
+              <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
+              <span>{error}</span>
+            </p>
+          )}
+
+          <div className="v13-ai-actions">
+            <button type="submit" className="ya-btn v13-settings-primary">
+              {savedNotice && <Check size={16} strokeWidth={2.2} aria-hidden="true" />}
+              <span>{savedNotice ? '已保存' : '保存'}</span>
+            </button>
+            <button
+              type="button"
+              className="ya-btn v13-settings-secondary"
+              disabled={!hasAnyInput && !configured}
+              onClick={handleClear}
+            >
+              清空
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+  );
+}
+
 export function SettingsModal({
   mapConfig,
   placeCount,
+  initialPage = 'root',
+  initialOpenLegalDoc = null,
   onRestored,
   onOpenLibrary,
   onGeoJsonImported,
@@ -1101,7 +1429,8 @@ export function SettingsModal({
   const localFirst = isLocalFirstMode();
   const nativeApp = isNativeApp();
   const { prefs, updatePreferences } = useAppPreferences();
-  const [page, setPage] = useState<SettingsPage>('root');
+  const [page, setPage] = useState<SettingsPage>(initialPage);
+  const [aiConfigured, setAiConfigured] = useState(() => hasLocalAiConfig());
   const [navMenuOverlayActive, setNavMenuOverlayActive] = useState(false);
   const [aboutDialogOverlayActive, setAboutDialogOverlayActive] = useState(false);
   const titleId = useId();
@@ -1725,6 +2054,23 @@ export function SettingsModal({
                   <button
                     type="button"
                     className="settings-nav-row"
+                    onClick={() => setPage('ai')}
+                  >
+                    <span className="settings-nav-ico">
+                      <Sparkles size={16} strokeWidth={1.85} />
+                    </span>
+                    <div className="route-grow">
+                      <div className="backup-row-title">AI 助手（可选）</div>
+                    </div>
+                    <span className="settings-nav-val">{aiConfigured ? '已配置' : '未配置'}</span>
+                    <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" />
+                  </button>
+
+                  <div className="settings-nav-divider" />
+
+                  <button
+                    type="button"
+                    className="settings-nav-row"
                     onClick={() => setPage('data')}
                   >
                     <span className="settings-nav-ico">
@@ -1831,8 +2177,16 @@ export function SettingsModal({
 
           {page === 'about' && (
             <SettingsAbout
+              initialOpenLegalDoc={initialOpenLegalDoc}
               onNotify={onNotify}
               onDialogActiveChange={setAboutDialogOverlayActive}
+            />
+          )}
+
+          {page === 'ai' && (
+            <SettingsAiSection
+              onNotify={onNotify}
+              onConfiguredChange={setAiConfigured}
             />
           )}
 

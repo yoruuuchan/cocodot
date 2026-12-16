@@ -1,0 +1,737 @@
+/* ============================================================
+   CocoDot v1.3.1 — Citywalk Assistant, Batch Guide Import,
+   Settings AI Config & AMap Privacy Consent.
+   Honors tokens.css akari (light) / yoru (dark), matte fallback
+   ([data-glass-enabled='false']), and reduced motion.
+   ============================================================ */
+
+/* --- AMap Key Guide consent note & inline links --- */
+.am-key-consent-note {
+  margin: 4px 0 0;
+  font-size: var(--am-type-caption);
+  line-height: 1.65;
+  color: var(--ink-2);
+}
+
+.am-key-inline-link {
+  display: inline;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: var(--am-blue);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.am-key-inline-link:focus-visible {
+  outline: 2px solid var(--am-blue);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* --- Settings AI Assistant card --- */
+.v13-ai-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.v13-ai-intro {
+  margin: 0;
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--am-divider);
+  font-size: 13px;
+  line-height: 1.65;
+  letter-spacing: 0.01em;
+  color: var(--ink-2);
+}
+
+.v13-ai-intro strong {
+  color: var(--ink-1);
+  font-weight: var(--weight-semibold);
+}
+
+.v13-ai-card .am-key-form {
+  padding: 16px;
+  gap: 16px;
+}
+
+.v13-ai-card .am-key-field {
+  gap: 8px;
+  font-size: var(--am-type-body);
+  line-height: 1.4;
+}
+
+.v13-ai-card .am-key-error {
+  align-items: flex-start;
+  gap: 7px;
+  line-height: 1.55;
+}
+
+.v13-ai-card .am-key-error svg {
+  margin-top: 3px;
+  align-self: flex-start;
+}
+
+.v13-ai-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.v13-ai-fetch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 12px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--am-ios-pill-bg);
+  color: var(--am-ios-blue);
+  font-family: var(--font-ui);
+  font-size: var(--am-type-caption);
+  font-weight: var(--weight-semibold);
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: opacity 0.14s ease, background-color 0.14s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .v13-ai-fetch-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--am-ios-blue) 18%, transparent);
+  }
+}
+
+.v13-ai-fetch-btn:focus-visible {
+  outline: 2px solid var(--am-blue);
+  outline-offset: 2px;
+}
+
+.v13-ai-fetch-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.v13-spin {
+  animation: v13-spin 0.9s linear infinite;
+}
+
+@keyframes v13-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v13-spin {
+    animation: none;
+  }
+}
+
+.v13-ai-model-caption {
+  margin: 2px 0 0;
+  font-size: var(--am-type-caption);
+  font-weight: var(--weight-regular);
+  line-height: 1.5;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.v13-ai-model-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 168px;
+  overflow-y: auto;
+  padding: 4px 0 2px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.v13-ai-model-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 6px 11px;
+  border: 1px solid var(--am-card-border);
+  border-radius: var(--radius-pill);
+  background: var(--am-input-bg);
+  color: var(--ink-1);
+  font-size: var(--am-type-caption);
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+  text-align: left;
+  word-break: break-all;
+  cursor: pointer;
+}
+
+.v13-ai-model-chip.is-active {
+  border-color: var(--am-blue);
+  background: var(--am-ios-pill-bg);
+  color: var(--am-ios-blue);
+  font-weight: var(--weight-semibold);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .v13-ai-model-chip:hover:not(.is-active) {
+    background: var(--am-input-bg-focus);
+  }
+}
+
+.v13-ai-model-chip:focus-visible {
+  outline: 2px solid var(--am-blue);
+  outline-offset: 2px;
+}
+
+.v13-ai-mask {
+  font-size: var(--am-type-caption);
+  color: var(--ink-3);
+}
+
+.v13-ai-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.v13-ai-actions .v13-settings-primary {
+  flex: 1;
+}
+
+.v13-ai-actions .v13-settings-secondary {
+  flex: 0 0 auto;
+  min-width: 84px;
+}
+
+/* --- Shared 92dvh v1.3.1 Citywalk sheets (GuideBatchImportSheet & CitywalkPlannerSheet) --- */
+.v13-cw-sheet {
+  width: 100%;
+  max-width: 540px;
+  max-height: 92dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--am-sheet-solid);
+  color: var(--ink-1);
+  border: 1px solid var(--am-card-border);
+  box-shadow: var(--am-sheet-shadow);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.v13-cw-sheet.mobile {
+  height: 92dvh;
+  max-width: 100%;
+  border-radius: 28px 28px 0 0;
+  border-bottom: none;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.v13-cw-sheet.desktop {
+  border-radius: 24px;
+}
+
+[data-theme='yoru'] .v13-cw-sheet {
+  background: var(--am-sheet-solid);
+  border-color: var(--am-card-border);
+}
+
+[data-glass-enabled='false'] .v13-cw-sheet {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+[data-keyboard-open='true'] .v13-cw-sheet.mobile {
+  height: auto;
+  max-height: 92dvh;
+}
+
+.v13-cw-grabber {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  padding: 8px 0 2px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.v13-cw-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px 10px;
+  flex-shrink: 0;
+}
+
+.v13-cw-title {
+  margin: 0;
+  font-size: var(--am-type-section);
+  font-weight: var(--weight-bold);
+  line-height: 1.28;
+  color: var(--ink-1);
+}
+
+.v13-cw-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.v13-cw-scroll > * {
+  flex-shrink: 0;
+}
+
+.v13-cw-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: var(--am-sheet-solid);
+  border-top: 1px solid var(--am-divider);
+}
+
+.v13-cw-footer-meta {
+  font-size: var(--am-type-caption);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.v13-cw-footer-cta {
+  flex: 1;
+  max-width: 280px;
+  justify-content: center;
+}
+
+/* --- L1 card rows (no nested cards; 1px dividers inside .am-card) --- */
+.v13-cw-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.v13-cw-section {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.v13-cw-section + .v13-cw-section {
+  border-top: 1px solid var(--am-divider);
+}
+
+.v13-cw-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.v13-cw-row-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.v13-cw-label {
+  font-size: var(--am-type-body);
+  font-weight: var(--weight-semibold);
+  color: var(--ink-1);
+}
+
+.v13-cw-sub {
+  margin: 0;
+  font-size: var(--am-type-caption);
+  line-height: 1.48;
+  color: var(--ink-2);
+}
+
+.v13-cw-textarea {
+  width: 100%;
+  min-height: 112px;
+  resize: vertical;
+  padding: 11px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--am-card-border);
+  background: var(--am-input-bg);
+  color: var(--ink-1);
+  font-family: var(--font-ui);
+  font-size: var(--am-type-body);
+  line-height: 1.5;
+  box-sizing: border-box;
+}
+
+.v13-cw-textarea::placeholder {
+  color: var(--ink-3);
+}
+
+.v13-cw-textarea:focus {
+  outline: none;
+  border-color: var(--am-blue);
+}
+
+.v13-cw-input-inline {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--am-card-border);
+  background: var(--am-input-bg);
+  color: var(--ink-1);
+  font-family: var(--font-ui);
+  font-size: var(--am-type-body);
+  box-sizing: border-box;
+}
+
+.v13-cw-input-inline:focus {
+  outline: none;
+  border-color: var(--am-blue);
+}
+
+/* --- Compact pill badges (MCP traces, source badges, tags) --- */
+.v13-cw-trace-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.v13-cw-trace-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: var(--am-type-caption);
+  font-weight: var(--weight-medium);
+  line-height: 1.3;
+  background: var(--am-ios-pill-bg);
+  color: var(--am-ios-blue);
+  font-variant-numeric: tabular-nums;
+}
+
+.v13-cw-trace-pill.is-fallback {
+  background: var(--am-input-bg);
+  color: var(--ink-2);
+}
+
+.v13-cw-trace-pill.is-error {
+  background: color-mix(in srgb, var(--warning-500, #d97706) 14%, transparent);
+  color: var(--warning-700, #b45309);
+}
+
+[data-theme='yoru'] .v13-cw-trace-pill.is-error {
+  color: var(--warning-300, #fcd34d);
+}
+
+.v13-cw-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+  background: var(--am-input-bg);
+  color: var(--ink-2);
+}
+
+.v13-cw-badge.is-mcp {
+  background: var(--am-ios-pill-bg);
+  color: var(--am-ios-blue);
+}
+
+.v13-cw-badge.is-golden {
+  background: color-mix(in srgb, #f59e0b 16%, transparent);
+  color: #b45309;
+}
+
+[data-theme='yoru'] .v13-cw-badge.is-golden {
+  background: color-mix(in srgb, #f59e0b 22%, transparent);
+  color: #fbbf24;
+}
+
+.v13-cw-badge.is-dup {
+  background: color-mix(in srgb, var(--warning-500, #d97706) 14%, transparent);
+  color: var(--warning-700, #b45309);
+}
+
+[data-theme='yoru'] .v13-cw-badge.is-dup {
+  color: var(--warning-300, #fcd34d);
+}
+
+/* --- Batch candidate list rows --- */
+.v13-cw-candidate-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 16px;
+}
+
+.v13-cw-candidate-row + .v13-cw-candidate-row {
+  border-top: 1px solid var(--am-divider);
+}
+
+.v13-cw-checkbox {
+  margin-top: 3px;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--am-blue);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.v13-cw-candidate-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.v13-cw-candidate-title {
+  font-size: var(--am-type-title);
+  font-weight: var(--weight-semibold);
+  color: var(--ink-1);
+  line-height: 1.35;
+}
+
+.v13-cw-candidate-match {
+  font-size: var(--am-type-caption);
+  color: var(--ink-2);
+  line-height: 1.45;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.v13-cw-candidate-match.is-error {
+  color: var(--error-600, #dc2626);
+}
+
+[data-theme='yoru'] .v13-cw-candidate-match.is-error {
+  color: var(--error-300, #fca5a5);
+}
+
+.v13-cw-alt-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.v13-cw-alt-btn {
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--am-card-border);
+  background: var(--am-input-bg);
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .v13-cw-alt-btn:hover {
+    border-color: var(--am-blue);
+    color: var(--am-blue);
+  }
+}
+
+/* --- Weather & Golden Hour tip rows inside CitywalkPlannerSheet --- */
+.v13-cw-env-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.v13-cw-env-ico {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--am-ios-pill-bg);
+  color: var(--am-ios-blue);
+}
+
+.v13-cw-env-ico.is-sun {
+  background: color-mix(in srgb, #f59e0b 16%, transparent);
+  color: #b45309;
+}
+
+[data-theme='yoru'] .v13-cw-env-ico.is-sun {
+  color: #fbbf24;
+}
+
+.v13-cw-env-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.v13-cw-env-title {
+  font-size: var(--am-type-body);
+  font-weight: var(--weight-semibold);
+  color: var(--ink-1);
+}
+
+/* --- Ordered Citywalk stop rows --- */
+.v13-cw-stop-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 16px;
+}
+
+.v13-cw-stop-row + .v13-cw-stop-row {
+  border-top: 1px solid var(--am-divider);
+}
+
+.v13-cw-stop-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+  font-size: 12px;
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  background: var(--am-blue);
+  color: #ffffff;
+}
+
+.v13-cw-stop-num.is-golden {
+  background: #d97706;
+}
+
+.v13-cw-stop-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.v13-cw-stop-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.v13-cw-stop-time {
+  font-size: var(--am-type-caption);
+  font-weight: var(--weight-medium);
+  color: var(--am-blue);
+  font-variant-numeric: tabular-nums;
+}
+
+.v13-cw-stop-reason {
+  margin: 0;
+  font-size: var(--am-type-body);
+  line-height: 1.48;
+  color: var(--ink-2);
+}
+
+/* --- Entry trigger bar inside PlaceFormSheet & RoutePanel --- */
+.v13-cw-entry-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--am-card-border);
+  background: var(--am-card-bg);
+  color: var(--ink-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.v13-cw-entry-ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--am-ios-pill-bg);
+  color: var(--am-ios-blue);
+}
+
+.v13-cw-entry-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.v13-cw-entry-title {
+  font-size: var(--am-type-title);
+  font-weight: var(--weight-semibold);
+  color: var(--ink-1);
+}
+
+.v13-cw-entry-sub {
+  font-size: var(--am-type-caption);
+  color: var(--ink-2);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .v13-cw-entry-btn:hover {
+    border-color: var(--am-blue);
+  }
+}
+
+.v13-cw-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--am-input-bg);
+  color: var(--ink-2);
+  font-size: var(--am-type-caption);
+  line-height: 1.48;
+}
+
+.v13-cw-notice svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v13-cw-sheet,
+  .v13-cw-alt-btn,
+  .v13-cw-entry-btn {
+    transition: none !important;
+  }
+}
