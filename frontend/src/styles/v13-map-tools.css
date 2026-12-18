@@ -851,8 +851,19 @@
   }
 }
 
-[data-mobile-sun-active='true'] :is(.am-detail-sheet, .am-route-sheet) {
+[data-mobile-sun-active='true'] :is(.am-detail-sheet, .am-route-sheet),
+[data-mobile-map-mode-active='true'] :is(.am-detail-sheet, .am-route-sheet) {
   display: none;
+}
+
+.map-sun-sheet.desktop .map-sun-top {
+  position: relative;
+  flex: none;
+  padding: 12px 14px 10px;
+}
+
+.map-sun-sheet.desktop .map-sun-body {
+  padding: 2px 14px 14px;
 }
 
 /* ==================== Mobile Three-Snap Companion Sheet (Parity with .am-detail-sheet & .am-route-sheet) ==================== */
@@ -892,13 +903,18 @@
   outline: none;
 }
 
-.map-sun-top {
+.map-sun-sheet[data-snap] .map-sun-top {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
   z-index: 10;
-  padding: 5px 14px 8px;
+  height: 64px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 5px 12px 9px;
+  cursor: pointer;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -982,15 +998,6 @@
 
 .map-sun-sheet[data-snap].is-collapsed:not(.is-pill-glass) .map-sun-sheet:focus {
   outline: none;
-}
-
-.map-sun-top {
-  height: 64px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 5px 12px 9px;
-  cursor: pointer;
 }
 
 .map-sun-grabber {

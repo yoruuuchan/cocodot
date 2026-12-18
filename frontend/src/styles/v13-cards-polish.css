@@ -123,15 +123,72 @@
   align-items: center;
 }
 
-.inline-menu.share-trigger-menu {
+.inline-menu.share-trigger-menu,
+.desktop-detail-panel .inline-menu.glass-menu {
   min-width: 190px;
   z-index: var(--z-popover, 45);
+  background: var(--lg-surface), rgba(255, 255, 255, 0.94);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow:
+    var(--rim-veil),
+    0 14px 36px -10px rgba(15, 23, 42, 0.22),
+    0 2px 6px rgba(15, 23, 42, 0.08);
+}
+
+.inline-menu.share-trigger-menu::after,
+.desktop-detail-panel .inline-menu.glass-menu::after {
+  inset: 0;
+  background: rgba(255, 255, 255, 0.92);
+}
+
+[data-theme='yoru'] .inline-menu.share-trigger-menu,
+[data-theme='yoru'] .desktop-detail-panel .inline-menu.glass-menu {
+  background: var(--lg-surface), rgba(34, 34, 38, 0.94);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    var(--rim-veil),
+    0 16px 40px -10px rgba(0, 0, 0, 0.62),
+    0 2px 8px rgba(0, 0, 0, 0.36);
+}
+
+[data-theme='yoru'] .inline-menu.share-trigger-menu::after,
+[data-theme='yoru'] .desktop-detail-panel .inline-menu.glass-menu::after {
+  background: rgba(34, 34, 38, 0.94);
+}
+
+:is([data-glass-enabled='false'], [data-glass-motion='true']) .inline-menu.share-trigger-menu,
+:is([data-glass-enabled='false'], [data-glass-motion='true']) .desktop-detail-panel .inline-menu.glass-menu {
+  background: var(--am-card-bg) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:is([data-glass-enabled='false'], [data-glass-motion='true']) .inline-menu.share-trigger-menu::after,
+:is([data-glass-enabled='false'], [data-glass-motion='true']) .desktop-detail-panel .inline-menu.glass-menu::after {
+  background: var(--am-card-bg) !important;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .inline-menu.share-trigger-menu,
+  .desktop-detail-panel .inline-menu.glass-menu {
+    background: var(--am-card-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .inline-menu.share-trigger-menu::after,
+  .desktop-detail-panel .inline-menu.glass-menu::after {
+    background: var(--am-card-bg);
+  }
 }
 
 .share-trigger-menu .inline-menu-item {
   display: flex;
   align-items: center;
   gap: 8px;
+  text-shadow: none;
 }
 
 /* ---------- OPT-07: cold-start guidance card ---------- */

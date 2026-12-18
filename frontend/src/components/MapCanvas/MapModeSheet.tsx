@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ChevronRight, X } from 'lucide-react';
 import type { MapLayerMode } from '../../api/types';
 import { glassHaptics } from '../../utils/glassHaptics';
@@ -91,6 +92,28 @@ export function MapModeSheet({
   onClose,
   onOpenKeyGuide,
 }: MapModeSheetProps) {
+  const sheetRef = useRef<HTMLElement | null>(null);
+  const reduceMotion = useReducedMotion();
+
+  useEffect(() => {
+    if (!open) return;
+    const previousFocus = document.activeElement;
+    sheetRef.current?.focus({ preventScroll: true });
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+        previousFocus.focus({ preventScroll: true });
+      }
+    };
+  }, [open, onClose]);
+
   if (typeof document === 'undefined') return null;
 
   return createPortal(
@@ -101,19 +124,21 @@ export function MapModeSheet({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.18 }}
+          transition={{ duration: reduceMotion ? 0.01 : 0.18 }}
           onClick={onClose}
         >
           <motion.section
+            ref={sheetRef}
+            tabIndex={-1}
             className="am-map-mode-sheet"
             data-glass-tier="veil"
             role="dialog"
             aria-modal="true"
             aria-label="地图模式"
-            initial={{ y: 42, opacity: 0, scale: 0.97 }}
+            initial={reduceMotion ? { opacity: 0 } : { y: 42, opacity: 0, scale: 0.97 }}
             animate={{ y: 0, opacity: 1, scale: 1 }}
-            exit={{ y: 36, opacity: 0, scale: 0.97 }}
-            transition={GLASS_SPRING}
+            exit={reduceMotion ? { opacity: 0 } : { y: 36, opacity: 0, scale: 0.97 }}
+            transition={reduceMotion ? { duration: 0.01 } : GLASS_SPRING}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="am-map-mode-head">

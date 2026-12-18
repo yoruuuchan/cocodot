@@ -307,11 +307,19 @@
   position: fixed;
   inset: 0;
   z-index: 64;
-  background: rgba(8, 12, 24, 0.24);
+  background: rgba(0, 0, 0, 0.34);
   display: flex;
   align-items: flex-end;
   justify-content: center;
   padding: 0 10px max(12px, env(safe-area-inset-bottom));
+}
+
+[data-theme='yoru'] .am-modal-scrim {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.am-map-mode-sheet:focus {
+  outline: none;
 }
 
 .am-map-mode-sheet {
@@ -5142,7 +5150,11 @@
 }
 
 [data-theme='yoru'] .open-map-host .maplibregl-map {
-  background: #1a1b1f;
+  background: #1c1d21;
+}
+
+.open-map-host[data-openmap-dark='true'] .maplibregl-canvas {
+  filter: brightness(1.26) contrast(1.1) saturate(1.06);
 }
 
 .open-map-host.picking .maplibregl-canvas-container {
@@ -5170,8 +5182,8 @@
 }
 
 [data-theme='yoru'] .open-map-host .maplibregl-ctrl-attrib {
-  background: rgba(14, 21, 37, 0.76);
-  color: rgba(230, 234, 246, 0.82);
+  background: rgba(22, 22, 24, 0.78);
+  color: rgba(245, 245, 247, 0.84);
 }
 
 @media (max-width: 859px) {

@@ -89,6 +89,7 @@ interface MapStageProps {
   hideMobileControls?: boolean;
   sunSheetOpen: boolean;
   onSunSheetOpenChange: (open: boolean) => void;
+  onLayerMenuOpenChange?: (open: boolean) => void;
   droneHudActive?: boolean;
   userWgsCoord?: { lng: number; lat: number } | null;
   onExitDroneHud?: () => void;
@@ -123,6 +124,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
     hideMobileControls = false,
     sunSheetOpen,
     onSunSheetOpenChange,
+    onLayerMenuOpenChange,
     droneHudActive = false,
     userWgsCoord = null,
     onExitDroneHud,
@@ -208,6 +210,11 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
   useEffect(() => {
     if (!sunSheetOpen) setSunOverlay(null);
   }, [sunSheetOpen]);
+
+  useEffect(() => {
+    onLayerMenuOpenChange?.(isMobile && layerMenuOpen);
+    return () => onLayerMenuOpenChange?.(false);
+  }, [isMobile, layerMenuOpen, onLayerMenuOpenChange]);
   const closeAirspaceSheet = useCallback(() => setAirspaceSheetOpen(false), []);
   const handleViewportChange = useCallback((next: MapViewport) => {
     setMapViewport((previous) => previous
@@ -858,7 +865,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
                     }}
                   >
                     <Activity size={15} strokeWidth={1.75} />
-                    <span>实时路况</span>
+                    <span>{useLiveAmap ? '实时路况' : '路况 · 高德'}</span>
                   </button>
                   <button
                     type="button"
@@ -870,7 +877,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
                     }}
                   >
                     <Satellite size={15} strokeWidth={1.75} />
-                    <span>卫星影像</span>
+                    <span>{useLiveAmap ? '卫星影像' : '卫星 · 高德'}</span>
                   </button>
                   <button
                     type="button"
@@ -902,10 +909,26 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
                     </span>
                     <span className="map-airspace-copy">
                       <span className="map-airspace-title">飞行空域参考</span>
-                    <span className="map-airspace-sub">官方核验与地图叠层</span>
+                      <span className="map-airspace-sub">官方核验与地图叠层</span>
                     </span>
                     <ChevronRight size={14} strokeWidth={2} className="am-muted-chevron" />
                   </button>
+                  {!useLiveAmap && onOpenKeyGuide && (
+                    <div className="layer-pop-foot">
+                      <button
+                        type="button"
+                        className="am-map-mode-guide-link layer-pop-guide-link"
+                        onClick={() => {
+                          glassHaptics.selection();
+                          setLayerMenuOpen(false);
+                          onOpenKeyGuide();
+                        }}
+                      >
+                        <span>配置高德 Key（支持卫星与路况）</span>
+                        <ChevronRight size={13} strokeWidth={2} />
+                      </button>
+                    </div>
+                  )}
                 </motion.div>
               )}
             </AnimatePresence>

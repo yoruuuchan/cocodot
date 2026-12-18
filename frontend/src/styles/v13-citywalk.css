@@ -728,6 +728,23 @@
   margin-top: 2px;
 }
 
+.v13-cw-cors-notice {
+  margin-top: 6px;
+}
+
+.v13-cw-notice-link {
+  color: var(--am-blue);
+  font-weight: var(--weight-semibold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.v13-cw-notice-link:focus-visible {
+  outline: 2px solid var(--am-blue);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .v13-cw-sheet,
   .v13-cw-alt-btn,

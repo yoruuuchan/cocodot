@@ -287,6 +287,7 @@ export function PlaceDetailPanel({
   useEffect(() => {
     setStatusMenuOpen(false);
     setAccessMenuOpen(false);
+    setShareMenuOpen(false);
     setVisitedPrompt(false);
     setConfirmDelete(false);
     setPendingDeleteImageId(null);
@@ -303,9 +304,27 @@ export function PlaceDetailPanel({
     if (mobileSnap === 'collapsed') {
       setStatusMenuOpen(false);
       setAccessMenuOpen(false);
+      setShareMenuOpen(false);
       setMobileScrolled(false);
     }
   }, [mobileSnap]);
+
+  useEffect(() => {
+    if (!shareMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('.share-trigger-wrap')) return;
+      setShareMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShareMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [shareMenuOpen]);
 
   const heights = useMemo(() => getDetailSnapHeights(viewportH), [viewportH]);
   const opaqueHeight = clamp(

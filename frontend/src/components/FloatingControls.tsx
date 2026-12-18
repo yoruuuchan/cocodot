@@ -10,13 +10,16 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
+  Smartphone,
   X,
 } from 'lucide-react';
 import { PLACE_STATUS_LABELS, type PlaceSummary } from '../api/types';
+import { isNativeApp } from '../local/amapKeys';
 import { GLASS_SPRING } from '../utils/glassOptics';
 import { CategoryBadge } from './CategoryBadge';
 import { Magnetic } from './glass/Magnetic';
 import { TextMorph } from './glass/TextMorph';
+import { resolveDownloadPageUrl } from './SettingsModal';
 
 interface FloatingControlsProps {
   isMobile: boolean;
@@ -79,6 +82,8 @@ export function FloatingControls({
   }, [basketCount]);
 
   const showDropdown = searchFocused && (searchText.trim().length > 0 || places.length > 0);
+  const showWebDownload = !isMobile && !isNativeApp();
+  const downloadUrl = showWebDownload ? resolveDownloadPageUrl() : null;
 
   return (
     <div
@@ -273,6 +278,22 @@ export function FloatingControls({
             <Settings size={16} strokeWidth={1.75} />
           </motion.button>
         </Magnetic>
+
+        {/* Tasteful Web-only Android download shortcut anchored to the far right */}
+        {showWebDownload && downloadUrl && (
+          <a
+            href={downloadUrl}
+            target="_blank"
+            rel="noreferrer noopener"
+            data-glass-tier="dew"
+            className="ctrl-pill ya-glass-strong web-download-pill"
+            title="下载 Android 客户端"
+            aria-label="下载 Android 版"
+          >
+            <Smartphone size={15} strokeWidth={1.8} aria-hidden="true" />
+            <span className="web-download-pill-label">下载 Android 版</span>
+          </a>
+        )}
       </div>
 
       {/* Mobile second row: Dynamic-Island-style route basket pill */}

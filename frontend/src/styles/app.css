@@ -801,6 +801,19 @@
   line-height: 1.3;
 }
 
+.layer-pop-foot {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-2);
+  display: flex;
+  justify-content: center;
+}
+
+.layer-pop-guide-link {
+  width: 100%;
+  justify-content: center;
+}
+
 .map-airspace-title {
   color: var(--ink-1);
   font-size: var(--text-base);
@@ -1070,7 +1083,7 @@
   }
 
   [data-theme='yoru'] .lg-seg-solid {
-    background: #2c3446;
+    background: #2c2c30;
   }
 }
 
@@ -1291,7 +1304,7 @@
 }
 
 [data-glass-enabled='false'][data-theme='yoru'] .lg-seg-solid {
-  background: #2b3345;
+  background: #2c2c30;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.36);
 }
 
@@ -1339,9 +1352,9 @@
 [data-theme='yoru'] .lg-seg-solid {
   background: linear-gradient(
     166deg,
-    rgba(255, 255, 255, 0.24) 0%,
-    rgba(164, 190, 238, 0.12) 52%,
-    rgba(218, 230, 255, 0.2) 100%
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(255, 255, 255, 0.1) 52%,
+    rgba(255, 255, 255, 0.16) 100%
   );
   box-shadow:
     inset 0 1.5px 1.5px rgba(255, 255, 255, 0.42),
@@ -1492,7 +1505,7 @@
 }
 
 [data-theme="yoru"] .search-inset.focused {
-  background: rgba(12, 18, 36, 0.34);
+  background: rgba(28, 28, 32, 0.44);
 }
 
 .search-ico {
@@ -1683,6 +1696,38 @@
   width: 44px;
   padding: 0;
   justify-content: center;
+}
+
+.ctrl-pill.web-download-pill {
+  margin-left: auto;
+  height: 38px;
+  padding: 0 13px;
+  gap: 6px;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+.ctrl-pill.web-download-pill:hover {
+  color: var(--ink-1);
+}
+
+.ctrl-pill.web-download-pill:focus-visible {
+  outline: none;
+  box-shadow: var(--lg-rim-shadow-hover), var(--shadow-focus);
+}
+
+@media (max-width: 1120px) {
+  .ctrl-pill.web-download-pill {
+    width: 38px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .web-download-pill-label {
+    display: none;
+  }
 }
 
 .ctrl-count-dot {
@@ -1937,6 +1982,13 @@
   flex-direction: column;
   z-index: 34;
   animation: ya-slide-left var(--dur-base) var(--ease-out);
+}
+
+[data-theme="yoru"] .desktop-detail-panel,
+[data-theme="yoru"] .desktop-side-panel,
+[data-theme="yoru"] .form-panel.desktop {
+  border-left: 1px solid var(--line-1);
+  box-shadow: -12px 0 36px rgba(0, 0, 0, 0.48);
 }
 
 .detail-head {
@@ -2716,7 +2768,7 @@
   border-radius: var(--radius-pill);
   display: grid;
   place-items: center;
-  background: var(--lg-surface), rgba(10, 15, 30, 0.44);
+  background: var(--lg-surface), rgba(22, 22, 24, 0.56);
   color: #f8fafc;
   box-shadow: var(--rim-dew), var(--shadow-glass-sm);
   cursor: pointer;
@@ -4919,7 +4971,7 @@
 .lightbox-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(11, 16, 32, 0.92);
+  background: rgba(14, 14, 16, 0.94);
   z-index: var(--z-lightbox, 90);
   display: flex;
   flex-direction: column;
@@ -4931,7 +4983,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 14px max(16px, env(safe-area-inset-left));
-  color: #e6eaf6;
+  color: #f5f5f7;
 }
 
 .lightbox-meta {
@@ -4951,7 +5003,7 @@
 
 .lightbox-sub {
   font-size: var(--text-xs);
-  color: #a8b2cc;
+  color: #c7c7cc;
 }
 
 .lightbox-actions {
@@ -5002,7 +5054,7 @@
   height: 44px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: var(--radius-pill);
-  background: rgba(11, 16, 32, 0.65);
+  background: rgba(22, 22, 24, 0.72);
   color: #ffffff;
   display: grid;
   place-items: center;
@@ -5853,8 +5905,8 @@
 }
 
 [data-theme='yoru'] .amap-source-attribution {
-  background: rgba(14, 21, 37, 0.72);
-  color: rgba(230, 234, 246, 0.78);
+  background: rgba(22, 22, 24, 0.78);
+  color: rgba(245, 245, 247, 0.82);
 }
 
 @media (max-width: 859px) {

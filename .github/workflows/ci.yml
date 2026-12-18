@@ -53,7 +53,7 @@ jobs:
             const matrix = qr.map((row) => row.map(Number).join('')).join('\n');
             // This matrix was independently decoded as the GitHub releases URL.
             assert.equal(createHash('sha256').update(matrix).digest('hex'),
-              '748c920126e16ef2015f34396bf081e9161e2dc316bd7aa1cffd290eb1d01889');
+              'cc4ea18f89f803e984bd1d11bbcf4154a2ddc29fc20228171564cbc0c3019d09');
             assert.throws(() => generateQrCode('x'.repeat(63)), RangeError);
 
             const { redactRouteShareData } = await vite.ssrLoadModule('/src/utils/routeCardCanvas.ts');

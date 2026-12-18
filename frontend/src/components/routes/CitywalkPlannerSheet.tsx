@@ -11,8 +11,9 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { api, getFriendlyErrorMessage } from '../../api/client';
+import { api, getFriendlyErrorMessage, isLocalFirstMode } from '../../api/client';
 import type { PlaceDetail, PlaceSummary, RouteLocation, RouteMode } from '../../api/types';
+import { isNativeApp } from '../../local/amapKeys';
 import { hasAmapMcpAvailable, type McpToolTrace } from '../../local/amapMcp';
 import {
   planCitywalk,
@@ -26,6 +27,7 @@ import { GLASS_SPRING } from '../../utils/glassOptics';
 import { placeRouteLocation } from '../../utils/routes';
 import { LiquidGlassSegmented } from '../glass/LiquidGlassSegmented';
 import { LiquidGlassSwitch } from '../glass/LiquidGlassSwitch';
+import { resolveDownloadPageUrl } from '../SettingsModal';
 import '../../styles/v13-citywalk.css';
 
 export interface CitywalkAppliedPlan {
@@ -115,6 +117,8 @@ export function CitywalkPlannerSheet({
   const [mode, setMode] = useState<RouteMode>(initialMode);
   const [discoverAround, setDiscoverAround] = useState(true);
   const [mcpAvailable, setMcpAvailable] = useState(() => hasAmapMcpAvailable());
+  const isWebDirectMode = !isNativeApp() && isLocalFirstMode();
+  const downloadPageUrl = useMemo(() => resolveDownloadPageUrl(), []);
 
   const [generating, setGenerating] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -400,9 +404,11 @@ export function CitywalkPlannerSheet({
                         顺手找周边好店（高德 MCP）
                       </div>
                       <p className="v13-cw-sub">
-                        {mcpAvailable
-                          ? '结合当前城市与出发区域，用高德 MCP 顺路发现高匹配度新店'
-                          : '配置高德 Web 服务 Key 后自动解锁，未配置时仍可基于收藏排程'}
+                        {isWebDirectMode
+                          ? '网页版受浏览器限制无法直连高德 MCP，当前将直接基于收藏离线排程'
+                          : mcpAvailable
+                            ? '结合当前城市与出发区域，用高德 MCP 顺路发现高匹配度新店'
+                            : '配置高德 Web 服务 Key 后自动解锁，未配置时仍可基于收藏排程'}
                       </p>
                     </div>
                     <LiquidGlassSwitch
@@ -414,6 +420,23 @@ export function CitywalkPlannerSheet({
                       ariaLabelledBy={aroundLabelId}
                     />
                   </div>
+                  {isWebDirectMode && (
+                    <div className="v13-cw-notice v13-cw-cors-notice" role="note">
+                      <Info size={15} strokeWidth={2} aria-hidden="true" />
+                      <span>
+                        受浏览器安全限制，网页版无法直连高德 MCP。基于收藏的离线排程可正常使用；如需实时天气与周边新店发现，推荐使用{' '}
+                        <a
+                          className="v13-cw-notice-link"
+                          href={downloadPageUrl}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                        >
+                          Android 客户端
+                        </a>{' '}
+                        或自托管后端。
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="v13-cw-section">

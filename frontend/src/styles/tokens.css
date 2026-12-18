@@ -253,24 +253,24 @@
    YORU (dark) — optional theme toggle
    ============================================================ */
 [data-theme="yoru"] {
-  --bg-base: #0b1020;
-  --bg-surface: #131a2e;
-  --bg-elevated: #1b2340;
-  --bg-sunken: #080d1b;
-  --bg-tint: #182146;
+  --bg-base: #161618;
+  --bg-surface: #1c1c1f;
+  --bg-elevated: #242426;
+  --bg-sunken: #111113;
+  --bg-tint: #2c2c30;
 
-  /* GLASS nocturne optical tokens (verbatim from GLASS tokens/colors.css) */
-  --glass-tint-rgb: 10, 15, 30;
+  /* Neutral graphite GLASS dark optical tokens (aligned with mobile-cocodot.css) */
+  --glass-tint-rgb: 22, 22, 24;
   --rim-bright: rgba(255, 255, 255, 0.78);
-  --rim-soft: rgba(255, 255, 255, 0.24);
-  --rim-bottom: rgba(255, 255, 255, 0.22);
+  --rim-soft: rgba(255, 255, 255, 0.2);
+  --rim-bottom: rgba(255, 255, 255, 0.16);
   --rim-prism-cool: rgba(56, 189, 248, 0.55);
   --rim-prism-warm: rgba(251, 113, 133, 0.45);
   --ink-shadow: 0 1px 10px rgba(0, 0, 0, 0.58);
 
   --glass-bg: rgba(var(--glass-tint-rgb), var(--glass-dew-tint-alpha));
   --glass-bg-strong: rgba(var(--glass-tint-rgb), var(--glass-dew-tint-alpha));
-  --glass-veil-bg: rgba(10, 15, 30, 0.76);
+  --glass-veil-bg: rgba(22, 22, 24, 0.82);
   --glass-panel-bg: var(--glass-veil-bg);
   --glass-border: var(--rim-soft);
   --glass-blur: var(--glass-dew-blur);
@@ -301,9 +301,9 @@
     var(--lg-angle, 165deg),
     rgba(255, 255, 255, 0.4) 0%,
     rgba(255, 255, 255, 0.05) 44%,
-    rgba(11, 16, 32, 0.2) 100%
+    rgba(16, 16, 18, 0.22) 100%
   );
-  --lg-catchlight: rgba(220, 234, 255, 0.34);
+  --lg-catchlight: rgba(255, 255, 255, 0.28);
   --lg-catchlight-strong: rgba(255, 255, 255, 0.38);
   --lg-rim-shadow: var(--rim-dew), 0 18px 40px -16px rgba(0, 0, 0, 0.52);
   --lg-rim-shadow-hover: var(--rim-prism), 0 22px 48px -14px rgba(0, 0, 0, 0.58);
@@ -311,11 +311,11 @@
   --lg-btn-shadow: var(--rim-dew), 0 6px 18px -6px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.32);
   --lg-btn-shadow-hover: var(--rim-prism), 0 10px 24px -6px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.4);
 
-  --ink-1: #e6eaf6;
-  --ink-2: #a8b2cc;
-  --ink-3: #6b7691;
-  --ink-4: #434d67;
-  --ink-on-primary: #0b1020;
+  --ink-1: #f5f5f7;
+  --ink-2: #c7c7cc;
+  --ink-3: #8e8e93;
+  --ink-4: #636366;
+  --ink-on-primary: #111113;
 
   --line-1: rgba(255, 255, 255, 0.06);
   --line-2: rgba(255, 255, 255, 0.1);

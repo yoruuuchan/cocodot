@@ -221,6 +221,7 @@ export function App() {
     [mobileRouteVisual],
   );
   const [sunSheetOpen, setSunSheetOpen] = useState(false);
+  const [mobileMapModeOpen, setMobileMapModeOpen] = useState(false);
   const [mobileHomeSnap, setMobileHomeSnap] = useState<MobileHomeSnap>('collapsed');
   const [mobileHomeHeightPx, setMobileHomeHeightPx] = useState(initialMobileHomeVisualState.heightPx);
   const [mobileHomeControlsHidden, setMobileHomeControlsHidden] = useState(false);
@@ -1670,6 +1671,7 @@ export function App() {
       className="app-shell"
       data-drone-hud={droneHudActive ? 'true' : undefined}
       data-mobile-sun-active={mobileSunActive || undefined}
+      data-mobile-map-mode-active={mobileMapModeOpen || undefined}
     >
       {/* Full-viewport interactive map — always the first thing you see */}
       <MapStage
@@ -1707,6 +1709,7 @@ export function App() {
         hideMobileControls={hideMobileMapControls}
         sunSheetOpen={showSunSheet}
         onSunSheetOpenChange={setSunSheetOpen}
+        onLayerMenuOpenChange={setMobileMapModeOpen}
         droneHudActive={droneHudActive}
         userWgsCoord={userWgsCoord}
         onExitDroneHud={() => setDroneHudActive(false)}
@@ -1786,7 +1789,7 @@ export function App() {
       {/* Mobile Home Bottom Sheet */}
       {isMobile && !pickingOnMap && !droneHudActive && surface.kind === 'none' && (
         <MobileHomeSheet
-          hidden={mobileSettingsOpen || mobileSunActive}
+          hidden={mobileSettingsOpen || mobileSunActive || mobileMapModeOpen}
           snap={mobileHomeSnap}
           onSnapChange={setMobileHomeSnap}
           searchText={searchText}

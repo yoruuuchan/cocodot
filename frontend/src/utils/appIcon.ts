@@ -28,6 +28,10 @@ function isAndroidNative(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 }
 
+export function supportsAppIconSwitch(): boolean {
+  return isAndroidNative();
+}
+
 function normalizeIconId(value: unknown): AppIconId {
   return value === 'flat' ? 'flat' : 'glass';
 }

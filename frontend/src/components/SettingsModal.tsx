@@ -93,6 +93,7 @@ import {
   getActiveAppIcon,
   loadStoredAppIcon,
   setActiveAppIcon,
+  supportsAppIconSwitch,
   type AppIconId,
 } from '../utils/appIcon';
 import {
@@ -1428,6 +1429,8 @@ export function SettingsModal({
   const runtimeMode = getStorageRuntimeMode();
   const localFirst = isLocalFirstMode();
   const nativeApp = isNativeApp();
+  const showHapticsToggle = glassHaptics.isSupported();
+  const showAppIconSwitcher = supportsAppIconSwitch();
   const { prefs, updatePreferences } = useAppPreferences();
   const [page, setPage] = useState<SettingsPage>(initialPage);
   const [aiConfigured, setAiConfigured] = useState(() => hasLocalAiConfig());
@@ -1849,7 +1852,7 @@ export function SettingsModal({
 
                   <div className="backup-divider" />
 
-                  {nativeApp && (
+                  {showHapticsToggle && (
                     <>
                       <div
                         className="settings-pref-row"
@@ -1892,49 +1895,53 @@ export function SettingsModal({
                     />
                   </div>
 
-                  <div className="backup-divider" />
+                  {showAppIconSwitcher && (
+                    <>
+                      <div className="backup-divider" />
 
-                  <div className="settings-pref-row settings-icon-row">
-                    <div className="backup-row-title" id="settings-app-icon-label">
-                      应用图标
-                    </div>
-                    <div
-                      className="settings-icon-picker"
-                      role="radiogroup"
-                      aria-labelledby="settings-app-icon-label"
-                    >
-                      {APP_ICON_OPTIONS.map((option) => {
-                        const selected = appIcon === option.id;
-                        return (
-                          <button
-                            key={option.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={selected}
-                            disabled={switchingIcon}
-                            className={`settings-icon-opt${selected ? ' active' : ''}`}
-                            onClick={() => void handleSelectAppIcon(option.id)}
-                          >
-                            <span className="settings-icon-thumb">
-                              <img
-                                src={option.previewSrc}
-                                alt={option.label}
-                                width={52}
-                                height={52}
-                                draggable={false}
-                              />
-                              {selected && (
-                                <span className="settings-icon-check" aria-hidden="true">
-                                  <Check size={11} strokeWidth={3} />
+                      <div className="settings-pref-row settings-icon-row">
+                        <div className="backup-row-title" id="settings-app-icon-label">
+                          应用图标
+                        </div>
+                        <div
+                          className="settings-icon-picker"
+                          role="radiogroup"
+                          aria-labelledby="settings-app-icon-label"
+                        >
+                          {APP_ICON_OPTIONS.map((option) => {
+                            const selected = appIcon === option.id;
+                            return (
+                              <button
+                                key={option.id}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                disabled={switchingIcon}
+                                className={`settings-icon-opt${selected ? ' active' : ''}`}
+                                onClick={() => void handleSelectAppIcon(option.id)}
+                              >
+                                <span className="settings-icon-thumb">
+                                  <img
+                                    src={option.previewSrc}
+                                    alt={option.label}
+                                    width={52}
+                                    height={52}
+                                    draggable={false}
+                                  />
+                                  {selected && (
+                                    <span className="settings-icon-check" aria-hidden="true">
+                                      <Check size={11} strokeWidth={3} />
+                                    </span>
+                                  )}
                                 </span>
-                              )}
-                            </span>
-                            <span className="settings-icon-label">{option.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                                <span className="settings-icon-label">{option.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
               </section>
 

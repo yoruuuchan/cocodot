@@ -311,7 +311,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
             }
           : emptyFeatureCollection();
 
-      const casingColor = currentTheme === 'yoru' ? '#0b1020' : '#ffffff';
+      const casingColor = currentTheme === 'yoru' ? '#161618' : '#ffffff';
       const strokeColor = currentTheme === 'yoru' ? '#5c87ff' : '#2f6ef7';
       const routeSource = map.getSource(ROUTE_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
       if (routeSource) {
@@ -1018,8 +1018,13 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
         ? '开源矢量底图暂不含实时路况'
         : null;
 
+  const isDarkOpenStyle = theme === 'yoru' && !droneHudActive;
+
   return (
-    <div className={`open-map-host ${pickMode ? 'picking' : ''}`}>
+    <div
+      className={`open-map-host ${pickMode ? 'picking' : ''}`}
+      data-openmap-dark={isDarkOpenStyle ? 'true' : undefined}
+    >
       <div ref={containerRef} className="open-map-canvas" aria-label="OpenFreeMap 开源矢量底图" />
       <MapSourceAttribution engine="open" extra={overlayAttributions} />
       {layerNoticeText && (
