@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { App as CapApp } from '@capacitor/app';
 import { StatusBar, Style as StatusBarStyle } from '@capacitor/status-bar';
 import { AnimatePresence, useMotionValue, useTransform } from 'motion/react';
@@ -27,18 +36,13 @@ import type {
   RouteLocation,
   SavedRoute,
 } from './api/types';
-import { AmapKeyGuideModal } from './components/AmapKeyGuideModal';
 import { AuthGate } from './components/AuthGate';
 import { BasketPanel } from './components/BasketPanel';
-import { FeedbackSheet } from './components/FeedbackSheet';
 import { FilterPopover, countActiveFilters, type ActiveFilters } from './components/FilterPopover';
 import { FloatingControls } from './components/FloatingControls';
-import { GuideBatchImportSheet } from './components/GuideBatchImportSheet';
 import type { BuiltInLegalDocumentFile } from './components/LegalMarkdown';
-import { ImageLightbox } from './components/ImageLightbox';
-import { LibraryPanel, type LibrarySection } from './components/LibraryPanel';
+import type { LibrarySection } from './components/LibraryPanel';
 import { setGlassEnginePaused } from './components/liquid-glass/engine';
-import { LocationShareSheet } from './components/LocationShareSheet';
 import type {
   MapCameraHandle,
   MapDistanceOverlay,
@@ -60,15 +64,39 @@ import {
 } from './components/PlaceDetailPanel';
 import { OnboardingTour } from './components/OnboardingTour';
 import { PlaceFormSheet, type PlaceFormInitialCoord } from './components/PlaceFormSheet';
-import { RouteExportSheet } from './components/routes/RouteExportSheet';
 import {
   initialMobileRouteVisualState,
   RoutePanel,
   type MobileRouteSnap,
   type MobileRouteVisualState,
 } from './components/routes/RoutePanel';
-import { SettingsModal, type SettingsPage } from './components/SettingsModal';
+import type { SettingsPage } from './components/SettingsModal';
 import { ToastStack, type ToastMessage } from './components/ToastStack';
+
+const LazySettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })),
+);
+const LazyGuideBatchImportSheet = lazy(() =>
+  import('./components/GuideBatchImportSheet').then((m) => ({ default: m.GuideBatchImportSheet })),
+);
+const LazyRouteExportSheet = lazy(() =>
+  import('./components/routes/RouteExportSheet').then((m) => ({ default: m.RouteExportSheet })),
+);
+const LazyLocationShareSheet = lazy(() =>
+  import('./components/LocationShareSheet').then((m) => ({ default: m.LocationShareSheet })),
+);
+const LazyFeedbackSheet = lazy(() =>
+  import('./components/FeedbackSheet').then((m) => ({ default: m.FeedbackSheet })),
+);
+const LazyAmapKeyGuideModal = lazy(() =>
+  import('./components/AmapKeyGuideModal').then((m) => ({ default: m.AmapKeyGuideModal })),
+);
+const LazyImageLightbox = lazy(() =>
+  import('./components/ImageLightbox').then((m) => ({ default: m.ImageLightbox })),
+);
+const LazyLibraryPanel = lazy(() =>
+  import('./components/LibraryPanel').then((m) => ({ default: m.LibraryPanel })),
+);
 import { useKeyboardViewportSync } from './hooks/useKeyboardInset';
 import {
   buildDraftPrefillFromIncomingShare,
@@ -1761,6 +1789,19 @@ export function App() {
           activeFilterCount={activeFilterCount}
           filterOpen={filterOpen}
           onToggleFilter={() => setFilterOpen((v) => !v)}
+          libraryOpen={surface.kind === 'library'}
+          onToggleLibrary={() => {
+            setFilterOpen(false);
+            setPickMode(false);
+            setSurface((prev) =>
+              prev.kind === 'library' ? { kind: 'none' } : { kind: 'library', section: 'places' },
+            );
+          }}
+          onOpenLibraryPlaces={() => {
+            setFilterOpen(false);
+            setPickMode(false);
+            setSurface({ kind: 'library', section: 'places' });
+          }}
           onOpenAdd={() => {
             setFilterOpen(false);
             setRelocatingPlace(null);
@@ -2061,93 +2102,120 @@ export function App() {
         />
       )}
       {surface.kind === 'library' && (
-        <LibraryPanel
-          section={surface.section}
-          isMobile={isMobile}
-          pickingOnMap={pickingOnMap}
-          allowPoiSearch={Boolean(mapConfig?.placeSearchAvailable)}
-          collections={collections}
-          onSectionChange={(section) => setSurface({ kind: 'library', section })}
-          onCollectionsChange={(next) => {
-            setCollections(next);
-            if (activeFilters.collectionId) {
-              if (next.some((item) => item.id === activeFilters.collectionId)) {
-                void fetchPlaces();
-              } else {
-                setActiveFilters((current) => ({ ...current, collectionId: null }));
+        <Suspense fallback={null}>
+          <LazyLibraryPanel
+            section={surface.section}
+            isMobile={isMobile}
+            pickingOnMap={pickingOnMap}
+            allowPoiSearch={Boolean(mapConfig?.placeSearchAvailable)}
+            places={allPlaces}
+            basketIds={basketIds}
+            savedRoutes={savedRoutes}
+            collections={collections}
+            onSectionChange={(section) => setSurface({ kind: 'library', section })}
+            onCollectionsChange={(next) => {
+              setCollections(next);
+              if (activeFilters.collectionId) {
+                if (next.some((item) => item.id === activeFilters.collectionId)) {
+                  void fetchPlaces();
+                } else {
+                  setActiveFilters((current) => ({ ...current, collectionId: null }));
+                }
               }
-            }
-          }}
-          onBrowseCollection={browseCollection}
-          onPlanCollection={(collection) => void handlePlanFromCollection(collection)}
-          onAddCollectionToBasket={async (ids) => {
-            for (const id of ids) {
-              await api.addToBasket(id);
-            }
-            setBasket(await api.getBasket());
-          }}
-          onFocusCoordinate={focusCoordinate}
-          onPickOnMap={(onPicked) => startMapPick('点击地图选择常用出发点', onPicked)}
-          onNotify={(msg, tone) => pushToast(msg, { tone: tone ?? 'ok' })}
-          onClose={() => {
-            stopMapPick();
-            setSurface({ kind: 'none' });
-          }}
-        />
+            }}
+            onBrowseCollection={browseCollection}
+            onPlanCollection={(collection) => void handlePlanFromCollection(collection)}
+            onAddCollectionToBasket={async (ids) => {
+              for (const id of ids) {
+                await api.addToBasket(id);
+              }
+              setBasket(await api.getBasket());
+            }}
+            onSelectPlace={(id) => openPlaceDetail(id)}
+            onToggleBasket={(id) => void handleToggleBasket(id)}
+            onOpenAddPlace={() => {
+              setFilterOpen(false);
+              setRelocatingPlace(null);
+              setPickedFormCoord(null);
+              setCreatePrefill(null);
+              setDraftPin(null);
+              setSurface({ kind: 'create' });
+            }}
+            onOpenSavedRoute={(routeId) => {
+              setFilterOpen(false);
+              setMobileRouteSnap('half');
+              setSurface({ kind: 'routes', initialView: 'saved', initialRouteId: routeId });
+            }}
+            onStartNewRoute={() => {
+              setFilterOpen(false);
+              setMobileRouteSnap('half');
+              setSurface({ kind: 'routes', initialView: 'edit' });
+            }}
+            onFocusCoordinate={focusCoordinate}
+            onPickOnMap={(onPicked) => startMapPick('点击地图选择常用出发点', onPicked)}
+            onNotify={(msg, tone) => pushToast(msg, { tone: tone ?? 'ok' })}
+            onClose={() => {
+              stopMapPick();
+              setSurface({ kind: 'none' });
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Settings Modal */}
       {settingsOpen && (
-        <SettingsModal
-          mapConfig={mapConfig}
-          placeCount={allPlaces.length}
-          initialPage={settingsInitialPage}
-          initialOpenLegalDoc={settingsInitialLegalDoc}
-          onRestored={handleRestored}
-          onOpenLibrary={
-            !isMobile
-              ? (section) => {
-                  setSettingsOpen(false);
-                  setFilterOpen(false);
-                  setPickMode(false);
-                  setSurface({ kind: 'library', section });
-                }
-              : undefined
-          }
-          onGeoJsonImported={async () => {
-            await Promise.all([
-              fetchPlaces(debouncedSearch, activeFilters, { syncAll: true }),
-              api.getPlaceFilters().then(setFilterOptions),
-            ]);
-          }}
-          onResetDemo={
-            isLocalFirstMode()
-              ? async () => {
-                  resetDemoRecentSeedFlag();
-                  await api.resetDemoData();
-                  await handleRestored();
-                }
-              : undefined
-          }
-          onOpenKeyGuide={() => setKeyGuideOpen(true)}
-          onReplayOnboarding={() => setOnboardingOpen(true)}
-          onOpenFeedback={
-            !isMobile
-              ? () => {
-                  setFeedbackContext('桌面端设置');
-                  setFeedbackOpen(true);
-                }
-              : undefined
-          }
-          onNotify={(text, tone) => pushToast(text, { tone })}
-          onGlassOverlayActiveChange={setSettingsGlassOverlayActive}
-          onLogout={handleLogout}
-          onClose={() => {
-            setSettingsOpen(false);
-            setSettingsInitialPage('root');
-            setSettingsInitialLegalDoc(null);
-          }}
-        />
+        <Suspense fallback={null}>
+          <LazySettingsModal
+            mapConfig={mapConfig}
+            placeCount={allPlaces.length}
+            initialPage={settingsInitialPage}
+            initialOpenLegalDoc={settingsInitialLegalDoc}
+            onRestored={handleRestored}
+            onOpenLibrary={
+              !isMobile
+                ? (section) => {
+                    setSettingsOpen(false);
+                    setFilterOpen(false);
+                    setPickMode(false);
+                    setSurface({ kind: 'library', section });
+                  }
+                : undefined
+            }
+            onGeoJsonImported={async () => {
+              await Promise.all([
+                fetchPlaces(debouncedSearch, activeFilters, { syncAll: true }),
+                api.getPlaceFilters().then(setFilterOptions),
+              ]);
+            }}
+            onResetDemo={
+              isLocalFirstMode()
+                ? async () => {
+                    resetDemoRecentSeedFlag();
+                    await api.resetDemoData();
+                    await handleRestored();
+                  }
+                : undefined
+            }
+            onOpenKeyGuide={() => setKeyGuideOpen(true)}
+            onReplayOnboarding={() => setOnboardingOpen(true)}
+            onOpenFeedback={
+              !isMobile
+                ? () => {
+                    setFeedbackContext('桌面端设置');
+                    setFeedbackOpen(true);
+                  }
+                : undefined
+            }
+            onNotify={(text, tone) => pushToast(text, { tone })}
+            onGlassOverlayActiveChange={setSettingsGlassOverlayActive}
+            onLogout={handleLogout}
+            onClose={() => {
+              setSettingsOpen(false);
+              setSettingsInitialPage('root');
+              setSettingsInitialLegalDoc(null);
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Mobile Add Place Sheet (图5 — link smart parse + quick entry) */}
@@ -2218,89 +2286,111 @@ export function App() {
       />
 
       {/* Multi-Place Guide Batch Import Sheet */}
-      <GuideBatchImportSheet
-        open={batchImportOpen}
-        isMobile={isMobile}
-        mapConfig={mapConfig}
-        existingPlaces={allPlaces}
-        onImported={async (created) => {
-          await Promise.all([
-            fetchPlaces(debouncedSearch, activeFilters, { syncAll: true }),
-            api.getPlaceFilters().then(setFilterOptions),
-          ]);
-          if (created.length === 1) {
-            const first = created[0];
-            mapRef.current?.flyTo(first.amapCoordinate.lng, first.amapCoordinate.lat, 15.5);
-          } else if (created.length > 1) {
-            fitCoordinates(created.map((p) => p.amapCoordinate));
-          }
-        }}
-        onNotify={(text, tone) => pushToast(text, { tone })}
-        registerBackHandler={(handler) => {
-          batchImportBackHandlerRef.current = handler;
-        }}
-        onClose={() => setBatchImportOpen(false)}
-      />
+      {batchImportOpen && (
+        <Suspense fallback={null}>
+          <LazyGuideBatchImportSheet
+            open={batchImportOpen}
+            isMobile={isMobile}
+            mapConfig={mapConfig}
+            existingPlaces={allPlaces}
+            onImported={async (created) => {
+              await Promise.all([
+                fetchPlaces(debouncedSearch, activeFilters, { syncAll: true }),
+                api.getPlaceFilters().then(setFilterOptions),
+              ]);
+              if (created.length === 1) {
+                const first = created[0];
+                mapRef.current?.flyTo(first.amapCoordinate.lng, first.amapCoordinate.lat, 15.5);
+              } else if (created.length > 1) {
+                fitCoordinates(created.map((p) => p.amapCoordinate));
+              }
+            }}
+            onNotify={(text, tone) => pushToast(text, { tone })}
+            registerBackHandler={(handler) => {
+              batchImportBackHandlerRef.current = handler;
+            }}
+            onClose={() => setBatchImportOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Location Share Card Modal */}
-      <LocationShareSheet
-        isMobile={isMobile}
-        data={locationShareCard}
-        onNotify={(msg, tone) => pushToast(msg, { tone: tone ?? 'ok' })}
-        onClose={() => setLocationShareCard(null)}
-      />
+      {locationShareCard !== null && (
+        <Suspense fallback={null}>
+          <LazyLocationShareSheet
+            isMobile={isMobile}
+            data={locationShareCard}
+            onNotify={(msg, tone) => pushToast(msg, { tone: tone ?? 'ok' })}
+            onClose={() => setLocationShareCard(null)}
+          />
+        </Suspense>
+      )}
 
-      <RouteExportSheet
-        isMobile={isMobile}
-        data={routeExport?.kind === 'saved' ? routeExport.data : null}
-        loading={routeExport?.kind === 'saved' && routeExport.data === null}
-        onNotify={(msg, tone) => pushToast(msg, { tone: tone ?? 'ok' })}
-        onClose={closeRouteExport}
-      />
+      {routeExport?.kind === 'saved' && (
+        <Suspense fallback={null}>
+          <LazyRouteExportSheet
+            isMobile={isMobile}
+            data={routeExport.data}
+            loading={routeExport.data === null}
+            onNotify={(msg, tone) => pushToast(msg, { tone: tone ?? 'ok' })}
+            onClose={closeRouteExport}
+          />
+        </Suspense>
+      )}
 
       {/* Anti-abuse Email Feedback Sheet */}
-      <FeedbackSheet
-        open={feedbackOpen}
-        isMobile={isMobile}
-        contextHint={feedbackContext}
-        onClose={() => setFeedbackOpen(false)}
-      />
+      {feedbackOpen && (
+        <Suspense fallback={null}>
+          <LazyFeedbackSheet
+            open={feedbackOpen}
+            isMobile={isMobile}
+            contextHint={feedbackContext}
+            onClose={() => setFeedbackOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Amap Key Setup Guide & Local Config Modal */}
-      <AmapKeyGuideModal
-        open={keyGuideOpen}
-        isMobile={isMobile}
-        mapConfig={mapConfig}
-        onOpenPrivacy={() => {
-          setSettingsInitialPage('about');
-          setSettingsInitialLegalDoc('PRIVACY.md');
-          setSettingsOpen(true);
-        }}
-        onConfigSaved={() => {
-          void api.getMapConfig().then((cfg) => {
-            setMapConfig(cfg);
-            pushToast(
-              cfg.sdk ? '已切换至高德 2.0 实时底图' : '已切换至 OpenFreeMap 开源矢量底图',
-              { tone: 'ok' },
-            );
-          });
-        }}
-        onClose={() => setKeyGuideOpen(false)}
-      />
+      {keyGuideOpen && (
+        <Suspense fallback={null}>
+          <LazyAmapKeyGuideModal
+            open={keyGuideOpen}
+            isMobile={isMobile}
+            mapConfig={mapConfig}
+            onOpenPrivacy={() => {
+              setSettingsInitialPage('about');
+              setSettingsInitialLegalDoc('PRIVACY.md');
+              setSettingsOpen(true);
+            }}
+            onConfigSaved={() => {
+              void api.getMapConfig().then((cfg) => {
+                setMapConfig(cfg);
+                pushToast(
+                  cfg.sdk ? '已切换至高德 2.0 实时底图' : '已切换至 OpenFreeMap 开源矢量底图',
+                  { tone: 'ok' },
+                );
+              });
+            }}
+            onClose={() => setKeyGuideOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Image Lightbox */}
       {lightboxIndex !== null && placeDetail && placeDetail.images.length > 0 && (
-        <ImageLightbox
-          placeName={placeDetail.name}
-          images={placeDetail.images}
-          index={lightboxIndex}
-          onIndexChange={setLightboxIndex}
-          onClose={() => setLightboxIndex(null)}
-          onDelete={(imageId) => handleDeleteImage(placeDetail.id, imageId)}
-          registerBackHandler={(handler) => {
-            lightboxBackHandlerRef.current = handler;
-          }}
-        />
+        <Suspense fallback={null}>
+          <LazyImageLightbox
+            placeName={placeDetail.name}
+            images={placeDetail.images}
+            index={lightboxIndex}
+            onIndexChange={setLightboxIndex}
+            onClose={() => setLightboxIndex(null)}
+            onDelete={(imageId) => handleDeleteImage(placeDetail.id, imageId)}
+            registerBackHandler={(handler) => {
+              lightboxBackHandlerRef.current = handler;
+            }}
+          />
+        </Suspense>
       )}
 
       {onboardingOpen && (

@@ -1017,7 +1017,7 @@ function resolveRouteEndpoint(
   };
 }
 
-function localExtractAndParseLink(text: string): LinkParseResult {
+export function localExtractAndParseLink(text: string): LinkParseResult {
   const urlMatch = text.match(/https?:\/\/[^\s"'<>）)】]+/i);
   const rawUrl = urlMatch ? urlMatch[0].replace(/[.,;!?，。！？]+$/, '') : null;
   const url = rawUrl ? sanitizeExternalUrl(rawUrl) : null;
@@ -1054,7 +1054,11 @@ function localExtractAndParseLink(text: string): LinkParseResult {
   };
 }
 
-async function postGatewayJson<T>(path: string, body: Record<string, unknown>): Promise<T> {
+async function postGatewayJson<T>(
+  path: string,
+  body: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<T> {
   const base = resolveGatewayBaseUrl();
   const url = `${base}${path}`;
 
@@ -1094,8 +1098,15 @@ async function postGatewayJson<T>(path: string, body: Record<string, unknown>): 
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       credentials: 'same-origin',
+      signal,
     });
-  } catch {
+  } catch (err) {
+    if (
+      signal?.aborted ||
+      (typeof DOMException !== 'undefined' && err instanceof DOMException && err.name === 'AbortError')
+    ) {
+      throw err;
+    }
     throw new ApiClientError(0, 'NETWORK_ERROR', '无法连接远程网关服务');
   }
   const ct = response.headers.get('content-type') || '';
@@ -2241,15 +2252,21 @@ export const localStore = {
     };
   },
 
-  async parseLink(text: string): Promise<LinkParseResult> {
+  async parseLink(text: string, signal?: AbortSignal): Promise<LinkParseResult> {
     try {
-      const remote = await postGatewayJson<LinkParseResult>('/api/v1/links/parse', { text });
+      const remote = await postGatewayJson<LinkParseResult>('/api/v1/links/parse', { text }, signal);
       return {
         ...remote,
         url: remote.url ? sanitizeExternalUrl(remote.url) : null,
         aiEnhanced: true,
       };
-    } catch {
+    } catch (err) {
+      if (
+        signal?.aborted ||
+        (typeof DOMException !== 'undefined' && err instanceof DOMException && err.name === 'AbortError')
+      ) {
+        throw err;
+      }
       return localExtractAndParseLink(text);
     }
   },

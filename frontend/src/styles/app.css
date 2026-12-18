@@ -1602,6 +1602,34 @@
   background: var(--bg-tint);
 }
 
+.search-drop-footer-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: 6px;
+  padding: 9px 10px 7px;
+  border: none;
+  border-top: 1px solid var(--line-1);
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  background: transparent;
+  color: var(--am-blue, var(--primary-600));
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.search-drop-footer-btn:hover {
+  background: var(--bg-tint);
+}
+
+.search-drop-footer-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
 .search-item-dot {
   width: 9px;
   height: 9px;

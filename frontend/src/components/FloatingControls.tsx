@@ -5,6 +5,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ChevronRight,
   Flag,
+  FolderOpen,
   Map as MapIcon,
   Plus,
   Search,
@@ -15,11 +16,11 @@ import {
 } from 'lucide-react';
 import { PLACE_STATUS_LABELS, type PlaceSummary } from '../api/types';
 import { isNativeApp } from '../local/amapKeys';
+import { resolveDownloadPageUrl } from '../utils/downloadUrl';
 import { GLASS_SPRING } from '../utils/glassOptics';
 import { CategoryBadge } from './CategoryBadge';
 import { Magnetic } from './glass/Magnetic';
 import { TextMorph } from './glass/TextMorph';
-import { resolveDownloadPageUrl } from './SettingsModal';
 
 interface FloatingControlsProps {
   isMobile: boolean;
@@ -30,6 +31,9 @@ interface FloatingControlsProps {
   activeFilterCount: number;
   filterOpen: boolean;
   onToggleFilter: () => void;
+  libraryOpen?: boolean;
+  onToggleLibrary?: () => void;
+  onOpenLibraryPlaces?: () => void;
   onOpenAdd: () => void;
   basketCount: number;
   basketOpen: boolean;
@@ -48,6 +52,9 @@ export function FloatingControls({
   activeFilterCount,
   filterOpen,
   onToggleFilter,
+  libraryOpen = false,
+  onToggleLibrary,
+  onOpenLibraryPlaces,
   onOpenAdd,
   basketCount,
   basketOpen,
@@ -160,8 +167,9 @@ export function FloatingControls({
                     </button>
                   </div>
                 ) : (
-                  <div className="search-list">
-                    {places.slice(0, 8).map((place) => (
+                  <>
+                    <div className="search-list">
+                      {places.slice(0, 8).map((place) => (
                         <button
                           key={place.id}
                           type="button"
@@ -180,8 +188,26 @@ export function FloatingControls({
                             </span>
                           </span>
                         </button>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                    {!isMobile && places.length > 8 && (
+                      <button
+                        type="button"
+                        className="search-drop-footer-btn"
+                        onClick={() => {
+                          setSearchFocused(false);
+                          if (onOpenLibraryPlaces) {
+                            onOpenLibraryPlaces();
+                          } else {
+                            onToggleLibrary?.();
+                          }
+                        }}
+                      >
+                        <span>查看全部 {places.length} 个地点</span>
+                        <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
+                      </button>
+                    )}
+                  </>
                 )}
               </motion.div>
             )}
@@ -220,6 +246,25 @@ export function FloatingControls({
             )}
           </motion.button>
         </Magnetic>
+
+        {/* Desktop Library pill right next to Filter */}
+        {!isMobile && (
+          <Magnetic layout>
+            <motion.button
+              layout
+              transition={{ layout: GLASS_SPRING }}
+              type="button"
+              data-glass-tier="dew"
+              className={`ctrl-pill ya-glass-strong ${libraryOpen ? 'active' : ''}`}
+              onClick={onToggleLibrary}
+              aria-label="地点库"
+              aria-expanded={libraryOpen}
+            >
+              <FolderOpen size={16} strokeWidth={1.75} />
+              <span>地点库</span>
+            </motion.button>
+          </Magnetic>
+        )}
 
         {/* Add place button */}
         <Magnetic layout>

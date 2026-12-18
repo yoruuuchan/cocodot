@@ -26,6 +26,39 @@ export default defineConfig({
     },
     react(),
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (!normalized.includes('/node_modules/')) return;
+          if (normalized.includes('/node_modules/maplibre-gl/')) {
+            return 'vendor-maplibre';
+          }
+          if (normalized.includes('/node_modules/jszip/')) {
+            return 'vendor-jszip';
+          }
+          if (
+            normalized.includes('/node_modules/motion/') ||
+            normalized.includes('/node_modules/framer-motion/') ||
+            normalized.includes('/node_modules/@number-flow/')
+          ) {
+            return 'vendor-motion';
+          }
+          if (normalized.includes('/node_modules/lucide-react/')) {
+            return 'vendor-icons';
+          }
+          if (
+            normalized.includes('/node_modules/react/') ||
+            normalized.includes('/node_modules/react-dom/') ||
+            normalized.includes('/node_modules/scheduler/')
+          ) {
+            return 'vendor-react';
+          }
+        },
+      },
+    },
+  },
   server: {
     host: '127.0.0.1',
     port: 5173,

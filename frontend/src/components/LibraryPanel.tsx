@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookmarkPlus,
+  Car,
+  Check,
   ChevronRight,
   Compass,
   FolderOpen,
+  Footprints,
   MapPin,
   Pencil,
   Plus,
   Route,
   Search,
+  TrainFront,
   Trash2,
   X,
 } from 'lucide-react';
@@ -23,14 +27,35 @@ import {
   type PlaceCollection,
   type PlaceSummary,
   type RouteLocation,
+  type RouteMode,
+  type SavedRoute,
 } from '../api/types';
-import { formatCoordPair, wgs84ToGcj02Display } from '../utils/format';
-import { pinRouteLocation } from '../utils/routes';
+import { formatCoordPair, formatTimestamp, wgs84ToGcj02Display } from '../utils/format';
+import { pinRouteLocation, ROUTE_MODE_LABELS } from '../utils/routes';
+import { CategoryBadge } from './CategoryBadge';
 import { GlassConfirmDialog } from './glass/GlassConfirmDialog';
+import {
+  LiquidGlassSegmented,
+  type LiquidGlassSegmentedOption,
+} from './glass/LiquidGlassSegmented';
 import { RoutePointPicker } from './routes/RoutePointPicker';
 import '../styles/v13-cards-polish.css';
 
-export type LibrarySection = 'collections' | 'departures';
+export type LibrarySection = 'places' | 'collections' | 'departures' | 'routes';
+
+type DesktopLibraryTab = 'places' | 'collections' | 'routes';
+
+const DESKTOP_LIBRARY_TABS: Array<LiquidGlassSegmentedOption<DesktopLibraryTab>> = [
+  { value: 'places', label: '全部地点' },
+  { value: 'collections', label: '合集与出发点' },
+  { value: 'routes', label: '保存的路线' },
+];
+
+function RouteModeGlyph({ mode, size = 17 }: { mode: RouteMode; size?: number }) {
+  if (mode === 'walking') return <Footprints size={size} strokeWidth={1.9} />;
+  if (mode === 'driving') return <Car size={size} strokeWidth={1.9} />;
+  return <TrainFront size={size} strokeWidth={1.9} />;
+}
 
 type MapPicker = (accept: (coordinate: CoordinateInput) => void) => void;
 
@@ -39,6 +64,9 @@ interface Props {
   isMobile: boolean;
   pickingOnMap: boolean;
   allowPoiSearch?: boolean;
+  places?: PlaceSummary[];
+  basketIds?: ReadonlySet<string>;
+  savedRoutes?: SavedRoute[];
   collections: PlaceCollection[];
   onSectionChange: (section: LibrarySection) => void;
   onCollectionsChange: (collections: PlaceCollection[]) => void;
@@ -46,6 +74,11 @@ interface Props {
   onPlanCollection?: (collection: PlaceCollection) => void;
   /** LOOP-04: pushes a whole collection into the pending queue. */
   onAddCollectionToBasket?: (placeIds: string[]) => Promise<void>;
+  onSelectPlace?: (placeId: string) => void;
+  onToggleBasket?: (placeId: string) => void;
+  onOpenAddPlace?: () => void;
+  onOpenSavedRoute?: (routeId: string) => void;
+  onStartNewRoute?: () => void;
   onFocusCoordinate?: (lng: number, lat: number) => void;
   onPickOnMap: MapPicker;
   onNotify?: (message: string, tone?: 'ok' | 'info' | 'error') => void;
@@ -58,14 +91,24 @@ interface Props {
  * - Full 92dvh system-style sheet on mobile with zero nested rounded containers
  */
 export function LibraryPanel({
+  section,
   isMobile,
   pickingOnMap,
   allowPoiSearch = true,
+  places = [],
+  basketIds,
+  savedRoutes = [],
   collections,
+  onSectionChange,
   onCollectionsChange,
   onBrowseCollection,
   onPlanCollection,
   onAddCollectionToBasket,
+  onSelectPlace,
+  onToggleBasket,
+  onOpenAddPlace,
+  onOpenSavedRoute,
+  onStartNewRoute,
   onFocusCoordinate,
   onPickOnMap,
   onNotify,
@@ -98,7 +141,7 @@ export function LibraryPanel({
     return () => controller.abort();
   }, []);
 
-  const body = (
+  const collectionsAndDeparturesBody = (
     <div className="am-library-sections">
       <CollectionsSection
         collections={collections}
@@ -144,25 +187,311 @@ export function LibraryPanel({
               </div>
             </div>
 
-            <div className="am-full-sheet-scroll">{body}</div>
+            <div className="am-full-sheet-scroll">{collectionsAndDeparturesBody}</div>
           </section>
         </div>
       </div>
     );
   }
 
+  const desktopTab: DesktopLibraryTab = section === 'departures' ? 'collections' : section;
+
   return (
     <div hidden={pickingOnMap}>
-      <div className="basket-panel route-panel desktop-side-panel">
-        <div className="basket-head">
-          <h2 className="basket-title">地点合集</h2>
-          <button type="button" className="ya-icon-btn" onClick={onClose} aria-label="关闭资料库">
-            <X size={18} strokeWidth={1.75} />
+      <aside
+        className="basket-panel route-panel desktop-side-panel am-library-desktop"
+        aria-label="地点库"
+      >
+        <div className="am-library-desktop-head">
+          <div className="am-library-desktop-title-row">
+            <h2 className="basket-title">地点库</h2>
+            <button
+              type="button"
+              className="ya-icon-btn"
+              onClick={onClose}
+              aria-label="关闭地点库"
+            >
+              <X size={18} strokeWidth={1.75} />
+            </button>
+          </div>
+          <LiquidGlassSegmented<DesktopLibraryTab>
+            options={DESKTOP_LIBRARY_TABS}
+            value={desktopTab}
+            onChange={(next) => onSectionChange(next)}
+            ariaLabel="地点库标签页"
+            className="am-library-desktop-tabs"
+          />
+        </div>
+
+        <div className="basket-scroll am-library-desktop-scroll">
+          {desktopTab === 'places' ? (
+            <DesktopPlacesSection
+              places={places}
+              basketIds={basketIds}
+              onSelectPlace={onSelectPlace}
+              onToggleBasket={onToggleBasket}
+              onOpenAddPlace={onOpenAddPlace}
+            />
+          ) : desktopTab === 'routes' ? (
+            <DesktopSavedRoutesSection
+              places={places}
+              savedRoutes={savedRoutes}
+              onOpenSavedRoute={onOpenSavedRoute}
+              onStartNewRoute={onStartNewRoute}
+            />
+          ) : (
+            collectionsAndDeparturesBody
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+function DesktopPlacesSection({
+  places,
+  basketIds,
+  onSelectPlace,
+  onToggleBasket,
+  onOpenAddPlace,
+}: {
+  places: PlaceSummary[];
+  basketIds?: ReadonlySet<string>;
+  onSelectPlace?: (placeId: string) => void;
+  onToggleBasket?: (placeId: string) => void;
+  onOpenAddPlace?: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const term = query.trim().toLocaleLowerCase();
+
+  const visiblePlaces = useMemo(() => {
+    if (!term) return places;
+    return places.filter((place) =>
+      [place.name, place.address, place.category, ...place.tags].some((value) =>
+        value?.toLocaleLowerCase().includes(term),
+      ),
+    );
+  }, [places, term]);
+
+  return (
+    <section className="am-section am-library-places-sec" aria-label="全部地点">
+      <div className="am-flat-search-pill am-library-search-pill">
+        <Search size={15} strokeWidth={2} className="am-search-ico" aria-hidden="true" />
+        <input
+          type="text"
+          className="am-search-input"
+          placeholder="搜索地点名称、分类、标签或地址…"
+          aria-label="在地点库中搜索"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        {query && (
+          <button
+            type="button"
+            className="am-library-search-clear"
+            onClick={() => setQuery('')}
+            aria-label="清空地点库搜索"
+          >
+            <X size={13} strokeWidth={2.2} />
+          </button>
+        )}
+      </div>
+
+      <div className="am-detail-sec-head am-library-places-meta">
+        <span className="am-detail-sec-meta ya-mono">
+          {term ? `匹配 ${visiblePlaces.length} / ${places.length} 个地点` : `共 ${places.length} 个地点`}
+        </span>
+        {onOpenAddPlace && (
+          <button
+            type="button"
+            className="am-link-blue-btn am-inline-add-btn"
+            onClick={onOpenAddPlace}
+          >
+            <Plus size={15} strokeWidth={2.2} />
+            <span>添加地点</span>
+          </button>
+        )}
+      </div>
+
+      {places.length === 0 ? (
+        <div className="am-card am-empty-card am-library-empty-cta">
+          <p>还没有收藏任何地点，先去地图上添加第一个吧。</p>
+          {onOpenAddPlace && (
+            <button
+              type="button"
+              className="ya-btn ya-btn-primary ya-btn-sm"
+              onClick={onOpenAddPlace}
+            >
+              <Plus size={14} strokeWidth={2.2} />
+              <span>添加地点</span>
+            </button>
+          )}
+        </div>
+      ) : visiblePlaces.length === 0 ? (
+        <div className="am-card am-empty-card am-library-empty-cta">
+          <p>没有匹配的地点</p>
+          <button
+            type="button"
+            className="ya-btn ya-btn-secondary ya-btn-sm"
+            onClick={() => setQuery('')}
+          >
+            清空筛选
           </button>
         </div>
-        <div className="basket-scroll">{body}</div>
+      ) : (
+        <div className="am-card am-grouped-list">
+          {visiblePlaces.map((place) => {
+            const inBasket = Boolean(basketIds?.has(place.id));
+            return (
+              <div className="am-list-row-wrap am-library-place-row" key={place.id}>
+                <button
+                  type="button"
+                  className="am-list-row"
+                  onClick={() => onSelectPlace?.(place.id)}
+                >
+                  <CategoryBadge category={place.category} status={place.status} size={34} />
+                  <span className="am-list-main">
+                    <span className="am-list-title">{place.name}</span>
+                    <span className="am-list-sub">
+                      {place.category || '未分类'} · {PLACE_STATUS_LABELS[place.status]}
+                      {place.address ? ` · ${place.address}` : ''}
+                    </span>
+                  </span>
+                </button>
+                {onToggleBasket && (
+                  <div className="am-row-icon-actions">
+                    <button
+                      type="button"
+                      className={`am-library-basket-btn${inBasket ? ' is-added' : ''}`}
+                      aria-pressed={inBasket}
+                      aria-label={
+                        inBasket
+                          ? `将「${place.name}」移出待规划`
+                          : `将「${place.name}」加入待规划`
+                      }
+                      title={inBasket ? '已在待规划，点击移出' : '加入待规划'}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onToggleBasket(place.id);
+                      }}
+                    >
+                      {inBasket ? (
+                        <Check size={14} strokeWidth={2.4} />
+                      ) : (
+                        <Plus size={14} strokeWidth={2.2} />
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function DesktopSavedRoutesSection({
+  places,
+  savedRoutes,
+  onOpenSavedRoute,
+  onStartNewRoute,
+}: {
+  places: PlaceSummary[];
+  savedRoutes: SavedRoute[];
+  onOpenSavedRoute?: (routeId: string) => void;
+  onStartNewRoute?: () => void;
+}) {
+  const [routes, setRoutes] = useState<SavedRoute[]>(savedRoutes);
+
+  useEffect(() => {
+    setRoutes(savedRoutes);
+  }, [savedRoutes]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .listSavedRoutes(controller.signal)
+      .then((fresh) => {
+        if (!controller.signal.aborted) setRoutes(fresh);
+      })
+      .catch(() => {
+        // Keep shell-owned savedRoutes on refresh failure.
+      });
+    return () => controller.abort();
+  }, []);
+
+  const placeIdSet = useMemo(() => new Set(places.map((item) => item.id)), [places]);
+
+  return (
+    <section className="am-section" aria-label="保存的路线">
+      <div className="am-detail-sec-head">
+        <h3>保存的路线 ({routes.length})</h3>
+        {onStartNewRoute && (
+          <button
+            type="button"
+            className="am-link-blue-btn am-inline-add-btn"
+            onClick={onStartNewRoute}
+          >
+            <Plus size={15} strokeWidth={2.2} />
+            <span>新建路线</span>
+          </button>
+        )}
       </div>
-    </div>
+
+      {routes.length === 0 ? (
+        <div className="am-card am-empty-card am-library-empty-cta">
+          <p>暂无保存的路线，挑几个想去的地方排一条顺路行程吧。</p>
+          {onStartNewRoute && (
+            <button
+              type="button"
+              className="ya-btn ya-btn-primary ya-btn-sm"
+              onClick={onStartNewRoute}
+            >
+              <Route size={14} strokeWidth={2} />
+              <span>新建路线</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="am-card am-grouped-list">
+          {routes.map((route) => {
+            const rawStopIds = route.draft.stopIds ?? [];
+            const activeStopIds =
+              placeIdSet.size > 0
+                ? rawStopIds.filter((id) => placeIdSet.has(id))
+                : rawStopIds;
+            const activeSet = new Set(activeStopIds);
+            const doneCount = (route.completedStopIds ?? []).filter((id) =>
+              activeSet.has(id),
+            ).length;
+            return (
+              <div className="am-list-row-wrap" key={route.id}>
+                <button
+                  type="button"
+                  className="am-list-row"
+                  onClick={() => onOpenSavedRoute?.(route.id)}
+                >
+                  <span className="am-action-icon-circle">
+                    <RouteModeGlyph mode={route.draft.mode} size={17} />
+                  </span>
+                  <span className="am-list-main">
+                    <span className="am-list-title">{route.name}</span>
+                    <span className="am-list-sub">
+                      {ROUTE_MODE_LABELS[route.draft.mode]} · {activeStopIds.length} 站
+                      {doneCount > 0 ? ` · 已打卡 ${doneCount}` : ''} ·{' '}
+                      {formatTimestamp(route.updatedAt)}
+                    </span>
+                  </span>
+                  <ChevronRight size={16} strokeWidth={2} className="am-muted-chevron" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }
 

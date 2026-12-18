@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   animate,
   AnimatePresence,
@@ -21,7 +30,6 @@ import {
   Flag,
   FolderPlus,
   Footprints,
-  List,
   MapPin,
   Maximize2,
   MoreHorizontal,
@@ -81,10 +89,13 @@ import { LiquidGlassLayer } from '../glass/LiquidGlassLayer';
 import { TextMorph } from '../glass/TextMorph';
 import { OrderedRouteStops } from './OrderedRouteStops';
 import { CitywalkPlannerSheet, type CitywalkAppliedPlan } from './CitywalkPlannerSheet';
-import { RouteExportSheet } from './RouteExportSheet';
 import { RouteFinishSheet } from './RouteFinishSheet';
 import { RoutePointPicker } from './RoutePointPicker';
 import { RouteResults } from './RouteResults';
+
+const LazyRouteExportSheet = lazy(() =>
+  import('./RouteExportSheet').then((m) => ({ default: m.RouteExportSheet })),
+);
 import {
   isRouteFullyCheckedIn,
   mergeEphemeralRoutePath,
@@ -402,6 +413,7 @@ export function RoutePanel({
 
   const planAbort = useRef<AbortController | null>(null);
   const mounted = useRef(true);
+  const tripRequestSeq = useRef(0);
   const autoFittedKeyRef = useRef<string | null>(null);
   const initialRouteLoadedRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -454,7 +466,7 @@ export function RoutePanel({
     setSavedMenuId(null);
     setMobileScrolled(false);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [view]);
+  }, [view, trip?.id]);
 
   useEffect(() => {
     if (pick && isMobile && mobileSnap !== 'expanded') {
@@ -604,26 +616,33 @@ export function RoutePanel({
 
   const openTrip = useCallback(
     async (id: string) => {
+      const reqId = ++tripRequestSeq.current;
       setBusy(true);
       setLoadingTrip(true);
       setError('');
+      setSavedMenuId(null);
+      setPick(null);
+      setTrip(null);
+      setView('trip');
       onCloseExport();
+      if (scrollRef.current) scrollRef.current.scrollTop = 0;
       try {
         const result = await api.getSavedRoute(id);
-        if (!mounted.current) return;
+        if (!mounted.current || tripRequestSeq.current !== reqId) return;
         autoFittedKeyRef.current = null;
         // A route that was already finished keeps its card behind the explicit entry.
         if (isRouteFullyCheckedIn(result)) finishCardShownRef.current = result.id;
         setTrip(result);
         setView('trip');
+        if (scrollRef.current) scrollRef.current.scrollTop = 0;
         void calculate(result.draft);
       } catch (failure) {
-        if (mounted.current) {
+        if (mounted.current && tripRequestSeq.current === reqId) {
           setError(getFriendlyErrorMessage(failure, '无法打开保存的路线'));
           setView('saved');
         }
       } finally {
-        if (mounted.current) {
+        if (mounted.current && tripRequestSeq.current === reqId) {
           setBusy(false);
           setLoadingTrip(false);
         }
@@ -716,14 +735,16 @@ export function RoutePanel({
   }, [view, trip, editor, plan]);
 
   const canExportLive = liveExportData !== null && canExportRoute(liveExportData);
-  const routeExportSheet = (
-    <RouteExportSheet
-      isMobile={isMobile}
-      data={exportOpen ? liveExportData : null}
-      onNotify={onNotify}
-      onClose={onCloseExport}
-    />
-  );
+  const routeExportSheet = exportOpen ? (
+    <Suspense fallback={null}>
+      <LazyRouteExportSheet
+        isMobile={isMobile}
+        data={liveExportData}
+        onNotify={onNotify}
+        onClose={onCloseExport}
+      />
+    </Suspense>
+  ) : null;
   const applyCitywalkPlan = useCallback(
     async (applied: CitywalkAppliedPlan) => {
       if (applied.createdPlaces.length > 0) {
@@ -1330,7 +1351,7 @@ export function RoutePanel({
   const hasBackStep =
     Boolean(pick) ||
     (view === 'edit' && Boolean(editor.id && trip)) ||
-    (view === 'trip' && !initialRouteId);
+    (view === 'trip' && (!initialRouteId || !isMobile));
 
   const handleBack = () => {
     if (pick) {
@@ -1342,7 +1363,7 @@ export function RoutePanel({
       if (!plan && !planning) void calculate(trip.draft);
       return;
     }
-    if (view === 'trip' && !initialRouteId) {
+    if (view === 'trip' && (!initialRouteId || !isMobile)) {
       showSaved();
       return;
     }
@@ -1446,19 +1467,6 @@ export function RoutePanel({
             </span>
             <ChevronRight size={16} strokeWidth={2} className="am-muted-chevron" />
           </button>
-
-          {!isMobile && (
-            <div className="am-route-inline-actions">
-              <button
-                type="button"
-                className="am-route-pill-btn primary"
-                onClick={startNewDraft}
-              >
-                <Plus size={15} strokeWidth={2.2} />
-                <span>{basket.count > 0 ? `从待规划新建（${basket.count} 站）` : '新建空白路线'}</span>
-              </button>
-            </div>
-          )}
 
           {loadingSaved && (
             <div className="route-status-row" role="status">
@@ -1882,39 +1890,6 @@ export function RoutePanel({
       ) : (
         /* ==================== Trip Execution View (Saved Route Detail) ==================== */
         <div className="am-route-section-stack">
-          {/* Desktop quick action strip (mobile uses floating glass dock below) */}
-          {!isMobile && (
-            <div className="am-route-inline-actions">
-              <button
-                type="button"
-                className="am-route-pill-btn subtle"
-                onClick={editTrip}
-                disabled={busy}
-              >
-                <Pencil size={14} strokeWidth={2} />
-                <span>编辑路线</span>
-              </button>
-              <button
-                type="button"
-                className="am-route-pill-btn subtle"
-                onClick={showSaved}
-                disabled={busy}
-              >
-                <List size={14} strokeWidth={2} />
-                <span>全部路线</span>
-              </button>
-              <button
-                type="button"
-                className="am-route-pill-btn subtle"
-                onClick={() => void saveAsCollection()}
-                disabled={busy || trip.stops.length === 0}
-              >
-                <FolderPlus size={14} strokeWidth={2} />
-                <span>存成合集</span>
-              </button>
-            </div>
-          )}
-
           {/* 1. Unified Journey Card FIRST (matches edit view layout 1:1) */}
           <section className="am-route-group">
             <div className="am-route-group-head">
@@ -2350,8 +2325,8 @@ export function RoutePanel({
                 type="button"
                 className="ya-icon-btn"
                 onClick={handleBack}
-                aria-label="返回上一页"
-                title="返回"
+                aria-label={view === 'trip' && !pick ? '返回保存的路线' : '返回上一页'}
+                title={view === 'trip' && !pick ? '返回保存的路线' : '返回'}
               >
                 <ChevronLeft size={18} strokeWidth={2} />
               </button>
@@ -2392,7 +2367,7 @@ export function RoutePanel({
           </div>
         </div>
 
-        <div className="basket-scroll am-route-desktop-scroll">
+        <div className="basket-scroll am-route-desktop-scroll" ref={scrollRef}>
           {view === 'trip' && trip && validTripStops.length > 0 && !pick && (
             <div className="am-route-desktop-progress" aria-label={`打卡进度 ${progressPct}%`}>
               <div className="am-route-progress-track">
@@ -2405,6 +2380,42 @@ export function RoutePanel({
           )}
           {renderBody()}
         </div>
+
+        {!pick && view === 'trip' && trip && (
+          <div className="am-route-desktop-footer">
+            <button
+              type="button"
+              className="am-route-desktop-footer-btn"
+              onClick={editTrip}
+              disabled={busy}
+            >
+              <Pencil size={15} strokeWidth={2} />
+              <span>编辑路线</span>
+            </button>
+            <button
+              type="button"
+              className="am-route-desktop-footer-btn"
+              onClick={() => void saveAsCollection()}
+              disabled={busy || trip.stops.length === 0}
+            >
+              <FolderPlus size={15} strokeWidth={2} />
+              <span>存成合集</span>
+            </button>
+          </div>
+        )}
+
+        {!pick && view === 'saved' && (
+          <div className="am-route-desktop-footer">
+            <button
+              type="button"
+              className="am-route-desktop-footer-btn primary"
+              onClick={startNewDraft}
+            >
+              <Plus size={15} strokeWidth={2.2} />
+              <span>{basket.count > 0 ? `新建路线（含 ${basket.count} 站）` : '新建路线'}</span>
+            </button>
+          </div>
+        )}
       </aside>
 
       {deleteConfirmModal}

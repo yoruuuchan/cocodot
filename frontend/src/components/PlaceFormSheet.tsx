@@ -33,6 +33,7 @@ import {
   type AccessStatus,
   type CoordinateInput,
   type LinkItem,
+  type LinkParseResult,
   type MapConfig,
   type NearbyPlace,
   type PlaceCreatePayload,
@@ -47,6 +48,7 @@ import {
   type CoordinateInputSystem,
   type ParsedCoordinateFormat,
 } from '../local/coordInputParser';
+import { localExtractAndParseLink } from '../local/localStore';
 import { sanitizeExternalUrl } from '../local/urlSafety';
 import { formatCoordPair, formatDistance, wgs84ToGcj02Display } from '../utils/format';
 import { glassHaptics } from '../utils/glassHaptics';
@@ -133,6 +135,164 @@ export function applyPhotoDateToDraft(input: {
   const stamped = `拍摄日期：${date}`;
   const nextNote = existingNote ? `${existingNote}\n${stamped}` : stamped;
   return { accessInfoDate: input.accessInfoDate, note: nextNote };
+}
+
+export interface DesktopLocalIntakePreview {
+  parsed: LinkParseResult;
+  coordinate: CoordinateInput | null;
+  hasUrl: boolean;
+  hasExtractableFields: boolean;
+  detectedLabels: string[];
+}
+
+/**
+ * Purely local share-text & link parser for Desktop quick intake.
+ * Reuses localStore.localExtractAndParseLink + coordInputParser and NEVER performs any network fetch.
+ */
+export function parseDesktopIntakeLocally(rawText: string): DesktopLocalIntakePreview | null {
+  const trimmed = rawText.trim();
+  if (!trimmed) return null;
+  const parsed = localExtractAndParseLink(trimmed);
+  const coordMatch = parseCoordinateText(trimmed);
+  const coordinate: CoordinateInput | null = coordMatch
+    ? {
+        lng: coordMatch.lng,
+        lat: coordMatch.lat,
+        coordinateSystem: 'WGS84',
+      }
+    : null;
+  const hasUrl = Boolean(parsed.url);
+  const detectedLabels: string[] = [];
+  if (parsed.suggestedName || parsed.title) detectedLabels.push('名称');
+  if (parsed.suggestedAddress) detectedLabels.push('地址');
+  if (coordinate) detectedLabels.push('坐标');
+  if (parsed.suggestedCategory) detectedLabels.push('类型');
+  if (parsed.suggestedTags.length > 0) detectedLabels.push(`标签 ${parsed.suggestedTags.length}`);
+  if (parsed.suggestedNote) detectedLabels.push('备注');
+  if (hasUrl) detectedLabels.push('链接');
+  return {
+    parsed,
+    coordinate,
+    hasUrl,
+    hasExtractableFields: detectedLabels.length > 0,
+    detectedLabels,
+  };
+}
+
+export interface DesktopIntakeFormSnapshot {
+  name: string;
+  address: string;
+  coordinate: CoordinateInput | null;
+  category: string;
+  tags: readonly string[];
+  note: string;
+  links: readonly LinkItem[];
+}
+
+export interface DesktopIntakeCandidate {
+  name?: string | null;
+  address?: string | null;
+  coordinate?: CoordinateInput | null;
+  category?: string | null;
+  tags?: readonly string[] | null;
+  note?: string | null;
+  linkUrl?: string | null;
+  linkTitle?: string | null;
+}
+
+export interface DesktopIntakeMergeResult {
+  next: {
+    name: string;
+    address: string;
+    coordinate: CoordinateInput | null;
+    category: string;
+    tags: string[];
+    note: string;
+    links: LinkItem[];
+  };
+  coordinateAdded: CoordinateInput | null;
+  filledLabels: string[];
+}
+
+/**
+ * Applies parsed intake fields into the form without clobbering any field
+ * the user already filled manually.
+ */
+export function mergeIntakeFieldsIntoForm(
+  current: DesktopIntakeFormSnapshot,
+  candidate: DesktopIntakeCandidate,
+): DesktopIntakeMergeResult {
+  const filledLabels: string[] = [];
+
+  let nextName = current.name;
+  const incomingName = candidate.name?.trim();
+  if (!current.name.trim() && incomingName) {
+    nextName = incomingName.slice(0, 160);
+    filledLabels.push('名称');
+  }
+
+  let nextAddress = current.address;
+  const incomingAddr = candidate.address?.trim();
+  if (!current.address.trim() && incomingAddr) {
+    nextAddress = incomingAddr.slice(0, 500);
+    filledLabels.push('地址');
+  }
+
+  let nextCoordinate = current.coordinate;
+  let coordinateAdded: CoordinateInput | null = null;
+  if (!current.coordinate && candidate.coordinate) {
+    nextCoordinate = candidate.coordinate;
+    coordinateAdded = candidate.coordinate;
+    filledLabels.push('坐标');
+  }
+
+  let nextCategory = current.category;
+  const incomingCategory = candidate.category?.trim();
+  if (!current.category.trim() && incomingCategory) {
+    nextCategory = incomingCategory.slice(0, 64);
+    filledLabels.push('类型');
+  }
+
+  const baseTags = normalizeTagList(current.tags);
+  const mergedTags = normalizeTagList([...baseTags, ...(candidate.tags ?? [])]);
+  if (mergedTags.length > baseTags.length) {
+    filledLabels.push('标签');
+  }
+
+  let nextNote = current.note;
+  const incomingNote = candidate.note?.trim();
+  if (!current.note.trim() && incomingNote) {
+    nextNote = incomingNote.slice(0, MAX_NOTE_LENGTH);
+    filledLabels.push('备注');
+  }
+
+  const nextLinks: LinkItem[] = [...current.links];
+  const safeUrl = candidate.linkUrl ? sanitizeExternalUrl(candidate.linkUrl) : null;
+  if (
+    safeUrl &&
+    nextLinks.length < MAX_PLACE_LINKS &&
+    !nextLinks.some((item) => item.url === safeUrl)
+  ) {
+    nextLinks.push({
+      url: safeUrl,
+      title: candidate.linkTitle?.trim() || null,
+    });
+    filledLabels.push('链接');
+  }
+
+  return {
+    next: {
+      name: nextName,
+      address: nextAddress,
+      coordinate: nextCoordinate,
+      category: nextCategory,
+      tags: mergedTags,
+      note: nextNote,
+      links: nextLinks,
+    },
+    coordinateAdded,
+    filledLabels,
+  };
 }
 
 export interface DuplicateMergeDraft {
@@ -543,6 +703,22 @@ export function PlaceFormSheet({
     return parseCoordinateText(raw, { sourceSystem: coordSystem, swap: coordSwap });
   }, [coordInputText, coordSystem, coordSwap]);
 
+  // Desktop quick link / share snippet intake (pure local parse + explicit online parse click)
+  const [quickIntakeText, setQuickIntakeText] = useState(
+    mode === 'create' && !isMobile ? initialPrefill?.sourceRawText ?? '' : '',
+  );
+  const [quickOnlineParsing, setQuickOnlineParsing] = useState(false);
+  const [quickIntakeNotice, setQuickIntakeNotice] = useState<{
+    text: string;
+    tone: 'ok' | 'info' | 'error';
+  } | null>(null);
+  const quickIntakeAbortRef = useRef<AbortController | null>(null);
+
+  const quickIntakeLocal = useMemo(
+    () => (mode === 'create' && !isMobile ? parseDesktopIntakeLocally(quickIntakeText) : null),
+    [mode, isMobile, quickIntakeText],
+  );
+
   // Share text extraction (strictly explicit user click, never auto-fetch)
   const [shareText, setShareText] = useState(
     mode === 'create' ? initialPrefill?.sourceRawText ?? '' : '',
@@ -615,6 +791,7 @@ export function PlaceFormSheet({
       poiAbortRef.current?.abort();
       regeoAbortRef.current?.abort();
       dupAbortRef.current?.abort();
+      quickIntakeAbortRef.current?.abort();
       uploadingIds.clear();
       pendingImagesRef.current.forEach((img) => URL.revokeObjectURL(img.previewUrl));
     };
@@ -879,6 +1056,146 @@ export function PlaceFormSheet({
       setMergeError(getFriendlyErrorMessage(err, `合并到「${dup.name}」失败，请稍后重试`));
     } finally {
       setMergingTargetId(null);
+    }
+  };
+
+  const applyIntakeCandidateToForm = (
+    candidate: DesktopIntakeCandidate,
+    sourceLabel: 'local' | 'online',
+    options: { aiEnhanced?: boolean } = {},
+  ) => {
+    const merged = mergeIntakeFieldsIntoForm(
+      {
+        name,
+        address,
+        coordinate,
+        category,
+        tags,
+        note,
+        links,
+      },
+      candidate,
+    );
+
+    setName(merged.next.name);
+    setAddress(merged.next.address);
+    setCategory(merged.next.category);
+    setTags(merged.next.tags);
+    if (merged.next.tags.length > 0) setTagsExpanded(true);
+    setNote(merged.next.note);
+    setLinks(merged.next.links);
+    if (merged.coordinateAdded) {
+      applyCoordinateToForm(merged.coordinateAdded, {
+        triggerReverseGeocode: !merged.next.address.trim(),
+      });
+    }
+
+    if (sourceLabel === 'online') {
+      if (options.aiEnhanced === false) {
+        setQuickIntakeNotice({
+          text:
+            merged.filledLabels.length > 0
+              ? `未能联网获取网页详情，已按本地结果填入：${merged.filledLabels.join('、')}`
+              : '未能联网获取网页详情，已保留本地提取结果',
+          tone: 'info',
+        });
+      } else if (merged.filledLabels.length > 0) {
+        setQuickIntakeNotice({
+          text: `联网识别完成，已补充：${merged.filledLabels.join('、')}`,
+          tone: 'ok',
+        });
+      } else {
+        setQuickIntakeNotice({
+          text: '联网识别完成，表单对应项已有内容，未覆盖',
+          tone: 'info',
+        });
+      }
+      return;
+    }
+
+    if (merged.filledLabels.length > 0) {
+      setQuickIntakeNotice({
+        text: `已本地填入：${merged.filledLabels.join('、')}`,
+        tone: 'ok',
+      });
+    } else {
+      setQuickIntakeNotice({
+        text: '表单对应项已有内容，未覆盖',
+        tone: 'info',
+      });
+    }
+  };
+
+  const handleApplyLocalIntake = () => {
+    if (!quickIntakeLocal || !quickIntakeLocal.hasExtractableFields) return;
+    glassHaptics.confirm();
+    applyIntakeCandidateToForm(
+      {
+        name: quickIntakeLocal.parsed.suggestedName || quickIntakeLocal.parsed.title,
+        address: quickIntakeLocal.parsed.suggestedAddress,
+        coordinate: quickIntakeLocal.coordinate,
+        category: quickIntakeLocal.parsed.suggestedCategory,
+        tags: quickIntakeLocal.parsed.suggestedTags,
+        note: quickIntakeLocal.parsed.suggestedNote,
+        linkUrl: quickIntakeLocal.parsed.url,
+        linkTitle: quickIntakeLocal.parsed.title,
+      },
+      'local',
+    );
+  };
+
+  const handleCancelOnlineIntake = () => {
+    quickIntakeAbortRef.current?.abort();
+    quickIntakeAbortRef.current = null;
+    setQuickOnlineParsing(false);
+    setQuickIntakeNotice({ text: '已取消联网识别', tone: 'info' });
+  };
+
+  const handleRunOnlineIntake = async () => {
+    const trimmed = quickIntakeText.trim();
+    if (!trimmed || quickOnlineParsing) return;
+    quickIntakeAbortRef.current?.abort();
+    const controller = new AbortController();
+    quickIntakeAbortRef.current = controller;
+    setQuickOnlineParsing(true);
+    setQuickIntakeNotice(null);
+    setHighlightLinkExtract(false);
+    try {
+      const result = await api.parseLink(trimmed, controller.signal);
+      if (controller.signal.aborted) return;
+      const fallbackCoord = quickIntakeLocal?.coordinate ?? null;
+      glassHaptics.confirm();
+      applyIntakeCandidateToForm(
+        {
+          name: result.suggestedName || result.title,
+          address: result.suggestedAddress,
+          coordinate: fallbackCoord,
+          category: result.suggestedCategory,
+          tags: result.suggestedTags,
+          note: result.suggestedNote,
+          linkUrl: result.url,
+          linkTitle: result.title,
+        },
+        'online',
+        { aiEnhanced: result.aiEnhanced },
+      );
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError')
+      ) {
+        return;
+      }
+      glassHaptics.reject();
+      setQuickIntakeNotice({
+        text: `联网识别失败（${getFriendlyErrorMessage(err, '请检查网络后重试')}），本地提取结果不受影响`,
+        tone: 'error',
+      });
+    } finally {
+      if (quickIntakeAbortRef.current === controller) {
+        quickIntakeAbortRef.current = null;
+        setQuickOnlineParsing(false);
+      }
     }
   };
 
@@ -1220,6 +1537,98 @@ export function PlaceFormSheet({
                 <span className="v13-cw-entry-sub">粘贴小红书或豆包探店清单，高德校对后一次入库</span>
               </span>
             </button>
+          )}
+          {mode === 'create' && !isMobile && (
+            <section className="v13-desktop-intake" aria-label="粘贴链接或分享文案智能识别">
+              <div className="v13-desktop-intake-head">
+                <span className="v13-desktop-intake-title">
+                  <Link2 size={14} strokeWidth={2} aria-hidden="true" />
+                  <span>粘贴链接 / 分享文案</span>
+                </span>
+                <span className="v13-desktop-intake-privacy">仅本地提取，联网需手动点击</span>
+              </div>
+              <textarea
+                className="ya-textarea v13-desktop-intake-input"
+                placeholder="粘贴小红书、大众点评或高德分享文案 / 网址…"
+                aria-label="粘贴链接或分享文案"
+                value={quickIntakeText}
+                onChange={(e) => {
+                  quickIntakeAbortRef.current?.abort();
+                  quickIntakeAbortRef.current = null;
+                  setQuickOnlineParsing(false);
+                  setQuickIntakeText(e.target.value);
+                  setQuickIntakeNotice(null);
+                  setHighlightLinkExtract(false);
+                }}
+              />
+              {quickIntakeLocal && (
+                <div className="v13-desktop-intake-preview">
+                  {quickIntakeLocal.hasExtractableFields ? (
+                    <div className="v13-desktop-intake-summary">
+                      <span className="v13-desktop-intake-summary-label">本地识别到：</span>
+                      <span className="v13-desktop-intake-pills">
+                        {quickIntakeLocal.detectedLabels.map((label) => (
+                          <span key={label} className="v13-desktop-intake-pill">
+                            {label}
+                          </span>
+                        ))}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="v13-desktop-intake-summary">
+                      未从文本中提取到地点字段，可手动填写下方表单
+                    </div>
+                  )}
+
+                  <div className="v13-desktop-intake-actions">
+                    {quickIntakeLocal.hasExtractableFields && (
+                      <button
+                        type="button"
+                        className="ya-btn ya-btn-secondary ya-btn-sm"
+                        disabled={quickOnlineParsing}
+                        onClick={handleApplyLocalIntake}
+                      >
+                        <Check size={13} strokeWidth={2.2} />
+                        <span>填入表单</span>
+                      </button>
+                    )}
+                    {quickIntakeLocal.hasUrl && !quickOnlineParsing && (
+                      <button
+                        type="button"
+                        className={`ya-btn ya-btn-secondary ya-btn-sm${highlightLinkExtract ? ' v13-online-highlight' : ''}`}
+                        onClick={() => void handleRunOnlineIntake()}
+                      >
+                        <Sparkles size={13} strokeWidth={1.9} />
+                        <span>联网识别</span>
+                      </button>
+                    )}
+                    {quickOnlineParsing && (
+                      <>
+                        <span className="v13-desktop-intake-loading" role="status">
+                          <span className="ya-breathe" />
+                          <span>正在联网识别…</span>
+                        </span>
+                        <button
+                          type="button"
+                          className="ya-btn ya-btn-ghost ya-btn-sm"
+                          onClick={handleCancelOnlineIntake}
+                        >
+                          取消
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+              {quickIntakeNotice && (
+                <div
+                  className={`field-feedback ${quickIntakeNotice.tone === 'error' ? 'error' : quickIntakeNotice.tone === 'ok' ? 'ok' : ''}`}
+                  role={quickIntakeNotice.tone === 'error' ? 'alert' : 'status'}
+                >
+                  {quickIntakeNotice.text}
+                </div>
+              )}
+            </section>
           )}
           {isMobile && formError && (
             <div className="form-error-banner" role="alert">

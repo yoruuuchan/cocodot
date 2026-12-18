@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   AnimatePresence,
   animate,
@@ -71,7 +80,10 @@ import { GlassConfirmDialog } from './glass/GlassConfirmDialog';
 import { GlassMenu } from './glass/GlassMenu';
 import { TextMorph } from './glass/TextMorph';
 import { LiquidGlassLayer } from './glass/LiquidGlassLayer';
-import { LocationShareSheet } from './LocationShareSheet';
+
+const LazyLocationShareSheet = lazy(() =>
+  import('./LocationShareSheet').then((m) => ({ default: m.LocationShareSheet })),
+);
 
 function isValidAccessInfoDate(value: string): boolean {
   const match = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(value);
@@ -1144,15 +1156,17 @@ export function PlaceDetailPanel({
     );
   };
 
-  const nameCardSheet = (
-    <LocationShareSheet
-      isMobile={isMobile}
-      data={null}
-      place={nameCard}
-      onNotify={(message) => onCopySuccess(message)}
-      onClose={() => setNameCard(null)}
-    />
-  );
+  const nameCardSheet = nameCard ? (
+    <Suspense fallback={null}>
+      <LazyLocationShareSheet
+        isMobile={isMobile}
+        data={null}
+        place={nameCard}
+        onNotify={(message) => onCopySuccess(message)}
+        onClose={() => setNameCard(null)}
+      />
+    </Suspense>
+  ) : null;
 
   // ---------------- MOBILE PLACE DETAIL BOTTOM SHEET ----------------
   if (isMobile) {

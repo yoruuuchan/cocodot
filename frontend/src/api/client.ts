@@ -432,12 +432,13 @@ export const api = {
           body: { text },
         }),
 
-  parseLink: async (text: string): Promise<LinkParseResult> => {
-    if (isLocalFirstMode()) return localStore.parseLink(text);
+  parseLink: async (text: string, signal?: AbortSignal): Promise<LinkParseResult> => {
+    if (isLocalFirstMode()) return localStore.parseLink(text, signal);
     try {
       const parsed = await request<LinkParseResult>('/api/v1/links/parse', {
         method: 'POST',
         body: { text },
+        signal,
       });
       return { ...parsed, aiEnhanced: true };
     } catch (error) {
@@ -445,6 +446,7 @@ export const api = {
         const extracted = await request<LinkExtractResult>('/api/v1/links/extract', {
           method: 'POST',
           body: { text },
+          signal,
         });
         return {
           url: extracted.link?.url ?? null,

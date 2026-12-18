@@ -27,7 +27,7 @@ import { GLASS_SPRING } from '../../utils/glassOptics';
 import { placeRouteLocation } from '../../utils/routes';
 import { LiquidGlassSegmented } from '../glass/LiquidGlassSegmented';
 import { LiquidGlassSwitch } from '../glass/LiquidGlassSwitch';
-import { resolveDownloadPageUrl } from '../SettingsModal';
+import { resolveDownloadPageUrl } from '../../utils/downloadUrl';
 import '../../styles/v13-citywalk.css';
 
 export interface CitywalkAppliedPlan {
