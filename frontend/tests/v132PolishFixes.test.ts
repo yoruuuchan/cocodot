@@ -160,8 +160,8 @@ describe('v1.3.2 polish #3 · onboarding steps and README match v1.3.1+ features
     const readmeZh = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
     const readmeEn = readFileSync(new URL('../../README.en.md', import.meta.url), 'utf8');
 
-    expect(readmeZh).toContain('四步交互式聚光新手导览');
-    expect(readmeZh).not.toContain('五步交互式聚光新手导览');
+    expect(readmeZh).toContain('四步交互式聚光导览');
+    expect(readmeZh).not.toContain('五步');
     expect(readmeEn).toContain('four-step spotlight tour');
     expect(readmeEn).not.toContain('5-step spotlight tour');
   });
