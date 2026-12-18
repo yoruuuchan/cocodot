@@ -6,7 +6,7 @@
 
 [简体中文](README.md) · [English](README.en.md)
 
-[![Release](https://img.shields.io/github/v/release/yoruuuchan/urbex-route?label=Release&color=2f6ef7)](https://github.com/yoruuuchan/urbex-route/releases)
+[![Release](https://img.shields.io/github/v/release/yoruuuchan/cocodot?label=Release&color=2f6ef7)](https://github.com/yoruuuchan/cocodot/releases)
 [![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-161618)](LICENSE)
 [![Web Demo](https://img.shields.io/badge/Web%20Demo-Live-2f6ef7)](https://urbex.yoru-and-akari.dev/)
 [![Android](https://img.shields.io/badge/Android-gms%20%7C%20foss-34c759)](https://urbex.yoru-and-akari.dev/download/)
@@ -59,7 +59,7 @@ CocoDot 是一款本地优先的开源地点收藏、行程排程与时空踩点
 
 ### 2. Android 双风味安装包下载（`v1.3.1` / `versionCode 5`）
 
-从 **[官方下载页](https://urbex.yoru-and-akari.dev/download/)** 或 **[GitHub Releases](https://github.com/yoruuuchan/urbex-route/releases)** 获取 `v1.3.1` APK（随版本附 `SHA256SUMS.txt` 校验清单，安装前可核对哈希）：
+从 **[官方下载页](https://urbex.yoru-and-akari.dev/download/)** 或 **[GitHub Releases](https://github.com/yoruuuchan/cocodot/releases)** 获取 `v1.3.1` APK（随版本附 `SHA256SUMS.txt` 校验清单，安装前可核对哈希）：
 
 | 安装包与风味 | 体积 | 定位实现 | 是否含专有 GMS | 开源许可范围 | 适用人群 |
 | :--- | :--- | :--- | :--- | :--- | :--- |

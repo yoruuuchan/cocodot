@@ -6,7 +6,7 @@
 
 [简体中文](README.md) · [English](README.en.md)
 
-[![Release](https://img.shields.io/github/v/release/yoruuuchan/urbex-route?label=Release&color=2f6ef7)](https://github.com/yoruuuchan/urbex-route/releases)
+[![Release](https://img.shields.io/github/v/release/yoruuuchan/cocodot?label=Release&color=2f6ef7)](https://github.com/yoruuuchan/cocodot/releases)
 [![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-161618)](LICENSE)
 [![Web Demo](https://img.shields.io/badge/Web%20Demo-Live-2f6ef7)](https://urbex.yoru-and-akari.dev/)
 [![Android](https://img.shields.io/badge/Android-gms%20%7C%20foss-34c759)](https://urbex.yoru-and-akari.dev/download/)
@@ -59,7 +59,7 @@ To turn on AMap basemaps, multi-mode road-snapped routing, and AMap MCP weather 
 
 ### 2. Android Dual-Flavor APK Downloads (`v1.3.1` / `versionCode 5`)
 
-Grab prebuilt `v1.3.1` APKs from the **[Download Page](https://urbex.yoru-and-akari.dev/download/)** or **[GitHub Releases](https://github.com/yoruuuchan/urbex-route/releases)** (each release ships a `SHA256SUMS.txt` checksum manifest):
+Grab prebuilt `v1.3.1` APKs from the **[Download Page](https://urbex.yoru-and-akari.dev/download/)** or **[GitHub Releases](https://github.com/yoruuuchan/cocodot/releases)** (each release ships a `SHA256SUMS.txt` checksum manifest):
 
 | APK Artifact & Flavor | Size | Location Provider | Proprietary GMS | License Scope | Best For |
 | :--- | :--- | :--- | :--- | :--- | :--- |

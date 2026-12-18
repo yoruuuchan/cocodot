@@ -107,7 +107,7 @@ describe('LegalMarkdown parser and renderer', () => {
     expect(resolveLegalLink('PRIVACY.md')).toEqual({ kind: 'internal', file: 'PRIVACY.md' });
     expect(resolveLegalLink('licenses/MIT.txt')).toEqual({
       kind: 'external',
-      url: 'https://github.com/yoruuuchan/urbex-route/blob/main/licenses/MIT.txt',
+      url: 'https://github.com/yoruuuchan/cocodot/blob/main/licenses/MIT.txt',
     });
     expect(resolveLegalLink('https://resend.com/legal/privacy-policy')).toEqual({
       kind: 'external',
