@@ -759,7 +759,7 @@ function CollectionsSection({
       ) : (
         <div className="am-card am-grouped-list">
           {collections.map((item) => (
-            <div className="am-list-row-wrap" key={item.id}>
+            <div className="am-list-row-wrap am-collection-row" key={item.id}>
               <button
                 type="button"
                 className="am-list-row"
@@ -770,58 +770,63 @@ function CollectionsSection({
                 </span>
                 <span className="am-list-main">
                   <span className="am-list-title">{item.name}</span>
-                  <span className="am-list-sub">{item.placeIds.length} 个地点</span>
+                  <span className="am-list-sub ya-mono">{item.placeIds.length} 个地点</span>
                 </span>
+                <ChevronRight size={16} strokeWidth={2} className="am-muted-chevron" />
               </button>
-              <div className="am-row-icon-actions">
-                {onAddToBasket && (
+              <div className="am-collection-actions-bar">
+                <div className="am-collection-primary-actions">
+                  {onPlan && (
+                    <button
+                      type="button"
+                      className="am-collection-plan-btn"
+                      aria-label={`用合集「${item.name}」规划路线`}
+                      title="用此合集规划路线"
+                      disabled={busy || item.placeIds.length === 0}
+                      onClick={() => onPlan(item)}
+                    >
+                      <Route size={13} strokeWidth={2.1} aria-hidden="true" />
+                      <span>规划</span>
+                    </button>
+                  )}
+                  {onAddToBasket && (
+                    <button
+                      type="button"
+                      className="am-collection-queue-btn"
+                      aria-label={`把合集「${item.name}」全部加入待规划`}
+                      title="全部加入待规划"
+                      disabled={busy || queueingId === item.id || item.placeIds.length === 0}
+                      onClick={() => void addCollectionToBasket(item)}
+                    >
+                      {queueingId === item.id ? (
+                        <span className="ya-breathe" />
+                      ) : (
+                        <BookmarkPlus size={13} strokeWidth={2.1} aria-hidden="true" />
+                      )}
+                      <span>待规划</span>
+                    </button>
+                  )}
+                </div>
+                <div className="am-collection-secondary-actions">
                   <button
                     type="button"
-                    className="am-collection-queue-btn"
-                    aria-label={`把合集「${item.name}」全部加入待规划`}
-                    title="全部加入待规划"
-                    disabled={busy || queueingId === item.id || item.placeIds.length === 0}
-                    onClick={() => void addCollectionToBasket(item)}
+                    className="am-row-more-btn"
+                    aria-label={`编辑合集「${item.name}」`}
+                    disabled={busy}
+                    onClick={() => begin(item)}
                   >
-                    {queueingId === item.id ? (
-                      <span className="ya-breathe" />
-                    ) : (
-                      <BookmarkPlus size={13} strokeWidth={2.1} aria-hidden="true" />
-                    )}
-                    <span>待规划</span>
+                    <Pencil size={16} strokeWidth={1.9} />
                   </button>
-                )}
-                {onPlan && (
                   <button
                     type="button"
-                    className="am-collection-plan-btn"
-                    aria-label={`用合集「${item.name}」规划路线`}
-                    title="用此合集规划路线"
-                    disabled={busy || item.placeIds.length === 0}
-                    onClick={() => onPlan(item)}
+                    className="am-row-more-btn danger"
+                    aria-label={`删除合集「${item.name}」`}
+                    disabled={busy}
+                    onClick={() => setConfirmDelete(item)}
                   >
-                    <Route size={13} strokeWidth={2.1} aria-hidden="true" />
-                    <span>规划</span>
+                    <Trash2 size={16} strokeWidth={1.9} />
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="am-row-more-btn"
-                  aria-label={`编辑合集「${item.name}」`}
-                  disabled={busy}
-                  onClick={() => begin(item)}
-                >
-                  <Pencil size={16} strokeWidth={1.9} />
-                </button>
-                <button
-                  type="button"
-                  className="am-row-more-btn danger"
-                  aria-label={`删除合集「${item.name}」`}
-                  disabled={busy}
-                  onClick={() => setConfirmDelete(item)}
-                >
-                  <Trash2 size={16} strokeWidth={1.9} />
-                </button>
+                </div>
               </div>
             </div>
           ))}

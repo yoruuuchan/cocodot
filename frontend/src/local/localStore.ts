@@ -1029,9 +1029,21 @@ export function localExtractAndParseLink(text: string): LinkParseResult {
 
   const bracketTitle = cleaned.match(/[「【《]([^」】》]{2,40})[」】》]/)?.[1]?.trim() || null;
   const firstSentence = cleaned.split(/[。！？!\n|｜]/)[0]?.trim() || '';
-  const title = bracketTitle || (firstSentence.length >= 2 ? firstSentence.slice(0, 42) : null);
+  const rawTitle = bracketTitle || (firstSentence.length >= 2 ? firstSentence : null);
+  const strippedTitle = rawTitle
+    ? rawTitle
+        .replace(/#[^\s#「」【】《》()（）[\],，。！？!?；;：:]{1,16}#?/g, ' ')
+        .replace(/\s+/g, ' ')
+        .replace(/^[\s\-–—·•,，、;；:：|｜/]+|[\s\-–—·•,，、;；:：|｜/]+$/g, '')
+        .trim()
+    : '';
+  const resolvedTitle = strippedTitle || rawTitle;
+  const title = resolvedTitle ? resolvedTitle.slice(0, 42) : null;
 
-  const hashTags = Array.from(text.matchAll(/#([^\s#]{1,16})/g)).map((m) => m[1]);
+  const textWithoutUrls = text.replace(/https?:\/\/[^\s"'<>）)】]+/gi, ' ');
+  const hashTags = Array.from(
+    textWithoutUrls.matchAll(/#([^\s#「」【】《》()（）[\],，。！？!?；;：:]{1,16})/g),
+  ).map((m) => m[1]);
   let suggestedCategory: string | null = null;
   if (/废墟|废弃|烂尾|荒废/.test(text)) suggestedCategory = '废墟';
   else if (/厂|工业|矿|窑|电站|仓库/.test(text)) suggestedCategory = '工业遗址';

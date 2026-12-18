@@ -18,6 +18,7 @@ import {
   Map as MapIcon,
   Minus,
   Navigation,
+  Orbit,
   Plus,
   RefreshCw,
   Satellite,
@@ -42,7 +43,7 @@ import {
   type AirspaceReferenceTarget,
 } from './AirspaceReferenceSheet';
 import { AmapView } from './AmapView';
-import { DroneHudOverlay } from './DroneHudOverlay';
+import { DroneHudOverlay, requestFpvGyroPermission } from './DroneHudOverlay';
 import type { EarthDiveTelemetry } from './EarthDiveIntro';
 
 const LazyEarthDiveIntro = lazy(() =>
@@ -92,6 +93,7 @@ interface MapStageProps {
   onLayerMenuOpenChange?: (open: boolean) => void;
   droneHudActive?: boolean;
   userWgsCoord?: { lng: number; lat: number } | null;
+  onActivateDroneHud?: () => void;
   onExitDroneHud?: () => void;
   onSelectPlace: (placeId: string) => void;
   onClearSelection: () => void;
@@ -127,6 +129,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
     onLayerMenuOpenChange,
     droneHudActive = false,
     userWgsCoord = null,
+    onActivateDroneHud,
     onExitDroneHud,
     onSelectPlace,
     onClearSelection,
@@ -423,6 +426,17 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
     setLayerMenuOpen(false);
     setAirspaceSheetOpen(true);
   }, [closeSunSheet, places, selectedPlaceId]);
+
+  const activateDroneHud = useCallback(() => {
+    if (!onActivateDroneHud) return;
+    setLayerMenuOpen(false);
+    closeSunSheet();
+    closeAirspaceSheet();
+    if (isMobile) {
+      void requestFpvGyroPermission();
+    }
+    onActivateDroneHud();
+  }, [closeAirspaceSheet, closeSunSheet, isMobile, onActivateDroneHud]);
 
   const toggleSunSheet = () => {
     glassHaptics.selection();
@@ -913,6 +927,25 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
                     </span>
                     <ChevronRight size={14} strokeWidth={2} className="am-muted-chevron" />
                   </button>
+                  {onActivateDroneHud && (
+                    <button
+                      type="button"
+                      className="map-airspace-option map-airspace-entry-btn"
+                      onClick={() => {
+                        glassHaptics.selection();
+                        activateDroneHud();
+                      }}
+                    >
+                      <span className="map-airspace-icon-wrap" aria-hidden="true">
+                        <Orbit size={19} strokeWidth={1.85} className="map-airspace-drone-icon" />
+                      </span>
+                      <span className="map-airspace-copy">
+                        <span className="map-airspace-title">3D 俯瞰取景</span>
+                        <span className="map-airspace-sub">高空视角预演机位与纵深，随时可退出</span>
+                      </span>
+                      <ChevronRight size={14} strokeWidth={2} className="am-muted-chevron" />
+                    </button>
+                  )}
                   {!useLiveAmap && onOpenKeyGuide && (
                     <div className="layer-pop-foot">
                       <button
@@ -980,6 +1013,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
           mode={layerMode}
           useLiveAmap={useLiveAmap}
           onOpenAirspaceReference={openAirspaceReference}
+          onActivateDroneHud={onActivateDroneHud ? activateDroneHud : undefined}
           onSelect={setLayerMode}
           onClose={() => setLayerMenuOpen(false)}
           onOpenKeyGuide={onOpenKeyGuide}

@@ -19,28 +19,27 @@ export const ONBOARDING_STEPS: readonly OnboardingStep[] = [
   {
     anchor: 'map-controls',
     mobileSnap: 'collapsed',
-    title: '底图、定位与空域参考',
-    description: '默认加载开源矢量底图，在这里切换图层、定位或查飞行空域。配置高德 Key 后可用国内高清路网和地点搜索。',
+    title: '底图、光影与空域参考',
+    description: '开源矢量底图开箱即用，在这里切换图层、打开光影罗盘看日照射线或查飞行空域。配置高德 Key 可解锁国内高清路网、卫星与实时路况。',
   },
   {
     anchor: 'add-place',
     mobileSnap: 'half',
-    title: '一键收藏地点',
-    description: '点「+」可用高德搜索地点，或在地图上手动选点。手机端也能粘贴小红书或地图链接，点「联网识别」快速建卡。',
-    mobileDescription: '点「+」可用高德搜索地点，或在地图上手动选点。也能粘贴小红书或地图链接，点「联网识别」快速建卡。',
+    title: '一键收藏与批量拆店',
+    description: '点「+」可粘贴链接识别、地图选点、照片识位，也能用「整篇攻略批量拆店」一次把攻略里的多个地点批量落图。',
   },
   {
     anchor: 'search-home',
     mobileSnap: 'collapsed',
-    title: '搜索、收藏与行程规划',
-    description: '从顶栏搜索、按分类筛选，或把常用地点置顶。把顺路的地点加入「待规划」，就能一起算路线。',
-    mobileDescription: '上滑抽屉，可按分类筛选和置顶常用地点。把顺路的地点加入「待规划」，就能一起算路线。',
+    title: '地点库、合集与行程规划',
+    description: '在顶栏搜索或打开「地点库」浏览全部地点与合集。把顺路的地点加入「待规划」即可算路线，也能用「Citywalk 灵感排程」生成行程。',
+    mobileDescription: '上滑抽屉可浏览全部地点与合集。把顺路的地点加入「待规划」即可算路线，也能用「Citywalk 灵感排程」生成行程。',
   },
   {
     anchor: 'settings',
     mobileSnap: 'half',
     title: '设置、高德 Key 与备份',
-    description: '在这里配置高德 JS Key、切换主题或液态玻璃，以及导出完整 ZIP 备份。可从「设置 → 支持」随时重看这份指引。',
+    description: '在这里配置高德 Key、切换主题或液态玻璃，以及导出完整 ZIP 备份。可从「设置 → 支持」随时重看这份指引。',
   },
 ];
 

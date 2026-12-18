@@ -2,7 +2,7 @@
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ChevronRight, X } from 'lucide-react';
+import { ChevronRight, Orbit, X } from 'lucide-react';
 import type { MapLayerMode } from '../../api/types';
 import { glassHaptics } from '../../utils/glassHaptics';
 import { GLASS_SPRING } from '../../utils/glassOptics';
@@ -12,6 +12,7 @@ interface MapModeSheetProps {
   mode: MapLayerMode;
   useLiveAmap: boolean;
   onOpenAirspaceReference: () => void;
+  onActivateDroneHud?: () => void;
   onSelect: (mode: MapLayerMode) => void;
   onClose: () => void;
   onOpenKeyGuide?: () => void;
@@ -88,6 +89,7 @@ export function MapModeSheet({
   mode,
   useLiveAmap,
   onOpenAirspaceReference,
+  onActivateDroneHud,
   onSelect,
   onClose,
   onOpenKeyGuide,
@@ -217,6 +219,27 @@ export function MapModeSheet({
               </span>
               <ChevronRight size={16} strokeWidth={2} className="am-muted-chevron" />
             </button>
+
+            {onActivateDroneHud && (
+              <button
+                type="button"
+                className="map-airspace-option map-airspace-entry-btn"
+                onClick={() => {
+                  glassHaptics.selection();
+                  onClose();
+                  onActivateDroneHud();
+                }}
+              >
+                <span className="map-airspace-icon-wrap" aria-hidden="true">
+                  <Orbit size={21} strokeWidth={1.85} className="map-airspace-drone-icon" />
+                </span>
+                <span className="map-airspace-copy">
+                  <span className="map-airspace-title">3D 俯瞰取景</span>
+                  <span className="map-airspace-sub">高空视角预演机位与纵深，随时可退出</span>
+                </span>
+                <ChevronRight size={16} strokeWidth={2} className="am-muted-chevron" />
+              </button>
+            )}
 
             {!useLiveAmap && onOpenKeyGuide && (
               <div className="am-map-mode-foot">

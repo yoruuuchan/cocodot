@@ -754,6 +754,14 @@
   pointer-events: none;
 }
 
+.map-layer-popover .map-airspace-option + .map-airspace-option {
+  margin-top: 0;
+}
+
+.map-layer-popover .map-airspace-option + .map-airspace-option::before {
+  display: none;
+}
+
 .map-layer-popover .map-airspace-option:hover {
   background: var(--bg-tint);
 }
@@ -795,10 +803,10 @@
 }
 
 .map-airspace-sub {
-  font-size: 11.5px;
+  font-size: var(--am-type-caption, 12px);
   font-weight: var(--weight-caption);
   color: var(--ink-3);
-  line-height: 1.3;
+  line-height: 1.35;
 }
 
 .layer-pop-foot {

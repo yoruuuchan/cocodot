@@ -11,9 +11,11 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Copy,
   FolderOpen,
   Image as ImageIcon,
+  ListPlus,
   MapPin,
   MessageSquareWarning,
   MoreHorizontal,
@@ -84,6 +86,7 @@ interface MobileHomeSheetProps {
   onOpenFilter: () => void;
   onOpenSettings: () => void;
   onOpenAddSheet: () => void;
+  onOpenBatchGuideImport?: () => void;
   /** OPT-07: loads the demo library so a first-run user can try the flow with data. */
   onImportDemo?: () => Promise<void> | void;
   onOpenLibrary: (section: 'collections' | 'departures') => void;
@@ -174,6 +177,7 @@ export function MobileHomeSheet({
   onOpenFilter,
   onOpenSettings,
   onOpenAddSheet,
+  onOpenBatchGuideImport,
   onImportDemo,
   onOpenLibrary,
   onOpenRoutePlanner,
@@ -1760,36 +1764,86 @@ export function MobileHomeSheet({
             <div className="am-home-sections">
               {/* OPT-07: cold-start guidance card, only while the library is truly empty */}
               {placesLoaded && !loadingPlaces && places.length === 0 && (
-                <section className="am-section">
-                  <div className="v13-coldstart-card">
-                    <h3 className="v13-coldstart-title">先存下第一个地点</h3>
-                    <p className="v13-coldstart-copy">
-                      记下想去的地方、拍过的机位和废墟入口，之后就能按区域排成一条路线。
-                    </p>
-                    <div className="v13-coldstart-actions">
-                      <button
-                        type="button"
-                        className="am-detail-primary-cta compact"
-                        onClick={onOpenAddSheet}
-                      >
-                        <Plus size={16} strokeWidth={2.2} />
-                        <span>添加第一个地点</span>
-                      </button>
+                <section className="am-section" aria-label="快速开始">
+                  <div className="am-card v13-coldstart-card">
+                    <div className="v13-coldstart-head">
+                      <h3 className="v13-coldstart-title">开始建你的私人地图</h3>
+                      <p className="v13-coldstart-copy">
+                        把攻略好店、拍过的机位和想去的地方落到图上，顺路排成一条行程。
+                      </p>
+                    </div>
+                    <div className="am-grouped-list v13-coldstart-list">
+                      {onOpenBatchGuideImport && (
+                        <button
+                          type="button"
+                          className="v13-coldstart-row"
+                          onClick={() => {
+                            glassHaptics.selection();
+                            onOpenBatchGuideImport();
+                          }}
+                        >
+                          <span className="v13-coldstart-icon is-primary" aria-hidden="true">
+                            <ListPlus size={19} strokeWidth={2} />
+                          </span>
+                          <span className="v13-coldstart-row-main">
+                            <span className="v13-coldstart-row-title">整篇攻略批量拆店</span>
+                            <span className="v13-coldstart-row-sub">
+                              粘贴探店攻略或行程清单，一次批量落图
+                            </span>
+                          </span>
+                          <ChevronRight size={16} strokeWidth={2} className="am-muted-chevron" />
+                        </button>
+                      )}
                       {onImportDemo && (
                         <button
                           type="button"
-                          className="am-soft-pill-btn half compact"
+                          className="v13-coldstart-row"
                           disabled={importingDemo}
                           onClick={() => {
+                            glassHaptics.selection();
                             setImportingDemo(true);
                             void Promise.resolve(onImportDemo()).finally(() =>
                               setImportingDemo(false),
                             );
                           }}
                         >
-                          {importingDemo ? '正在导入…' : '导入示例地点体验'}
+                          <span className="v13-coldstart-icon" aria-hidden="true">
+                            {importingDemo ? (
+                              <span className="ya-breathe" />
+                            ) : (
+                              <Compass size={19} strokeWidth={1.95} />
+                            )}
+                          </span>
+                          <span className="v13-coldstart-row-main">
+                            <span className="v13-coldstart-row-title">
+                              {importingDemo ? '正在导入重庆示例库…' : '导入重庆示例库先逛逛'}
+                            </span>
+                            <span className="v13-coldstart-row-sub">
+                              体验 14 个示例点位、光影罗盘与路线规划
+                            </span>
+                          </span>
+                          <ChevronRight size={16} strokeWidth={2} className="am-muted-chevron" />
                         </button>
                       )}
+                      <button
+                        type="button"
+                        className="v13-coldstart-row"
+                        onClick={() => {
+                          glassHaptics.selection();
+                          onOpenAddSheet();
+                        }}
+                      >
+                        <span className="v13-coldstart-icon" aria-hidden="true">
+                          <Plus size={19} strokeWidth={2.2} />
+                        </span>
+                        <span className="v13-coldstart-row-main">
+                          <span className="v13-coldstart-row-title">添加第一个地点</span>
+                          <span className="v13-coldstart-row-sub">
+                            粘贴链接、相册照片识位或在地图落针
+                          </span>
+                        </span>
+                        <ChevronRight size={16} strokeWidth={2} className="am-muted-chevron" />
+                      </button>
                     </div>
                   </div>
                 </section>

@@ -1672,6 +1672,18 @@ export function App() {
     };
   }, [shouldStartOnboarding]);
 
+  const handleActivateDroneHud = useCallback(() => {
+    setFilterOpen(false);
+    setSurface({ kind: 'none' });
+    setMobileHomeSnap('collapsed');
+    setDroneHudActive(true);
+    if (!userWgsCoord) {
+      void getQuickLocationSilent(1100).then((coord) => {
+        if (coord) setUserWgsCoord({ lng: coord.lng, lat: coord.lat });
+      });
+    }
+  }, [userWgsCoord]);
+
   // Render auth gate or loading state
   if (authState === 'checking') {
     return (
@@ -1740,6 +1752,7 @@ export function App() {
         onLayerMenuOpenChange={setMobileMapModeOpen}
         droneHudActive={droneHudActive}
         userWgsCoord={userWgsCoord}
+        onActivateDroneHud={handleActivateDroneHud}
         onExitDroneHud={() => setDroneHudActive(false)}
         onSelectPlace={(id) => {
           if (pickingOnMap) {
@@ -1846,6 +1859,10 @@ export function App() {
             setFilterOpen(false);
             setMobileAddOpen(true);
           }}
+          onOpenBatchGuideImport={() => {
+            setFilterOpen(false);
+            setBatchImportOpen(true);
+          }}
           onOpenLibrary={(section) => {
             setFilterOpen(false);
             setSurface({ kind: 'library', section });
@@ -1898,16 +1915,7 @@ export function App() {
             setFeedbackOpen(true);
           }}
           onToast={(msg, tone) => pushToast(msg, { tone: tone ?? 'info' })}
-          onActivateDroneHud={() => {
-            setFilterOpen(false);
-            setSurface({ kind: 'none' });
-            setDroneHudActive(true);
-            if (!userWgsCoord) {
-              void getQuickLocationSilent(1100).then((coord) => {
-                if (coord) setUserWgsCoord({ lng: coord.lng, lat: coord.lat });
-              });
-            }
-          }}
+          onActivateDroneHud={handleActivateDroneHud}
           onVisualStateChange={updateMobileHomeVisual}
           onSettledHeightChange={setMobileHomeHeightPx}
           registerBackHandler={(handler) => {
