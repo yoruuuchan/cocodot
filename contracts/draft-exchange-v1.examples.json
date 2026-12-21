@@ -1,0 +1,521 @@
+{
+  "valid": [
+    {
+      "label": "最小的地点清单",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库"
+          }
+        ]
+      },
+      "expected": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "tags": []
+          }
+        ]
+      }
+    },
+    {
+      "label": "跨城市地点保留来源与机位",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "cityHint": "重庆",
+            "category": "建筑",
+            "sourceUrl": "https://example.org/walk/1"
+          },
+          {
+            "name": "拍水塔的桥头机位",
+            "cityHint": "成都",
+            "addressHint": "对岸步道的桥头",
+            "category": "摄影点",
+            "tags": [
+              "夜景"
+            ],
+            "note": "拍摄方向朝水塔",
+            "sourceUrl": "https://example.org/walk/2?from=@walk#camera"
+          }
+        ]
+      },
+      "expected": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "cityHint": "重庆",
+            "category": "建筑",
+            "tags": [],
+            "sourceUrl": "https://example.org/walk/1"
+          },
+          {
+            "name": "拍水塔的桥头机位",
+            "cityHint": "成都",
+            "addressHint": "对岸步道的桥头",
+            "category": "摄影点",
+            "tags": [
+              "夜景"
+            ],
+            "note": "拍摄方向朝水塔",
+            "sourceUrl": "https://example.org/walk/2?from=@walk#camera"
+          }
+        ]
+      }
+    },
+    {
+      "label": "跨端修剪空白与标签保序去重",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "\u0085 城门\u3000",
+            "cityHint": "\u00a0成都\t",
+            "addressHint": "\n ",
+            "category": null,
+            "tags": [
+              " 夜景 ",
+              "建筑",
+              "\u3000夜景",
+              "建筑"
+            ],
+            "note": "\t旧照片所示。\n标牌已换。\r",
+            "sourceUrl": "\u2002HTTP://example.org/城门\u00a0"
+          },
+          {
+            "name": "溪边小桥",
+            "cityHint": null,
+            "addressHint": null,
+            "category": "",
+            "tags": null,
+            "note": null,
+            "sourceUrl": "\u0085"
+          }
+        ]
+      },
+      "expected": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "城门",
+            "cityHint": "成都",
+            "tags": [
+              "夜景",
+              "建筑"
+            ],
+            "note": "旧照片所示。\n标牌已换。",
+            "sourceUrl": "HTTP://example.org/城门"
+          },
+          {
+            "name": "溪边小桥",
+            "tags": []
+          }
+        ]
+      }
+    },
+    {
+      "label": "标签长度按 Unicode 码点计算",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "tags": [
+              "📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "tags": [
+              "📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "label": "根对象类型不正确",
+      "input": [],
+      "path": "$"
+    },
+    {
+      "label": "缺少版本",
+      "input": {
+        "items": [
+          {
+            "name": "河岸旧仓库"
+          }
+        ]
+      },
+      "path": "formatVersion"
+    },
+    {
+      "label": "版本值为字符串",
+      "input": {
+        "formatVersion": "1",
+        "items": [
+          {
+            "name": "河岸旧仓库"
+          }
+        ]
+      },
+      "path": "formatVersion"
+    },
+    {
+      "label": "未知版本",
+      "input": {
+        "formatVersion": 2,
+        "items": [
+          {
+            "name": "河岸旧仓库"
+          }
+        ]
+      },
+      "path": "formatVersion"
+    },
+    {
+      "label": "根对象有额外字段",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库"
+          }
+        ],
+        "senderId": "example"
+      },
+      "path": "senderId"
+    },
+    {
+      "label": "清单没有地点",
+      "input": {
+        "formatVersion": 1,
+        "items": []
+      },
+      "path": "items"
+    },
+    {
+      "label": "地点对象类型不正确",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          null
+        ]
+      },
+      "path": "items.0"
+    },
+    {
+      "label": "地点包含坐标字段",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "latitude": 30.5
+          }
+        ]
+      },
+      "path": "items.0.latitude"
+    },
+    {
+      "label": "缺少地点名称",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {}
+        ]
+      },
+      "path": "items.0.name"
+    },
+    {
+      "label": "第二个地点名称为空白",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库"
+          },
+          {
+            "name": "\u3000\u0085 \t"
+          }
+        ]
+      },
+      "path": "items.1.name"
+    },
+    {
+      "label": "地点名称超出长度",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥桥"
+          }
+        ]
+      },
+      "path": "items.0.name"
+    },
+    {
+      "label": "可选文本类型不正确",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "category": [
+              "摄影点"
+            ]
+          }
+        ]
+      },
+      "path": "items.0.category"
+    },
+    {
+      "label": "标签须为数组",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "tags": "夜景"
+          }
+        ]
+      },
+      "path": "items.0.tags"
+    },
+    {
+      "label": "标签数量在去重前检查",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "tags": [
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景",
+              "夜景"
+            ]
+          }
+        ]
+      },
+      "path": "items.0.tags"
+    },
+    {
+      "label": "第二个标签为空白",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "tags": [
+              "夜景",
+              "\u00a0"
+            ]
+          }
+        ]
+      },
+      "path": "items.0.tags.1"
+    },
+    {
+      "label": "标签超过 64 个 Unicode 码点",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "tags": [
+              "📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷📷"
+            ]
+          }
+        ]
+      },
+      "path": "items.0.tags.0"
+    },
+    {
+      "label": "标签不能为 null",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "tags": [
+              null
+            ]
+          }
+        ]
+      },
+      "path": "items.0.tags.0"
+    },
+    {
+      "label": "来源网址使用其他协议",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "sourceUrl": "ftp://example.org/walk/1"
+          }
+        ]
+      },
+      "path": "items.0.sourceUrl"
+    },
+    {
+      "label": "来源网址内含凭据",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "sourceUrl": "https://visitor@example.org/walk/1"
+          }
+        ]
+      },
+      "path": "items.0.sourceUrl"
+    },
+    {
+      "label": "来源网址有空凭据段",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "sourceUrl": "https://@example.org/walk/1"
+          }
+        ]
+      },
+      "path": "items.0.sourceUrl"
+    },
+    {
+      "label": "来源网址格式不完整",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "sourceUrl": "https:example.org/walk/1"
+          }
+        ]
+      },
+      "path": "items.0.sourceUrl"
+    },
+    {
+      "label": "来源网址缺少主机",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "sourceUrl": "https:///walk/1"
+          }
+        ]
+      },
+      "path": "items.0.sourceUrl"
+    },
+    {
+      "label": "来源网址内含空白",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "sourceUrl": "https://example.org/walk/\u00851"
+          }
+        ]
+      },
+      "path": "items.0.sourceUrl"
+    },
+    {
+      "label": "来源网址内含反斜杠",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "sourceUrl": "https://example.org/walk\\1"
+          }
+        ]
+      },
+      "path": "items.0.sourceUrl"
+    },
+    {
+      "label": "来源网址端口无效",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "sourceUrl": "https://example.org:65536/walk/1"
+          }
+        ]
+      },
+      "path": "items.0.sourceUrl"
+    },
+    {
+      "label": "来源网址主机名含非法字符",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "sourceUrl": "https://exa<mple.org/walk/1"
+          }
+        ]
+      },
+      "path": "items.0.sourceUrl"
+    },
+    {
+      "label": "来源网址主机名含错误的百分号转义",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "河岸旧仓库",
+            "sourceUrl": "https://%zz.org/walk/1"
+          }
+        ]
+      },
+      "path": "items.0.sourceUrl"
+    },
+    {
+      "label": "名称含无效的 Unicode 字符",
+      "input": {
+        "formatVersion": 1,
+        "items": [
+          {
+            "name": "孤立字符\ud800"
+          }
+        ]
+      },
+      "path": "items.0.name"
+    }
+  ]
+}
