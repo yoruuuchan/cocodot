@@ -26,6 +26,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  RefreshCw,
   Route,
   Search,
   Settings,
@@ -135,6 +136,7 @@ interface MobileHomeSheetProps {
   onOpenFeedback: () => void;
   onCheckUpdate?: () => void;
   checkingUpdate?: boolean;
+  hasAvailableUpdate?: boolean;
   onToast: (message: string, tone?: 'ok' | 'info' | 'error') => void;
   onActivateDroneHud?: () => void;
   onVisualStateChange?: (state: MobileHomeVisualState) => void;
@@ -215,6 +217,9 @@ export function MobileHomeSheet({
   onShareMyLocationImage,
   onCopyMyLocationName,
   onOpenFeedback,
+  onCheckUpdate,
+  checkingUpdate = false,
+  hasAvailableUpdate = false,
   onToast,
   onActivateDroneHud,
   onVisualStateChange,
@@ -2357,14 +2362,33 @@ export function MobileHomeSheet({
                   </GlassMenu>
                 </div>
 
-                <button
-                  type="button"
-                  className="am-soft-pill-btn v14-bottom-report-pill"
-                  onClick={onOpenFeedback}
-                >
-                  <MessageSquareWarning size={19} strokeWidth={2} aria-hidden="true" />
-                  <span>报告问题</span>
-                </button>
+                <div className="am-split-pill-row">
+                  <button
+                    type="button"
+                    className="am-home-pill-btn half"
+                    onClick={onOpenFeedback}
+                  >
+                    <MessageSquareWarning size={18} strokeWidth={2.1} aria-hidden="true" />
+                    <span>报告问题</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="am-home-pill-btn half"
+                    disabled={checkingUpdate}
+                    onClick={() => onCheckUpdate?.()}
+                  >
+                    <RefreshCw
+                      size={18}
+                      strokeWidth={2.1}
+                      className={checkingUpdate ? 'v13-spin' : undefined}
+                      aria-hidden="true"
+                    />
+                    <span>{checkingUpdate ? '检查中…' : '检查更新'}</span>
+                    {hasAvailableUpdate && !checkingUpdate && (
+                      <span className="settings-update-dot" aria-label="有新版本可用" />
+                    )}
+                  </button>
+                </div>
 
                 <div className="am-version-footer">
                   <button

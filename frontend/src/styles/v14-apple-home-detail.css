@@ -318,33 +318,6 @@
   backdrop-filter: none !important;
 }
 
-/* ==================== 4. Home Sheet: Streamlined Bottom Actions ==================== */
-.v14-bottom-report-pill {
-  height: 48px;
-  border-radius: 999px;
-  background: var(--am-card-bg);
-  color: var(--ink-1);
-  border: 1px solid var(--am-card-border);
-  box-shadow: var(--am-card-shadow);
-  font-size: var(--am-type-title);
-  font-weight: var(--weight-medium);
-}
-
-.v14-bottom-report-pill > svg:first-child {
-  color: var(--ink-2);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .v14-bottom-report-pill:hover {
-    background: var(--am-input-bg);
-  }
-}
-
-.v14-bottom-report-pill:active {
-  transform: scale(0.985);
-  background: var(--am-input-bg-focus);
-}
-
 /* ==================== 5. Apple ContentUnavailableView Empty State Cards ==================== */
 .am-card.v14-empty-state {
   padding: 28px 22px;
@@ -711,8 +684,7 @@
   .v14-subview-large-title,
   .am-subview-header.v14-has-large-title h2,
   .v14-basket-cta-chevron,
-  .v14-empty-cta,
-  .v14-bottom-report-pill {
+  .v14-empty-cta {
     transition: none;
   }
 

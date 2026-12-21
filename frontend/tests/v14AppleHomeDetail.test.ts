@@ -244,7 +244,7 @@ describe('Track C #2 · MobileHomeSheet Apple Maps refinements', () => {
     vi.unstubAllGlobals();
   });
 
-  it('removes redundant bottom update button, keeps version 10-tap Easter egg and GitHub link, and upgrades settings gear to dew glass circle', () => {
+  it('keeps bottom share, feedback, and check-update pills alongside version 10-tap Easter egg and upgrades settings gear to dew glass circle', () => {
     const homeSrc = readFileSync(
       new URL('../src/components/mobile/MobileHomeSheet.tsx', import.meta.url),
       'utf8',
@@ -257,10 +257,11 @@ describe('Track C #2 · MobileHomeSheet Apple Maps refinements', () => {
     expect(homeSrc).toContain('className="am-sheet-frost"');
     expect(homeSrc).toContain('className="am-sheet-fill"');
 
-    // Bottom actions streamlined
+    // Bottom actions
     expect(html).toContain('共享我的位置');
+    expect(html).toContain('am-split-pill-row');
     expect(html).toContain('报告问题');
-    expect(html).not.toContain('检查更新');
+    expect(html).toContain('检查更新');
     expect(html).toContain('am-version-btn');
     expect(html).toContain('GitHub');
     expect(homeSrc).toContain('if (tracker.count === 10)');

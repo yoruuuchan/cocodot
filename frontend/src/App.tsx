@@ -2129,6 +2129,7 @@ export function App() {
           }}
           onCheckUpdate={handleManualCheckUpdate}
           checkingUpdate={checkingUpdate}
+          hasAvailableUpdate={availableUpdateVersion !== null}
           onToast={(msg, tone) => pushToast(msg, { tone: tone ?? 'info' })}
           onActivateDroneHud={handleActivateDroneHud}
           onVisualStateChange={updateMobileHomeVisual}
