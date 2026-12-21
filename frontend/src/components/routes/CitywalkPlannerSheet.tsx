@@ -27,8 +27,10 @@ import { GLASS_SPRING } from '../../utils/glassOptics';
 import { placeRouteLocation } from '../../utils/routes';
 import { LiquidGlassSegmented } from '../glass/LiquidGlassSegmented';
 import { LiquidGlassSwitch } from '../glass/LiquidGlassSwitch';
+import { useDismissibleSheet } from '../mobile/useDismissibleSheet';
 import { resolveDownloadPageUrl } from '../../utils/downloadUrl';
 import '../../styles/v13-citywalk.css';
+import '../../styles/v14-apple-sheets.css';
 
 export interface CitywalkAppliedPlan {
   title: string;
@@ -131,6 +133,7 @@ export function CitywalkPlannerSheet({
   const aroundLabelId = useId();
   const reduceMotion = useReducedMotion();
   const abortRef = useRef<AbortController | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const cancelRunning = useCallback(() => {
     abortRef.current?.abort();
@@ -158,6 +161,12 @@ export function CitywalkPlannerSheet({
     cancelRunning();
     onClose();
   }, [applying, cancelRunning, onClose]);
+
+  const dismiss = useDismissibleSheet({
+    enabled: open && isMobile && !applying,
+    onClose: handleClose,
+    scrollRef,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -307,7 +316,8 @@ export function CitywalkPlannerSheet({
     <AnimatePresence>
       {open && (
         <motion.div
-          className={`modal-scrim ${isMobile ? 'bottom' : 'center'}`}
+          className={`modal-scrim ${isMobile ? 'bottom v14-dismissible-scrim' : 'center'}`}
+          style={dismiss.scrimStyle}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -319,24 +329,25 @@ export function CitywalkPlannerSheet({
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
-            initial={reduceMotion ? { opacity: 0 } : isMobile ? { y: 48, opacity: 0 } : { scale: 0.96, opacity: 0 }}
+            style={dismiss.sheetStyle}
+            transformTemplate={isMobile ? dismiss.sheetTransformTemplate : undefined}
+            initial={reduceMotion ? { opacity: 0 } : isMobile ? { y: 64, opacity: 0 } : { scale: 0.96, opacity: 0 }}
             animate={isMobile ? { y: 0, opacity: 1 } : { scale: 1, opacity: 1 }}
-            exit={reduceMotion ? { opacity: 0 } : isMobile ? { y: 40, opacity: 0 } : { scale: 0.96, opacity: 0 }}
+            exit={reduceMotion ? { opacity: 0 } : isMobile ? { y: 56, opacity: 0 } : { scale: 0.96, opacity: 0 }}
             transition={GLASS_SPRING}
             onClick={(e) => e.stopPropagation()}
           >
             {isMobile && (
               <button
-                type="button"
-                className="v13-cw-grabber"
+                className="v13-cw-grabber v14-sheet-grabber"
                 aria-label="收起 Citywalk 灵感排程"
-                onClick={handleClose}
+                {...dismiss.grabberProps}
               >
                 <span className="am-grabber-bar" aria-hidden="true" />
               </button>
             )}
 
-            <div className="v13-cw-head">
+            <div className="v13-cw-head v14-sheet-drag-header" {...dismiss.headerProps}>
               <h2 id={titleId} className="v13-cw-title">Citywalk 灵感排程</h2>
               <button
                 type="button"
@@ -350,7 +361,7 @@ export function CitywalkPlannerSheet({
               </button>
             </div>
 
-            <div className="v13-cw-scroll">
+            <div ref={scrollRef} className="v13-cw-scroll">
               {/* 1. Planning preferences card */}
               <div className="am-card v13-cw-card">
                 <div className="v13-cw-section">

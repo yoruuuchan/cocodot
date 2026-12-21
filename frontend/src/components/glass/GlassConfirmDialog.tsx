@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useId, useLayoutEffect, useRef } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { GLASS_SPRING } from '../../utils/glassOptics';
+import { useIsMobileViewport } from '../mobile/useDismissibleSheet';
 import { LiquidGlassLayer } from './LiquidGlassLayer';
+import '../../styles/v14-apple-sheets.css';
+
+export type GlassConfirmPresentation = 'auto' | 'alert' | 'sheet';
 
 export interface GlassConfirmDialogProps {
   open: boolean;
@@ -12,9 +16,20 @@ export interface GlassConfirmDialogProps {
   confirmLabel: string;
   cancelLabel?: string;
   tone?: 'danger' | 'primary';
+  presentation?: GlassConfirmPresentation;
   busy?: boolean;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
+}
+
+export function resolveConfirmPresentation(
+  presentation: GlassConfirmPresentation = 'auto',
+  tone: 'danger' | 'primary' = 'danger',
+  isNarrowViewport = false,
+): 'alert' | 'sheet' {
+  if (presentation === 'alert') return 'alert';
+  if (presentation === 'sheet') return 'sheet';
+  return isNarrowViewport && tone === 'danger' ? 'sheet' : 'alert';
 }
 
 const FOCUSABLE_SELECTOR = [
@@ -86,6 +101,170 @@ function isolateDialogFromBackground(scrimEl: HTMLElement | null): () => void {
   };
 }
 
+export interface GlassConfirmDialogSurfaceProps {
+  resolvedPresentation: 'alert' | 'sheet';
+  title: string;
+  description?: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  tone: 'danger' | 'primary';
+  busy: boolean;
+  reduceMotion: boolean;
+  titleId: string;
+  descId: string;
+  dialogRef?: RefObject<HTMLDivElement | null>;
+  cancelBtnRef?: RefObject<HTMLButtonElement | null>;
+  confirmBtnRef?: RefObject<HTMLButtonElement | null>;
+  onConfirm: () => void | Promise<void>;
+  onCancel: () => void;
+}
+
+export function GlassConfirmDialogSurface({
+  resolvedPresentation,
+  title,
+  description,
+  confirmLabel,
+  cancelLabel,
+  tone,
+  busy,
+  reduceMotion,
+  titleId,
+  descId,
+  dialogRef,
+  cancelBtnRef,
+  confirmBtnRef,
+  onConfirm,
+  onCancel,
+}: GlassConfirmDialogSurfaceProps) {
+  if (resolvedPresentation === 'sheet') {
+    return (
+      <motion.div
+        ref={dialogRef}
+        className="am-glass-action-sheet"
+        data-presentation="sheet"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={description ? descId : undefined}
+        tabIndex={-1}
+        initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 72 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={
+          reduceMotion
+            ? { opacity: 0 }
+            : { opacity: 0, y: 56, transition: { duration: 0.16 } }
+        }
+        transition={{ ...GLASS_SPRING, opacity: { duration: 0.16 } }}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="v14-action-sheet-group" data-glass-tier="veil">
+          <div className="v14-action-sheet-header">
+            <h3 id={titleId} className="v14-action-sheet-title">
+              {title}
+            </h3>
+            {description && (
+              <p id={descId} className="v14-action-sheet-desc">
+                {description}
+              </p>
+            )}
+          </div>
+          <div className="v14-action-sheet-divider" />
+          <button
+            ref={confirmBtnRef}
+            type="button"
+            className={`v14-action-sheet-btn ${tone}`}
+            disabled={busy}
+            onClick={() => void onConfirm()}
+          >
+            {busy ? (
+              <>
+                <span className="ya-breathe" />
+                <span>处理中…</span>
+              </>
+            ) : (
+              confirmLabel
+            )}
+          </button>
+        </div>
+
+        <div className="v14-action-sheet-cancel-card" data-glass-tier="veil">
+          <button
+            ref={cancelBtnRef}
+            type="button"
+            className="v14-action-sheet-btn cancel"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            {cancelLabel}
+          </button>
+        </div>
+      </motion.div>
+    );
+  }
+
+  return (
+    <motion.div
+      ref={dialogRef}
+      className="am-glass-dialog"
+      data-presentation="alert"
+      data-glass-host=""
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      aria-describedby={description ? descId : undefined}
+      tabIndex={-1}
+      initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9, y: 8 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
+      exit={
+        reduceMotion
+          ? { opacity: 0 }
+          : { opacity: 0, scale: 0.92, y: 6, transition: { duration: 0.14 } }
+      }
+      transition={{ ...GLASS_SPRING, opacity: { duration: 0.16 } }}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <LiquidGlassLayer tier="veil" />
+      <div className="am-glass-dialog-body">
+        <h3 id={titleId} className="am-glass-dialog-title">
+          {title}
+        </h3>
+        {description && (
+          <p id={descId} className="am-glass-dialog-desc">
+            {description}
+          </p>
+        )}
+      </div>
+      <div className="am-glass-dialog-actions">
+        <button
+          ref={cancelBtnRef}
+          type="button"
+          className="am-glass-dialog-btn cancel"
+          disabled={busy}
+          onClick={onCancel}
+        >
+          {cancelLabel}
+        </button>
+        <button
+          ref={confirmBtnRef}
+          type="button"
+          className={`am-glass-dialog-btn ${tone}`}
+          disabled={busy}
+          onClick={() => void onConfirm()}
+        >
+          {busy ? (
+            <>
+              <span className="ya-breathe" />
+              <span>处理中…</span>
+            </>
+          ) : (
+            confirmLabel
+          )}
+        </button>
+      </div>
+    </motion.div>
+  );
+}
+
 export function GlassConfirmDialog({
   open,
   title,
@@ -93,11 +272,14 @@ export function GlassConfirmDialog({
   confirmLabel,
   cancelLabel = '取消',
   tone = 'danger',
+  presentation = 'auto',
   busy = false,
   onConfirm,
   onCancel,
 }: GlassConfirmDialogProps) {
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = Boolean(useReducedMotion());
+  const isNarrowViewport = useIsMobileViewport(859);
+  const resolvedPresentation = resolveConfirmPresentation(presentation, tone, isNarrowViewport);
   const titleId = useId();
   const descId = useId();
   const scrimRef = useRef<HTMLDivElement>(null);
@@ -117,6 +299,9 @@ export function GlassConfirmDialog({
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const activeScrim = scrimRef.current;
     const activeDialog = dialogRef.current;
+    // StrictMode and rapid reopens can reuse a portal after its exit cleanup.
+    activeScrim?.removeAttribute('aria-hidden');
+    activeDialog?.setAttribute('aria-modal', 'true');
     const restoreBackground = isolateDialogFromBackground(activeScrim);
 
     const focusInitial = () => {
@@ -146,7 +331,7 @@ export function GlassConfirmDialog({
         previousFocus.focus({ preventScroll: true });
       }
     };
-  }, [open, tone]);
+  }, [open, tone, resolvedPresentation]);
 
   // Keyboard handling: Escape to dismiss + strict Tab / Shift+Tab focus trap.
   useEffect(() => {
@@ -209,7 +394,7 @@ export function GlassConfirmDialog({
       {open && (
         <motion.div
           ref={scrimRef}
-          className="am-glass-dialog-scrim"
+          className={`am-glass-dialog-scrim${resolvedPresentation === 'sheet' ? ' is-action-sheet' : ''}`}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -218,64 +403,23 @@ export function GlassConfirmDialog({
             if (!busy) onCancel();
           }}
         >
-          <motion.div
-            ref={dialogRef}
-            className="am-glass-dialog"
-            data-glass-host=""
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby={titleId}
-            aria-describedby={description ? descId : undefined}
-            tabIndex={-1}
-            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9, y: 8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={
-              reduceMotion
-                ? { opacity: 0 }
-                : { opacity: 0, scale: 0.92, y: 6, transition: { duration: 0.14 } }
-            }
-            transition={{ ...GLASS_SPRING, opacity: { duration: 0.16 } }}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <LiquidGlassLayer tier="veil" />
-            <div className="am-glass-dialog-body">
-              <h3 id={titleId} className="am-glass-dialog-title">
-                {title}
-              </h3>
-              {description && (
-                <p id={descId} className="am-glass-dialog-desc">
-                  {description}
-                </p>
-              )}
-            </div>
-            <div className="am-glass-dialog-actions">
-              <button
-                ref={cancelBtnRef}
-                type="button"
-                className="am-glass-dialog-btn cancel"
-                disabled={busy}
-                onClick={onCancel}
-              >
-                {cancelLabel}
-              </button>
-              <button
-                ref={confirmBtnRef}
-                type="button"
-                className={`am-glass-dialog-btn ${tone}`}
-                disabled={busy}
-                onClick={() => void onConfirm()}
-              >
-                {busy ? (
-                  <>
-                    <span className="ya-breathe" />
-                    <span>处理中…</span>
-                  </>
-                ) : (
-                  confirmLabel
-                )}
-              </button>
-            </div>
-          </motion.div>
+          <GlassConfirmDialogSurface
+            resolvedPresentation={resolvedPresentation}
+            title={title}
+            description={description}
+            confirmLabel={confirmLabel}
+            cancelLabel={cancelLabel}
+            tone={tone}
+            busy={busy}
+            reduceMotion={reduceMotion}
+            titleId={titleId}
+            descId={descId}
+            dialogRef={dialogRef}
+            cancelBtnRef={cancelBtnRef}
+            confirmBtnRef={confirmBtnRef}
+            onConfirm={onConfirm}
+            onCancel={onCancel}
+          />
         </motion.div>
       )}
     </AnimatePresence>,

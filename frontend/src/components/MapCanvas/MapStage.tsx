@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -18,18 +19,19 @@ import {
   Map as MapIcon,
   Minus,
   Navigation,
-  Orbit,
   Plus,
   RefreshCw,
   Satellite,
   Sun,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { getFriendlyErrorMessage, isLocationSettingsError } from '../../api/client';
 import type { CoordinateInput, MapConfig, MapLayerMode, PlaceSummary } from '../../api/types';
 import { resetAmapSdkCache } from '../../local/amapSdk';
 import { isValidWgs84 } from '../../local/coords';
 import '../../styles/v13-map-tools.css';
+import '../../styles/v14-apple-map-tools.css';
 import { useAppPreferences } from '../../utils/appPreferences';
 import { wgs84ToGcj02Display } from '../../utils/format';
 import { fpvHaptics, glassHaptics } from '../../utils/glassHaptics';
@@ -43,7 +45,7 @@ import {
   type AirspaceReferenceTarget,
 } from './AirspaceReferenceSheet';
 import { AmapView } from './AmapView';
-import { DroneHudOverlay, requestFpvGyroPermission } from './DroneHudOverlay';
+import { DroneHudOverlay } from './DroneHudOverlay';
 import type { EarthDiveTelemetry } from './EarthDiveIntro';
 
 const LazyEarthDiveIntro = lazy(() =>
@@ -52,6 +54,32 @@ const LazyEarthDiveIntro = lazy(() =>
 
 export function preloadEarthDiveBundle(): void {
   void import('./EarthDiveIntro').then((m) => m.preloadEarthDiveAssets());
+}
+
+/**
+ * Determines whether the Apple Maps auto-appearing compass capsule should be visible.
+ */
+export function shouldShowMapCompass(
+  rotationDeg: number,
+  pitchDeg: number,
+  droneHudActive: boolean,
+): boolean {
+  if (droneHudActive) return false;
+  const rot = Number.isFinite(rotationDeg) ? Math.abs(rotationDeg) : 0;
+  const pit = Number.isFinite(pitchDeg) ? pitchDeg : 0;
+  return rot > 1.5 || pit > 2;
+}
+
+/**
+ * Pure state transition helper for the locate-button follow state (hollow vs solid filled arrow).
+ */
+export function resolveLocateFollowingState(
+  current: boolean,
+  event: 'locate_centered' | 'user_interaction' | 'pick_mode',
+): boolean {
+  if (event === 'locate_centered') return true;
+  if (event === 'user_interaction' || event === 'pick_mode') return false;
+  return current;
 }
 import type {
   MapCameraHandle,
@@ -63,7 +91,9 @@ import type {
 import { MapModeSheet } from './MapModeSheet';
 import type { MapSunOverlay, MapViewport } from './mapToolGeometry';
 import { OpenMapView } from './OpenMapView';
-import { SunCompassSheet } from './SunCompassSheet';
+import { SunCompassSheet, type SunClockState } from './SunCompassSheet';
+import { sunCalendarDay, sunClockNow, sunMinuteDate } from './sunCompassClock';
+import { buildSunOverlayGeometry, computeSunCompass, getSunPosition } from '../../utils/sunCompass';
 import { useAirspaceOverlays } from './useAirspaceOverlays';
 
 interface MapStageProps {
@@ -93,7 +123,9 @@ interface MapStageProps {
   onLayerMenuOpenChange?: (open: boolean) => void;
   droneHudActive?: boolean;
   userWgsCoord?: { lng: number; lat: number } | null;
-  onActivateDroneHud?: () => void;
+  userLocation?: MapUserLocation | null;
+  suppressInitialPlacesFit?: boolean;
+  onUserMapInteraction?: () => void;
   onExitDroneHud?: () => void;
   onSelectPlace: (placeId: string) => void;
   onClearSelection: () => void;
@@ -129,7 +161,9 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
     onLayerMenuOpenChange,
     droneHudActive = false,
     userWgsCoord = null,
-    onActivateDroneHud,
+    userLocation: externalUserLocation,
+    suppressInitialPlacesFit = false,
+    onUserMapInteraction,
     onExitDroneHud,
     onSelectPlace,
     onClearSelection,
@@ -153,7 +187,14 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
   const [mapReloadNonce, setMapReloadNonce] = useState(0);
   const [scaleLabel, setScaleLabel] = useState('1 km');
   const [locating, setLocating] = useState(false);
-  const [userLocation, setUserLocation] = useState<MapUserLocation | null>(null);
+  const [locateFollowing, setLocateFollowing] = useState(false);
+  const [compassPose, setCompassPose] = useState<{ rotationDeg: number; pitchDeg: number }>({
+    rotationDeg: 0,
+    pitchDeg: 0,
+  });
+  const [internalUserLocation, setInternalUserLocation] = useState<MapUserLocation | null>(null);
+  const userLocation = externalUserLocation !== undefined ? externalUserLocation : internalUserLocation;
+  const lastFollowLocKeyRef = useRef<string | null>(null);
   const [layerMenuOpen, setLayerMenuOpen] = useState(false);
   const [layerMode, setLayerMode] = useState<MapLayerMode>('vector');
   const [airspaceSheetOpen, setAirspaceSheetOpen] = useState(false);
@@ -162,6 +203,8 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
   const sunControlsTransform = useTransform(sunSheet.liftPx, (lift) => `translate3d(0, ${-lift}px, 0)`);
   const sunControlsVisibility = useTransform(sunSheet.mapControlsOpacity, (opacity) => opacity === 0 ? 'hidden' : 'visible');
   const [sunOverlay, setSunOverlay] = useState<MapSunOverlay | null>(null);
+  const [sunClock, setSunClock] = useState<SunClockState>(sunClockNow);
+  const [sunPinned, setSunPinned] = useState(false);
   const [mapViewport, setMapViewport] = useState<MapViewport | null>(null);
   const airspace = useAirspaceOverlays(mapViewport);
   const [airspaceTarget, setAirspaceTarget] = useState<AirspaceReferenceTarget>({
@@ -211,8 +254,8 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
   const closeSunSheet = useCallback(() => onSunSheetOpenChange(false), [onSunSheetOpenChange]);
 
   useEffect(() => {
-    if (!sunSheetOpen) setSunOverlay(null);
-  }, [sunSheetOpen]);
+    if (!sunSheetOpen && !sunPinned) setSunOverlay(null);
+  }, [sunSheetOpen, sunPinned]);
 
   useEffect(() => {
     onLayerMenuOpenChange?.(isMobile && layerMenuOpen);
@@ -375,6 +418,15 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
 
   const handleCameraChange = useCallback((next: MapCameraState) => {
     latestCameraRef.current = next;
+    const rawRot = next.rotationDeg ?? next.rotation ?? 0;
+    const rawPitch = next.pitchDeg ?? next.pitch ?? 0;
+    const roundedRot = Math.round(rawRot * 2) / 2;
+    const roundedPitch = Math.round(rawPitch * 2) / 2;
+    setCompassPose((prev) =>
+      prev.rotationDeg === roundedRot && prev.pitchDeg === roundedPitch
+        ? prev
+        : { rotationDeg: roundedRot, pitchDeg: roundedPitch },
+    );
     if (droneHudActiveRef.current) {
       setHudCamera(next);
       setHudMoving(true);
@@ -388,24 +440,101 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
     }
   }, []);
 
+  const handleUserMapInteraction = useCallback(() => {
+    setLocateFollowing((prev) => resolveLocateFollowingState(prev, 'user_interaction'));
+    onUserMapInteraction?.();
+  }, [onUserMapInteraction]);
+
+  // Enter locate-following state when startup auto-locate or external camera-centering locate resolves.
+  useEffect(() => {
+    if (!userLocation) {
+      lastFollowLocKeyRef.current = null;
+      return;
+    }
+    const key = `${userLocation.lng.toFixed(6)},${userLocation.lat.toFixed(6)},${Math.round(userLocation.accuracy)},${userLocation.seq ?? 0}`;
+    if (lastFollowLocKeyRef.current !== key) {
+      lastFollowLocKeyRef.current = key;
+      if (!userLocation.skipCamera && !pickMode) {
+        setLocateFollowing((prev) => resolveLocateFollowingState(prev, 'locate_centered'));
+      }
+    }
+  }, [userLocation, pickMode]);
+
+  const handleResetNorth = useCallback(() => {
+    glassHaptics.snap();
+    cameraRef.current?.resetNorth?.();
+  }, []);
+
   const useLiveAmap = Boolean(mapConfig?.sdk && !sdkError);
   const isLayerControlActive = layerMenuOpen || layerMode !== 'vector' || airspaceSheetOpen;
+  const sunActive = sunSheetOpen || sunPinned;
+  const sunPlace = sunActive ? places.find(({ id }) => id === selectedPlaceId) : undefined;
+  const sunAnchor: AirspaceReferenceTarget = useMemo(() => {
+    if (sunPlace && isValidWgs84(sunPlace.coordinate.lng, sunPlace.coordinate.lat)) {
+      return {
+        label: sunPlace.name,
+        wgsLng: sunPlace.coordinate.lng,
+        wgsLat: sunPlace.coordinate.lat,
+      };
+    }
+    return {
+      label: '当前地图中心',
+      wgsLng: mapViewport?.center.lng ?? latestCameraRef.current.wgsLng,
+      wgsLat: mapViewport?.center.lat ?? latestCameraRef.current.wgsLat,
+    };
+  }, [sunPlace, mapViewport?.center.lng, mapViewport?.center.lat]);
+
+  const activeZoom = mapViewport?.zoom ?? latestCameraRef.current.zoom;
+  const pinnedSunOverlay = useMemo<MapSunOverlay | null>(() => {
+    if (sunSheetOpen || !sunPinned || droneHudActive) return null;
+    const { wgsLat, wgsLng } = sunAnchor;
+    const day = sunCalendarDay(sunClock.day);
+    const latitudeScale = Math.max(0.1, Math.cos((wgsLat * Math.PI) / 180));
+    const radiusMeters = Math.min(100_000, (isMobile ? 420 : 480) * latitudeScale * 2 ** (14 - activeZoom));
+    const daily = computeSunCompass(wgsLat, wgsLng, sunMinuteDate(day, 720), {
+      utcOffsetMinutes: day.utcOffsetMinutes,
+      radiusMeters,
+    });
+    const position = getSunPosition(wgsLat, wgsLng, sunMinuteDate(day, sunClock.minute));
+    const rays = sunClock.minute === 720
+      ? daily.overlay
+      : buildSunOverlayGeometry({
+          wgsLat,
+          wgsLng,
+          radiusMeters,
+          currentAzimuthDeg: position.azimuthDeg,
+          sunriseAzimuthDeg: null,
+          sunsetAzimuthDeg: null,
+        });
+    return {
+      geometry: {
+        ...daily.overlay,
+        sunRay: rays.sunRay,
+        shadowRay: rays.shadowRay,
+        shadowAzimuthDeg: rays.shadowAzimuthDeg,
+      },
+      isDaylight: position.isDaylight,
+    };
+  }, [sunSheetOpen, sunPinned, droneHudActive, sunAnchor, sunClock, isMobile, activeZoom]);
+
+  const handleSunPinnedChange = useCallback(
+    (next: boolean) => {
+      setSunPinned(next);
+      if (!next && !sunSheetOpen) {
+        setSunOverlay(null);
+      }
+    },
+    [sunSheetOpen],
+  );
+
   const mapToolLayers = {
     vectorOverlays: airspace.vectorOverlays,
     rasterOverlays: airspace.rasterOverlays,
     overlayAttributions: airspace.overlayAttributions,
     onViewportChange: handleViewportChange,
     onTileError: airspace.onTileError,
-    sunOverlay: sunSheetOpen ? sunOverlay : null,
+    sunOverlay: droneHudActive ? null : sunSheetOpen ? sunOverlay : sunPinned ? pinnedSunOverlay : null,
   };
-  const sunPlace = sunSheetOpen ? places.find(({ id }) => id === selectedPlaceId) : undefined;
-  const sunAnchor = sunPlace && isValidWgs84(sunPlace.coordinate.lng, sunPlace.coordinate.lat)
-    ? { label: sunPlace.name, wgsLng: sunPlace.coordinate.lng, wgsLat: sunPlace.coordinate.lat }
-    : {
-        label: '当前地图中心',
-        wgsLng: mapViewport?.center.lng ?? latestCameraRef.current.wgsLng,
-        wgsLat: mapViewport?.center.lat ?? latestCameraRef.current.wgsLat,
-      };
 
   const openAirspaceReference = useCallback(() => {
     const selected = selectedPlaceId ? places.find((p) => p.id === selectedPlaceId) : null;
@@ -426,17 +555,6 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
     setLayerMenuOpen(false);
     setAirspaceSheetOpen(true);
   }, [closeSunSheet, places, selectedPlaceId]);
-
-  const activateDroneHud = useCallback(() => {
-    if (!onActivateDroneHud) return;
-    setLayerMenuOpen(false);
-    closeSunSheet();
-    closeAirspaceSheet();
-    if (isMobile) {
-      void requestFpvGyroPermission();
-    }
-    onActivateDroneHud();
-  }, [closeAirspaceSheet, closeSunSheet, isMobile, onActivateDroneHud]);
 
   const toggleSunSheet = () => {
     glassHaptics.selection();
@@ -531,6 +649,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
     easeZoomTo: (lng, lat, zoom, durationMs) =>
       cameraRef.current?.easeZoomTo?.(lng, lat, zoom, durationMs),
     setCamera3d: (options) => cameraRef.current?.setCamera3d?.(options),
+    resetNorth: () => cameraRef.current?.resetNorth?.(),
     zoomIn: () => cameraRef.current?.zoomIn(),
     zoomOut: () => cameraRef.current?.zoomOut(),
     fitPlaces: (list) => cameraRef.current?.fitPlaces(list),
@@ -543,17 +662,22 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
     const session = pickSession.current.version;
     const startedInPickMode = pickSession.current.mode;
     setLocating(true);
-    setUserLocation(null);
+    if (externalUserLocation === undefined) {
+      setInternalUserLocation(null);
+    }
     try {
       const { coordinate, accuracy } = await getPreciseLocation();
       if (!mountedRef.current || locateSeqRef.current !== seq) return;
       const [lng, lat] = wgs84ToGcj02Display(coordinate.lng, coordinate.lat);
-      setUserLocation({ lng, lat, accuracy });
+      if (externalUserLocation === undefined) {
+        setInternalUserLocation({ lng, lat, accuracy, seq });
+      }
       onUserLocationChange?.({ wgsLng: coordinate.lng, wgsLat: coordinate.lat, accuracy });
       const pickSessionStale = startedInPickMode && pickSession.current.version !== session;
       if (pickSession.current.mode && pickSession.current.version === session) {
         pickSession.current.onMapPick(coordinate);
       } else if (!pickSessionStale) {
+        setLocateFollowing((prev) => resolveLocateFollowingState(prev, 'locate_centered'));
         glassHaptics.snap();
       }
       if (!pickSessionStale) {
@@ -575,7 +699,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
         setLocating(false);
       }
     }
-  }, [locating, onLocateFeedback, onUserLocationChange]);
+  }, [externalUserLocation, locating, onLocateFeedback, onUserLocationChange]);
 
   const handleSdkError = useCallback((reason: string) => {
     setSdkError(reason);
@@ -621,6 +745,8 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
           pickMode={pickMode}
           draftPin={draftPin}
           userLocation={userLocation}
+          suppressInitialPlacesFit={suppressInitialPlacesFit}
+          onUserMapInteraction={handleUserMapInteraction}
           routeOverlay={routeOverlay}
           distanceOverlay={distanceOverlay}
           theme={theme}
@@ -655,6 +781,8 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
           pickMode={pickMode}
           draftPin={draftPin}
           userLocation={userLocation}
+          suppressInitialPlacesFit={suppressInitialPlacesFit}
+          onUserMapInteraction={handleUserMapInteraction}
           routeOverlay={routeOverlay}
           distanceOverlay={distanceOverlay}
           theme={theme}
@@ -745,6 +873,88 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
         </div>
       )}
 
+      {/* Persistent sun-compass indicator capsule (when pinned & drawer closed) */}
+      {!sunSheetOpen && sunPinned && !droneHudActive && !pickMode && (
+        <div className="map-sun-pinned-pill-wrap">
+          <div className="map-sun-pinned-pill ya-glass-strong" data-glass-tier="dew" role="status">
+            <button
+              type="button"
+              className="map-sun-pinned-open"
+              onClick={toggleSunSheet}
+              aria-label="打开光影罗盘管理常驻日出日落朝向"
+            >
+              <Sun size={14} strokeWidth={2.1} aria-hidden="true" />
+              <span className="map-sun-pinned-label">光影常驻 · {sunAnchor.label}</span>
+            </button>
+            <button
+              type="button"
+              className="map-sun-pinned-close"
+              aria-label="关闭常驻光影"
+              title="关闭常驻光影"
+              onClick={() => {
+                glassHaptics.selection();
+                handleSunPinnedChange(false);
+              }}
+            >
+              <X size={13} strokeWidth={2.2} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Auto-appearing Apple Maps compass capsule when rotated or pitched */}
+      {!(isMobile && hideMobileControls) && (
+        <motion.div
+          className={`v14-compass-wrap ${isMobile ? 'mobile' : 'desktop'}`}
+          style={
+            isMobile
+              ? {
+                  bottom: activeMobileControls?.transform
+                    ? 'calc(14px + env(safe-area-inset-bottom))'
+                    : activeMobileControls?.bottom ??
+                      `calc(${resolvedMobileBottom}px + env(safe-area-inset-bottom))`,
+                  transform: activeMobileControls?.transform,
+                  opacity: activeMobileControls?.opacity,
+                  visibility: mobileSunActive ? sunControlsVisibility : 'visible',
+                }
+              : { right: rightInsetPx + 22 }
+          }
+        >
+          <AnimatePresence>
+            {shouldShowMapCompass(
+              compassPose.rotationDeg,
+              compassPose.pitchDeg,
+              droneHudActive,
+            ) && (
+              <motion.button
+                type="button"
+                className="v14-compass-btn"
+                data-glass-tier="dew"
+                onClick={handleResetNorth}
+                title="回正正北"
+                aria-label="回正正北"
+                initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.72, y: 6 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.72, y: 6 }}
+                transition={reduceMotion ? { duration: 0.01 } : GLASS_SPRING}
+              >
+                <svg
+                  className="v14-compass-dial"
+                  viewBox="0 0 32 32"
+                  aria-hidden="true"
+                  style={{ transform: `rotate(${-compassPose.rotationDeg}deg)` }}
+                >
+                  <circle className="v14-compass-ring" cx="16" cy="16" r="13.2" />
+                  <polygon className="v14-compass-north" points="16,5.2 19.2,16 12.8,16" />
+                  <polygon className="v14-compass-south" points="16,26.8 19.2,16 12.8,16" />
+                  <circle className="v14-compass-pivot" cx="16" cy="16" r="2.2" />
+                </svg>
+              </motion.button>
+            )}
+          </AnimatePresence>
+        </motion.div>
+      )}
+
       {/* Mobile: unified vertical glass capsule */}
       {isMobile ? (
         !hideMobileControls && !droneHudActive && (
@@ -760,7 +970,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
                 : activeMobileControls?.bottom ?? `calc(${resolvedMobileBottom}px + env(safe-area-inset-bottom))`,
               transform: activeMobileControls?.transform,
               opacity: activeMobileControls?.opacity,
-              visibility: mobileSunActive ? sunControlsVisibility : undefined,
+              visibility: mobileSunActive ? sunControlsVisibility : 'visible',
             }}
           >
             <LiquidGlassLayer tier="prism" live={false} sharedScene />
@@ -776,7 +986,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
             <span className="am-map-fab-divider" aria-hidden="true" />
             <button
               type="button"
-              className={`am-map-fab-btn ${sunSheetOpen ? 'active' : ''}`}
+              className={`am-map-fab-btn ${sunSheetOpen || sunPinned ? 'active' : ''}`}
               onClick={toggleSunSheet}
               title="光影罗盘"
               aria-label="光影罗盘"
@@ -788,16 +998,21 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
             <span className="am-map-fab-divider" aria-hidden="true" />
             <button
               type="button"
-              className={`am-map-fab-btn locate ${userLocation ? 'located' : ''}`}
+              className={`am-map-fab-btn locate ${userLocation ? 'located' : ''} ${locateFollowing ? 'following' : ''}`}
               onClick={handleLocate}
               disabled={locating}
+              aria-pressed={locateFollowing}
               title="定位到当前位置"
               aria-label="定位到当前位置"
             >
               {locating ? (
                 <span className="ya-breathe" />
               ) : (
-                <Navigation size={18} strokeWidth={2} />
+                <Navigation
+                  size={18}
+                  strokeWidth={2}
+                  fill={locateFollowing ? 'currentColor' : 'none'}
+                />
               )}
             </button>
           </motion.div>
@@ -809,14 +1024,17 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
             <button
               type="button"
               data-glass-tier="dew"
-              className="map-ctrl-btn ya-glass-strong"
+              className={`map-ctrl-btn ya-glass-strong locate ${locateFollowing ? 'following' : ''}`}
               onClick={handleLocate}
               disabled={locating}
+              aria-pressed={locateFollowing}
               title="定位到当前位置"
               aria-label="定位到当前位置"
             >
               {locating ? (
                 <span className="ya-breathe" />
+              ) : locateFollowing ? (
+                <Navigation size={17} strokeWidth={2} fill="currentColor" />
               ) : (
                 <Crosshair size={18} strokeWidth={1.75} />
               )}
@@ -923,29 +1141,10 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
                     </span>
                     <span className="map-airspace-copy">
                       <span className="map-airspace-title">飞行空域参考</span>
-                      <span className="map-airspace-sub">官方核验与地图叠层</span>
+                      <span className="map-airspace-sub">查适飞空域与叠加图层</span>
                     </span>
                     <ChevronRight size={14} strokeWidth={2} className="am-muted-chevron" />
                   </button>
-                  {onActivateDroneHud && (
-                    <button
-                      type="button"
-                      className="map-airspace-option map-airspace-entry-btn"
-                      onClick={() => {
-                        glassHaptics.selection();
-                        activateDroneHud();
-                      }}
-                    >
-                      <span className="map-airspace-icon-wrap" aria-hidden="true">
-                        <Orbit size={19} strokeWidth={1.85} className="map-airspace-drone-icon" />
-                      </span>
-                      <span className="map-airspace-copy">
-                        <span className="map-airspace-title">3D 俯瞰取景</span>
-                        <span className="map-airspace-sub">高空视角预演机位与纵深，随时可退出</span>
-                      </span>
-                      <ChevronRight size={14} strokeWidth={2} className="am-muted-chevron" />
-                    </button>
-                  )}
                   {!useLiveAmap && onOpenKeyGuide && (
                     <div className="layer-pop-foot">
                       <button
@@ -971,7 +1170,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
             <button
               type="button"
               data-glass-tier="dew"
-              className={`map-ctrl-btn ya-glass-strong ${sunSheetOpen ? 'active' : ''}`}
+              className={`map-ctrl-btn ya-glass-strong ${sunSheetOpen || sunPinned ? 'active' : ''}`}
               onClick={toggleSunSheet}
               title="光影罗盘"
               aria-label="光影罗盘"
@@ -1011,9 +1210,9 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
         <MapModeSheet
           open={layerMenuOpen}
           mode={layerMode}
+          theme={theme}
           useLiveAmap={useLiveAmap}
           onOpenAirspaceReference={openAirspaceReference}
-          onActivateDroneHud={onActivateDroneHud ? activateDroneHud : undefined}
           onSelect={setLayerMode}
           onClose={() => setLayerMenuOpen(false)}
           onOpenKeyGuide={onOpenKeyGuide}
@@ -1031,9 +1230,13 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
       {sunSheetOpen && (
         <SunCompassSheet
           anchor={sunAnchor}
-          zoom={mapViewport?.zoom ?? latestCameraRef.current.zoom}
+          zoom={activeZoom}
           rightInsetPx={rightInsetPx}
           mobileSheet={isMobile ? sunSheet : undefined}
+          clock={sunClock}
+          onClockChange={setSunClock}
+          pinned={sunPinned}
+          onPinnedChange={handleSunPinnedChange}
           onOverlayChange={setSunOverlay}
           onClose={closeSunSheet}
         />

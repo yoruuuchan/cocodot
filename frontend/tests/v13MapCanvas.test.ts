@@ -8,12 +8,21 @@ import { MapSourceAttribution, mapAttributions } from '../src/components/MapCanv
 import {
   projectOverlayGeometry,
   resolveRoutePath,
+  SUN_LAYER_STYLES,
   sunOverlayFeatures,
   type MapViewport,
 } from '../src/components/MapCanvas/mapToolGeometry';
 import { resolvePlaceStatusDecoration } from '../src/components/MapCanvas/markerStyle';
 import { createTileLoader, validateMapTileTemplate } from '../src/components/MapCanvas/rasterTiles';
 import {
+  buildCalendarMonthGrid,
+  formatIsoDate,
+  parseIsoDate,
+  SunDatePicker,
+} from '../src/components/MapCanvas/SunDatePicker';
+import {
+  formatAzimuthCompass,
+  formatShortChineseDate,
   formatSunEvent,
   SUN_CLOCK_MAX,
   sunCalendarDay,
@@ -85,6 +94,37 @@ describe('sun compass controls and live geometry', () => {
     expect(sunShortcutMinute(winter, snapshot.times, 'sunrise')).toBeNull();
     expect(sunShortcutMinute(winter, snapshot.times, 'golden')).toBeNull();
     expect(sunShortcutMinute(winter, snapshot.times, 'sunset')).toBeNull();
+  });
+
+  it('formats sunrise/sunset compass bearings and uses thickened ray styles for readability', () => {
+    expect(formatAzimuthCompass(0)).toBe('正北 0°');
+    expect(formatAzimuthCompass(116.4)).toBe('东南 116°');
+    expect(formatAzimuthCompass(244.2)).toBe('西南 244°');
+    expect(formatAzimuthCompass(null)).toBe('无');
+    expect(SUN_LAYER_STYLES.sunrise.width).toBeGreaterThanOrEqual(2.2);
+    expect(SUN_LAYER_STYLES.sunset.width).toBeGreaterThanOrEqual(2.2);
+  });
+
+  it('builds a Monday-first Apple-style calendar grid and renders custom SunDatePicker without native input[type=date]', () => {
+    const grid = buildCalendarMonthGrid(2026, 12);
+    expect(grid.length === 35 || grid.length === 42).toBe(true);
+    expect(grid.filter((c) => c.inCurrentMonth)).toHaveLength(31);
+    expect(parseIsoDate('2026-06-21')).toEqual({ year: 2026, month: 6, day: 21 });
+    expect(formatIsoDate(2026, 6, 21)).toBe('2026-06-21');
+    expect(formatShortChineseDate('2026-12-21')).toContain('2026年12月21日');
+
+    const html = renderToStaticMarkup(
+      createElement(SunDatePicker, {
+        value: '2026-12-21',
+        expanded: true,
+        onExpandedChange: () => {},
+        onChange: () => {},
+      }),
+    );
+    expect(html).not.toContain('type="date"');
+    expect(html).toContain('2026年 12月');
+    expect(html).toContain('夏至');
+    expect(html).toContain('冬至');
   });
 });
 

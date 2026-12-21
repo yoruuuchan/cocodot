@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useId, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { AlertTriangle, Check, ChevronDown, Copy, ExternalLink, Eye, EyeOff, X } from 'lucide-react';
 import { GITHUB_REPO_URL, type MapConfig } from '../api/types';
 import {
@@ -15,6 +15,8 @@ import { resetAmapSdkCache } from '../local/amapSdk';
 import { GLASS_SPRING } from '../utils/glassOptics';
 import { openExternalUrl } from '../utils/nativeBridge';
 import { copyTextToClipboard } from '../utils/sharing';
+import { useDismissibleSheet } from './mobile/useDismissibleSheet';
+import '../styles/v14-apple-sheets.css';
 
 export const AMAP_PRIVACY_POLICY_URL = 'https://lbs.amap.com/pages/privacy/';
 
@@ -53,6 +55,13 @@ export function AmapKeyGuideModal({
   const closeTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const errorRef = useRef<HTMLParagraphElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const reduceMotion = useReducedMotion();
+  const dismiss = useDismissibleSheet({
+    enabled: open && isMobile,
+    onClose,
+    scrollRef,
+  });
   const titleId = useId();
   const guideId = useId();
   const advancedId = useId();
@@ -205,11 +214,12 @@ export function AmapKeyGuideModal({
     <AnimatePresence>
       {open && (
         <motion.div
-          className={`modal-scrim ${isMobile ? 'bottom' : 'center'}`}
+          className={`modal-scrim ${isMobile ? 'bottom v14-dismissible-scrim' : 'center'}`}
+          style={dismiss.scrimStyle}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.16 }}
+          transition={{ duration: reduceMotion ? 0.01 : 0.16 }}
           onClick={onClose}
         >
           <motion.section
@@ -217,26 +227,36 @@ export function AmapKeyGuideModal({
             aria-labelledby={titleId}
             role="dialog"
             aria-modal="true"
-            initial={isMobile ? { y: 48, opacity: 0 } : { scale: 0.96, opacity: 0 }}
+            style={dismiss.sheetStyle}
+            transformTemplate={isMobile ? dismiss.sheetTransformTemplate : undefined}
+            initial={
+              reduceMotion
+                ? { opacity: 0 }
+                : isMobile
+                  ? { y: 64, opacity: 0 }
+                  : { scale: 0.96, opacity: 0 }
+            }
             animate={isMobile ? { y: 0, opacity: 1 } : { scale: 1, opacity: 1 }}
-            exit={isMobile ? { y: 40, opacity: 0 } : { scale: 0.96, opacity: 0 }}
+            exit={
+              reduceMotion
+                ? { opacity: 0 }
+                : isMobile
+                  ? { y: 56, opacity: 0 }
+                  : { scale: 0.96, opacity: 0 }
+            }
             transition={GLASS_SPRING}
             onClick={(e) => e.stopPropagation()}
           >
             {isMobile && (
-              <motion.button
-                type="button"
-                className="am-key-grabber"
+              <button
+                className="am-key-grabber v14-sheet-grabber"
                 aria-label="收起高德地图设置"
-                onClick={onClose}
-                onPanEnd={(_, { offset }) => {
-                  if (offset.y > 32) onClose();
-                }}
+                {...dismiss.grabberProps}
               >
                 <span className="am-grabber-bar" aria-hidden="true" />
-              </motion.button>
+              </button>
             )}
-            <div className="settings-head am-key-head">
+            <div className="settings-head am-key-head v14-sheet-drag-header" {...dismiss.headerProps}>
               <h2 id={titleId} className="settings-title">高德地图设置</h2>
               <button
                 type="button"
@@ -249,7 +269,7 @@ export function AmapKeyGuideModal({
               </button>
             </div>
 
-            <div className="am-key-guide-scroll">
+            <div ref={scrollRef} className="am-key-guide-scroll">
               <div className="am-card am-key-panel">
                 <div className="am-key-active-banner">
                   <span className="am-key-active-left">

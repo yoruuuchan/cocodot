@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from 'react';
 import {
   AnimatePresence,
@@ -17,10 +18,10 @@ import {
   useMotionValueEvent,
   useReducedMotion,
   type AnimationPlaybackControls,
-  type MotionStyle,
 } from 'motion/react';
 import {
   Bus,
+  Car,
   Check,
   ChevronDown,
   ChevronRight,
@@ -28,11 +29,11 @@ import {
   Crosshair,
   ExternalLink,
   FileText,
+  Footprints,
   ImagePlus,
   IdCard,
   Link2,
   MapPin,
-  Navigation,
   Pencil,
   Pin,
   Plus,
@@ -80,6 +81,7 @@ import { GlassConfirmDialog } from './glass/GlassConfirmDialog';
 import { GlassMenu } from './glass/GlassMenu';
 import { TextMorph } from './glass/TextMorph';
 import { LiquidGlassLayer } from './glass/LiquidGlassLayer';
+import '../styles/v14-apple-home-detail.css';
 
 const LazyLocationShareSheet = lazy(() =>
   import('./LocationShareSheet').then((m) => ({ default: m.LocationShareSheet })),
@@ -144,7 +146,7 @@ const DETAIL_COLLAPSED_BOTTOM_MARGIN = 24;
 const DETAIL_COLLAPSED_HEIGHT = 64;
 const DETAIL_OPEN_SHEET_INSET = 8;
 const DETAIL_DOCK_TRAVEL = 84 - (DETAIL_COLLAPSED_BOTTOM_MARGIN - DETAIL_OPEN_SHEET_INSET);
-const DETAIL_OPAQUE_VIEWPORT_RATIO = 0.64;
+const DETAIL_OPAQUE_VIEWPORT_RATIO = 0.8;
 const DETAIL_MAP_CONTROLS_FADE_FRACTION = 0.3;
 
 export const initialMobileDetailVisualState: MobileDetailVisualState = {
@@ -251,10 +253,12 @@ export function PlaceDetailPanel({
   );
   const [sheetDragging, setSheetDragging] = useState(false);
   const [sheetSettling, setSheetSettling] = useState(false);
+  const [settledSnap, setSettledSnap] = useState<MobileSheetSnap>(mobileSnap);
   const [isPillGlass, setIsPillGlass] = useState(() => mobileSnap === 'collapsed');
   const [mobileScrolled, setMobileScrolled] = useState(false);
   // DIST-02: vertical name card preview target and its share menu trigger
   const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  const [basketMenuOpen, setBasketMenuOpen] = useState(false);
   const [nameCard, setNameCard] = useState<PlaceNameCardData | null>(null);
   const { pinnedIds, togglePin } = useUserProfile();
   const { prefs } = useAppPreferences();
@@ -275,6 +279,7 @@ export function PlaceDetailPanel({
   };
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const sheetRef = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const sheetDragRef = useRef<{
     pointerId: number;
@@ -300,6 +305,7 @@ export function PlaceDetailPanel({
     setStatusMenuOpen(false);
     setAccessMenuOpen(false);
     setShareMenuOpen(false);
+    setBasketMenuOpen(false);
     setVisitedPrompt(false);
     setConfirmDelete(false);
     setPendingDeleteImageId(null);
@@ -313,10 +319,17 @@ export function PlaceDetailPanel({
   }, [place?.id]);
 
   useEffect(() => {
+    if (!inBasket) {
+      setBasketMenuOpen(false);
+    }
+  }, [inBasket]);
+
+  useEffect(() => {
     if (mobileSnap === 'collapsed') {
       setStatusMenuOpen(false);
       setAccessMenuOpen(false);
       setShareMenuOpen(false);
+      setBasketMenuOpen(false);
       setMobileScrolled(false);
     }
   }, [mobileSnap]);
@@ -337,6 +350,23 @@ export function PlaceDetailPanel({
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [shareMenuOpen]);
+
+  useEffect(() => {
+    if (!basketMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('.v14-basket-menu-wrap')) return;
+      setBasketMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setBasketMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [basketMenuOpen]);
 
   const heights = useMemo(() => getDetailSnapHeights(viewportH), [viewportH]);
   const opaqueHeight = clamp(
@@ -362,6 +392,7 @@ export function PlaceDetailPanel({
     if (reduceMotion || (Math.abs(distance) < 0.25 && Math.abs(momentum) < 6)) {
       visualLift.jump(targetLift);
       setSheetSettling(false);
+      setSettledSnap(mobileSnap);
       return;
     }
 
@@ -376,15 +407,17 @@ export function PlaceDetailPanel({
       onComplete: () => {
         settleAnimation.current = null;
         setSheetSettling(false);
+        setSettledSnap(mobileSnap);
       },
     });
     settleAnimation.current = animation;
     return () => animation.stop();
-  }, [isMobile, sheetDragging, reduceMotion, targetLift, visualLift]);
+  }, [isMobile, sheetDragging, reduceMotion, mobileSnap, targetLift, visualLift]);
 
   const reportLift = useCallback(
     (lift: number) => {
       if (!isMobile) return;
+      sheetRef.current?.style.setProperty('--am-detail-lift', String(lift));
       const heightPx = getDetailPanelHeight(lift, collapsedLift);
       const fade = clamp((heightPx - heights.half) / mapControlsFadeDistance, 0, 1);
       setIsPillGlass((prev) => {
@@ -652,6 +685,68 @@ export function PlaceDetailPanel({
     if (acc === 'blocked') return <ShieldAlert size={13} strokeWidth={2} />;
     return <ShieldQuestion size={13} strokeWidth={2} />;
   };
+
+  const renderTravelModeIcon = () => {
+    if (prefs.defaultRouteMode === 'driving') {
+      return <Car size={16} strokeWidth={2.1} aria-hidden="true" />;
+    }
+    if (prefs.defaultRouteMode === 'walking') {
+      return <Footprints size={16} strokeWidth={2.1} aria-hidden="true" />;
+    }
+    return <Bus size={16} strokeWidth={2.1} aria-hidden="true" />;
+  };
+
+  const renderDetailSkeleton = (variant: 'mobile' | 'desktop') => (
+    <div
+      className={`v14-detail-skeleton${variant === 'desktop' ? ' is-desktop' : ''}`}
+      role="status"
+      aria-busy="true"
+      aria-label="正在载入地点详情"
+    >
+      <span className="v14-sr-only">正在载入地点详情…</span>
+      {variant === 'mobile' && (
+        <>
+          <div className="v14-skel-hero" aria-hidden="true">
+            <div className="v14-skel-block v14-skel-title" />
+            <div className="v14-skel-block v14-skel-subtitle" />
+            <div className="v14-skel-pills">
+              <div className="v14-skel-block v14-skel-pill w-lg" />
+              <div className="v14-skel-block v14-skel-pill w-sm" />
+            </div>
+          </div>
+
+          <div className="v14-skel-actions" aria-hidden="true">
+            <div className="v14-skel-block v14-skel-cta-primary" />
+            <div className="v14-skel-block v14-skel-cta-secondary" />
+            <div className="v14-skel-block v14-skel-cta-circle" />
+          </div>
+        </>
+      )}
+
+      <div className="v14-skel-photos" aria-hidden="true">
+        <div className="v14-skel-block v14-skel-photo-tile" />
+        <div className="v14-skel-block v14-skel-photo-tile is-peek" />
+      </div>
+
+      <div className="v14-skel-section" aria-hidden="true">
+        <div className="v14-skel-block v14-skel-sec-title" />
+        <div className="am-card v14-skel-card">
+          <div className="v14-skel-row">
+            <div className="v14-skel-block v14-skel-label" />
+            <div className="v14-skel-block v14-skel-line" />
+          </div>
+          <div className="v14-skel-row">
+            <div className="v14-skel-block v14-skel-label" />
+            <div className="v14-skel-block v14-skel-line is-short" />
+          </div>
+          <div className="v14-skel-row">
+            <div className="v14-skel-block v14-skel-label" />
+            <div className="v14-skel-block v14-skel-line" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 
   const fullBody = place ? (
     <>
@@ -940,10 +1035,7 @@ export function PlaceDetailPanel({
       </div>
     </>
   ) : (
-    <div className="detail-loading">
-      <span className="ya-breathe" />
-      <span>正在载入地点详情…</span>
-    </div>
+    renderDetailSkeleton('desktop')
   );
 
   // Quick status + access pills shared between desktop and mobile
@@ -1110,6 +1202,7 @@ export function PlaceDetailPanel({
           title="分享地点"
           onClick={(event) => {
             event.stopPropagation();
+            setBasketMenuOpen(false);
             setShareMenuOpen((open) => !open);
           }}
         >
@@ -1213,22 +1306,29 @@ export function PlaceDetailPanel({
 
     return (
       <>
-        <motion.aside
+        <aside
+          ref={sheetRef}
           className={`am-detail-sheet ${mobileSnap} ${isCollapsed ? 'is-collapsed' : ''} ${isPillGlass ? 'is-pill-glass' : ''} ${isMoving ? 'is-moving' : ''} ${isOpaque ? 'is-opaque' : ''}`}
           style={
             {
-              '--am-detail-lift': visualLift,
+              '--am-detail-lift': visualLift.get(),
               '--am-detail-collapsed-lift': collapsedLift,
               '--am-detail-collapsed-height': heights.collapsed,
               '--am-detail-half-height': heights.half,
               '--am-detail-opaque-height': opaqueHeight,
+              '--am-detail-max-height': heights.expanded,
+              '--am-detail-scroll-tail': settledSnap === 'half' ? heights.expanded - heights.half : 0,
               '--am-detail-dock-travel': DETAIL_DOCK_TRAVEL,
               '--am-detail-floating-inset': DETAIL_COLLAPSED_BOTTOM_MARGIN,
               '--am-detail-open-inset': DETAIL_OPEN_SHEET_INSET,
-            } as MotionStyle
+            } as CSSProperties
           }
           aria-label="地点详情"
         >
+          <div className="am-sheet-surface" aria-hidden="true">
+            <div className="am-sheet-frost" />
+            <div className="am-sheet-fill" />
+          </div>
           {/* 1:1 physical drag zone + sticky scrolled header / collapsed floating pill */}
           <div
             className={`am-detail-top ${mobileScrolled && !isPillGlass ? 'scrolled' : ''}`}
@@ -1292,6 +1392,7 @@ export function PlaceDetailPanel({
                       onClick={() => {
                         setAccessMenuOpen((v) => !v);
                         setStatusMenuOpen(false);
+                        setBasketMenuOpen(false);
                       }}
                     >
                       <span className="am-status-dot" aria-hidden="true" />
@@ -1312,6 +1413,7 @@ export function PlaceDetailPanel({
                       onClick={() => {
                         setStatusMenuOpen((v) => !v);
                         setAccessMenuOpen(false);
+                        setBasketMenuOpen(false);
                       }}
                     >
                       {place.status === 'visited' && (
@@ -1461,13 +1563,14 @@ export function PlaceDetailPanel({
                   )}
                 </AnimatePresence>
 
-                {/* Unified Action Bar: Primary Nav + Secondary Route + Pin */}
+                {/* Unified Fixed 3-Button Action Bar: Primary Nav + Secondary Basket/Menu + Pin */}
                 <div className="am-place-actions">
                   <button
                     type="button"
                     className="am-detail-primary-cta"
                     aria-label={`${NAV_APP_LABELS[prefs.navApp]}导航`}
                     onClick={() => {
+                      setBasketMenuOpen(false);
                       const navUrl = buildExternalNavUrl(prefs.navApp, place, prefs.defaultRouteMode);
                       if (navUrl) {
                         void openExternalUrl(navUrl).catch(() => {
@@ -1476,7 +1579,7 @@ export function PlaceDetailPanel({
                       }
                     }}
                   >
-                    <Navigation size={16} strokeWidth={2.2} aria-hidden="true" />
+                    {renderTravelModeIcon()}
                     <span>导航</span>
                     {distanceFromUser !== null && (
                       <span className="am-detail-cta-dist ya-mono">
@@ -1485,26 +1588,78 @@ export function PlaceDetailPanel({
                     )}
                   </button>
 
-                  <button
-                    type="button"
-                    className={`am-place-secondary-cta ${inBasket ? 'is-active' : ''}`}
-                    aria-label={inBasket ? '去规划路线' : '加入待规划'}
-                    onClick={() => (inBasket ? onOpenRoutes() : onToggleBasket(place.id))}
-                  >
-                    <Route size={16} strokeWidth={1.9} aria-hidden="true" />
-                    <span>{inBasket ? '去规划' : '加入待规划'}</span>
-                  </button>
-
-                  {inBasket && (
+                  <div className="v14-basket-menu-wrap">
                     <button
                       type="button"
-                      className="am-place-route-remove"
-                      aria-label="移出待规划"
-                      onClick={() => onToggleBasket(place.id)}
+                      className={`am-place-secondary-cta v14-basket-cta ${inBasket ? 'is-active' : ''}`}
+                      aria-label={inBasket ? '已在待规划，展开路线操作' : '加入待规划'}
+                      aria-haspopup={inBasket ? 'menu' : undefined}
+                      aria-expanded={inBasket ? basketMenuOpen : undefined}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setStatusMenuOpen(false);
+                        setAccessMenuOpen(false);
+                        setShareMenuOpen(false);
+                        if (inBasket) {
+                          glassHaptics.selection();
+                          setBasketMenuOpen((open) => !open);
+                        } else {
+                          glassHaptics.confirm();
+                          onToggleBasket(place.id);
+                        }
+                      }}
                     >
-                      移出
+                      {inBasket ? (
+                        <>
+                          <Check size={15} strokeWidth={2.3} aria-hidden="true" />
+                          <span>已在待规划</span>
+                          <ChevronDown
+                            size={13}
+                            strokeWidth={2.2}
+                            className={`v14-basket-cta-chevron${basketMenuOpen ? ' is-open' : ''}`}
+                            aria-hidden="true"
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <Route size={16} strokeWidth={1.9} aria-hidden="true" />
+                          <span>加入待规划</span>
+                        </>
+                      )}
                     </button>
-                  )}
+
+                    <GlassMenu
+                      open={basketMenuOpen && inBasket}
+                      className="am-popover-menu v14-basket-popover"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="am-popover-item"
+                        onClick={() => {
+                          setBasketMenuOpen(false);
+                          glassHaptics.selection();
+                          onOpenRoutes();
+                        }}
+                      >
+                        <Route size={15} strokeWidth={2} />
+                        <span>去规划路线</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="am-popover-item danger"
+                        onClick={() => {
+                          setBasketMenuOpen(false);
+                          glassHaptics.selection();
+                          onToggleBasket(place.id);
+                        }}
+                      >
+                        <Trash2 size={15} strokeWidth={2} />
+                        <span>移出待规划</span>
+                      </button>
+                    </GlassMenu>
+                  </div>
 
                   <button
                     type="button"
@@ -1513,6 +1668,7 @@ export function PlaceDetailPanel({
                     aria-pressed={isPinned}
                     title={isPinned ? '取消置顶' : '置顶'}
                     onClick={() => {
+                      setBasketMenuOpen(false);
                       const pinned = togglePin(place.id);
                       if (pinned) glassHaptics.snap();
                       else glassHaptics.selection();
@@ -1790,15 +1946,12 @@ export function PlaceDetailPanel({
                 </div>
               </div>
             ) : (
-              <div className="detail-loading">
-                <span className="ya-breathe" />
-                <span>正在载入地点详情…</span>
-              </div>
+              renderDetailSkeleton('mobile')
             )}
             </div>
           )}
 
-        </motion.aside>
+        </aside>
         {deleteModal}
         {nameCardSheet}
       </>

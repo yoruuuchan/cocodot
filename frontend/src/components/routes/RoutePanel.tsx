@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from 'react';
 import {
   animate,
@@ -17,7 +18,6 @@ import {
   useMotionValueEvent,
   useReducedMotion,
   type AnimationPlaybackControls,
-  type MotionStyle,
 } from 'motion/react';
 import NumberFlow from '@number-flow/react';
 import {
@@ -121,7 +121,7 @@ const ROUTE_COLLAPSED_BOTTOM_MARGIN = 24;
 const ROUTE_COLLAPSED_HEIGHT = 64;
 const ROUTE_OPEN_SHEET_INSET = 8;
 const ROUTE_DOCK_TRAVEL = 84 - (ROUTE_COLLAPSED_BOTTOM_MARGIN - ROUTE_OPEN_SHEET_INSET);
-const ROUTE_OPAQUE_VIEWPORT_RATIO = 0.64;
+const ROUTE_OPAQUE_VIEWPORT_RATIO = 0.8;
 const ROUTE_MAP_CONTROLS_FADE_FRACTION = 0.3;
 
 export const initialMobileRouteVisualState: MobileRouteVisualState = {
@@ -408,7 +408,9 @@ export function RoutePanel({
   );
   const [sheetDragging, setSheetDragging] = useState(false);
   const [sheetSettling, setSheetSettling] = useState(false);
+  const [settledSnap, setSettledSnap] = useState<MobileRouteSnap>(mobileSnap);
   const [isPillGlass, setIsPillGlass] = useState(() => mobileSnap === 'collapsed');
+  const sheetRef = useRef<HTMLElement | null>(null);
   const [mobileScrolled, setMobileScrolled] = useState(false);
 
   const planAbort = useRef<AbortController | null>(null);
@@ -506,6 +508,7 @@ export function RoutePanel({
     if (reduceMotion || (Math.abs(distance) < 0.25 && Math.abs(momentum) < 6)) {
       visualLift.jump(targetLift);
       setSheetSettling(false);
+      setSettledSnap(mobileSnap);
       return;
     }
 
@@ -520,15 +523,17 @@ export function RoutePanel({
       onComplete: () => {
         settleAnimation.current = null;
         setSheetSettling(false);
+        setSettledSnap(mobileSnap);
       },
     });
     settleAnimation.current = animation;
     return () => animation.stop();
-  }, [isMobile, sheetDragging, reduceMotion, targetLift, visualLift]);
+  }, [isMobile, sheetDragging, reduceMotion, mobileSnap, targetLift, visualLift]);
 
   const reportLift = useCallback(
     (lift: number) => {
       if (!isMobile) return;
+      sheetRef.current?.style.setProperty('--am-route-lift', String(lift));
       const heightPx = getRoutePanelHeight(lift, collapsedLift);
       const fade = clamp((heightPx - heights.half) / mapControlsFadeDistance, 0, 1);
       setIsPillGlass((prev) => {
@@ -2161,22 +2166,29 @@ export function RoutePanel({
   if (isMobile) {
     return (
       <>
-        <motion.aside
+        <aside
+          ref={sheetRef}
           className={`am-route-sheet ${isCollapsed ? 'is-collapsed' : ''} ${isMoving ? 'is-moving' : ''} ${isOpaque ? 'is-opaque' : ''} ${isPillGlass ? 'is-pill-glass' : ''}`}
           style={
             {
-              '--am-route-lift': visualLift,
+              '--am-route-lift': visualLift.get(),
               '--am-route-collapsed-lift': collapsedLift,
               '--am-route-collapsed-height': heights.collapsed,
               '--am-route-half-height': heights.half,
               '--am-route-opaque-height': opaqueHeight,
+              '--am-route-max-height': heights.expanded,
+              '--am-route-scroll-tail': settledSnap === 'half' ? heights.expanded - heights.half : 0,
               '--am-route-dock-travel': ROUTE_DOCK_TRAVEL,
               '--am-route-floating-inset': ROUTE_COLLAPSED_BOTTOM_MARGIN,
               '--am-route-open-inset': ROUTE_OPEN_SHEET_INSET,
-            } as MotionStyle
+            } as CSSProperties
           }
           aria-label={title}
         >
+          <div className="am-sheet-surface" aria-hidden="true">
+            <div className="am-sheet-frost" />
+            <div className="am-sheet-fill" />
+          </div>
           {/* Floating draggable top bar / collapsed glass pill */}
           <div
             className={`am-route-top ${mobileScrolled && !isPillGlass ? 'is-scrolled' : ''}`}
@@ -2301,7 +2313,7 @@ export function RoutePanel({
               )}
             </div>
           )}
-        </motion.aside>
+        </aside>
 
         {deleteConfirmModal}
 

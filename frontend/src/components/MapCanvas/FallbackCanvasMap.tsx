@@ -27,6 +27,7 @@ export interface MapCameraHandle {
   jumpTo?: (lng: number, lat: number, zoom: number) => void;
   easeZoomTo?: (lng: number, lat: number, zoom: number, durationMs?: number) => void;
   setCamera3d?: (options: MapCamera3dOptions) => void;
+  resetNorth?: () => void;
   zoomIn: () => void;
   zoomOut: () => void;
   fitPlaces: (places: PlaceSummary[]) => void;
@@ -37,6 +38,9 @@ export interface MapUserLocation {
   lng: number;
   lat: number;
   accuracy: number;
+  seq?: number;
+  /** When true, updates the blue dot and accuracy circle without moving the map camera. */
+  skipCamera?: boolean;
 }
 
 export interface MapRoutePoint {
@@ -72,6 +76,8 @@ export interface MapCameraState {
   zoom: number;
   pitch?: number;
   rotation?: number;
+  pitchDeg?: number;
+  rotationDeg?: number;
   supports3d?: boolean;
 }
 
@@ -83,6 +89,7 @@ export interface MapCanvasCommonProps extends MapToolLayerProps {
   pickMode: boolean;
   draftPin: { lng: number; lat: number } | null;
   userLocation: MapUserLocation | null;
+  suppressInitialPlacesFit?: boolean;
   routeOverlay?: MapRouteOverlay | null;
   distanceOverlay?: MapDistanceOverlay | null;
   theme: 'akari' | 'yoru';
@@ -95,6 +102,8 @@ export interface MapCanvasCommonProps extends MapToolLayerProps {
   onMapPick: (coord: CoordinateInput) => void;
   onScaleChange?: (label: string) => void;
   onCameraChange?: (camera: MapCameraState) => void;
+  /** Fires on genuine user pan/zoom gestures so pending startup auto-locate never steals the camera. */
+  onUserMapInteraction?: () => void;
 }
 
 // Web Mercator helpers (world width = 256 * 2^zoom)
@@ -269,6 +278,8 @@ export const FallbackCanvasMap = forwardRef<MapCameraHandle, MapCanvasCommonProp
       onClearSelection,
       onMapPick,
       onScaleChange,
+      onCameraChange,
+      onUserMapInteraction,
     },
     ref,
   ) {
@@ -410,6 +421,9 @@ export const FallbackCanvasMap = forwardRef<MapCameraHandle, MapCanvasCommonProp
             zoom: zoom ?? Math.max(prev.zoom, 13.3),
           }));
         },
+        resetNorth: () => {
+          // 2D fallback canvas is always north-up
+        },
         zoomIn: () => {
           setCamera((prev) => ({ ...prev, zoom: Math.min(18, prev.zoom + 1) }));
         },
@@ -428,10 +442,22 @@ export const FallbackCanvasMap = forwardRef<MapCameraHandle, MapCanvasCommonProp
       setCamera((previous) => ({ lng, lat, zoom: Math.max(previous.zoom, 16) }));
     }, [userLocation]);
 
-    // Notify parent of dynamic scale bar
+    // Notify parent of dynamic scale bar and camera pose
     useEffect(() => {
       onScaleChange?.(computeScaleLabel(camera.lat, camera.zoom));
-    }, [camera.lat, camera.zoom, onScaleChange]);
+      onCameraChange?.({
+        wgsLng: camera.lng,
+        wgsLat: camera.lat,
+        gcjLng: camera.lng,
+        gcjLat: camera.lat,
+        zoom: camera.zoom,
+        pitch: 0,
+        rotation: 0,
+        pitchDeg: 0,
+        rotationDeg: 0,
+        supports3d: false,
+      });
+    }, [camera.lng, camera.lat, camera.zoom, onScaleChange, onCameraChange]);
 
     // Render vector cartography on canvas
     useEffect(() => {
@@ -750,6 +776,7 @@ export const FallbackCanvasMap = forwardRef<MapCameraHandle, MapCanvasCommonProp
     // Wheel zoom centered at cursor
     const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
       e.preventDefault();
+      onUserMapInteraction?.();
       const rect = containerRef.current?.getBoundingClientRect();
       if (!rect) return;
       const sx = e.clientX - rect.left;

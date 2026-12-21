@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { Clipboard } from '@capacitor/clipboard';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import type { PermissionStatus, Position, PositionOptions } from '@capacitor/geolocation';
@@ -23,6 +23,25 @@ interface AospLocationPlugin {
   getCurrentPosition(options?: PositionOptions): Promise<AospPosition>;
 }
 
+export interface AppVersionInfo {
+  versionName: string;
+  versionCode: number;
+  flavor: Exclude<DistributionFlavor, 'web'>;
+}
+
+export interface ApkDownloadProgress {
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  phase: 'downloading' | 'verifying' | 'ready';
+}
+
+export interface ApkDownloadResult {
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+}
+
 interface CocoDotNativePlugin {
   saveImageToGallery(options: {
     base64: string;
@@ -30,6 +49,20 @@ interface CocoDotNativePlugin {
     mimeType: string;
   }): Promise<GallerySaveResult>;
   getDistributionFlavor(): Promise<{ flavor: Exclude<DistributionFlavor, 'web'> }>;
+  getAppVersionInfo(): Promise<AppVersionInfo>;
+  canRequestPackageInstalls(): Promise<{ granted: boolean }>;
+  openUnknownAppSourcesSettings(): Promise<{ opened: boolean }>;
+  downloadApk(options: {
+    url: string;
+    fileName?: string;
+    sha256?: string;
+  }): Promise<ApkDownloadResult>;
+  cancelApkDownload(): Promise<{ cancelled: boolean }>;
+  installApk(options: { fileName: string }): Promise<{ launched: boolean }>;
+  addListener(
+    eventName: 'apkDownloadProgress',
+    listenerFunc: (progress: ApkDownloadProgress) => void,
+  ): Promise<PluginListenerHandle>;
   openAppSettings(): Promise<{ opened: boolean }>;
   openLocationSettings(): Promise<{ opened: boolean }>;
   openExternalUrl(options: { url: string }): Promise<void>;
@@ -336,4 +369,84 @@ export async function openExternalUrl(url: string): Promise<void> {
   if (typeof window !== 'undefined') {
     window.open(safeUrl, '_blank', 'noopener,noreferrer');
   }
+}
+
+export function isAndroidNativeApp(): boolean {
+  return isNativeApp() && Capacitor.getPlatform() === 'android';
+}
+
+export async function getNativeAppVersionInfo(): Promise<AppVersionInfo | null> {
+  if (!isAndroidNativeApp()) return null;
+  try {
+    const info = await CocoDotNative.getAppVersionInfo();
+    if (
+      typeof info?.versionName === 'string' &&
+      typeof info?.versionCode === 'number' &&
+      Number.isFinite(info.versionCode)
+    ) {
+      return info;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function canRequestPackageInstalls(): Promise<boolean> {
+  if (!isAndroidNativeApp()) return false;
+  try {
+    const { granted } = await CocoDotNative.canRequestPackageInstalls();
+    return Boolean(granted);
+  } catch {
+    return false;
+  }
+}
+
+export async function openUnknownAppSourcesSettings(): Promise<boolean> {
+  if (!isAndroidNativeApp()) return false;
+  try {
+    const { opened } = await CocoDotNative.openUnknownAppSourcesSettings();
+    return Boolean(opened);
+  } catch {
+    return false;
+  }
+}
+
+export async function downloadNativeApk(
+  options: { url: string; fileName?: string; sha256?: string },
+  onProgress?: (progress: ApkDownloadProgress) => void,
+): Promise<ApkDownloadResult> {
+  if (!isAndroidNativeApp()) {
+    throw new Error('当前平台不支持应用内下载安装包');
+  }
+  let listener: PluginListenerHandle | null = null;
+  if (onProgress) {
+    try {
+      listener = await CocoDotNative.addListener('apkDownloadProgress', onProgress);
+    } catch {
+      listener = null;
+    }
+  }
+  try {
+    return await CocoDotNative.downloadApk(options);
+  } finally {
+    if (listener) {
+      await listener.remove().catch(() => {});
+    }
+  }
+}
+
+export async function cancelNativeApkDownload(): Promise<void> {
+  if (!isAndroidNativeApp()) return;
+  try {
+    await CocoDotNative.cancelApkDownload();
+  } catch {
+    // Ignore cancellation failures when no download is active.
+  }
+}
+
+export async function installNativeApk(fileName: string): Promise<boolean> {
+  if (!isAndroidNativeApp()) return false;
+  const { launched } = await CocoDotNative.installApk({ fileName });
+  return Boolean(launched);
 }

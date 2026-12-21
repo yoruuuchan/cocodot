@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -52,11 +53,14 @@ import { localExtractAndParseLink } from '../local/localStore';
 import { sanitizeExternalUrl } from '../local/urlSafety';
 import { formatCoordPair, formatDistance, wgs84ToGcj02Display } from '../utils/format';
 import { glassHaptics } from '../utils/glassHaptics';
+import { GLASS_SPRING } from '../utils/glassOptics';
 import { GlassConfirmDialog } from './glass/GlassConfirmDialog';
 import { supportsChromiumBackdropSvg } from './glass/liquidGlassOptics';
 import type { MobileAddDraftPrefill } from './mobile/MobileAddPlaceSheet';
+import { useDismissibleSheet } from './mobile/useDismissibleSheet';
 import '../styles/v13-intake.css';
 import '../styles/v13-citywalk.css';
+import '../styles/v14-apple-sheets.css';
 
 export const PRESET_SCENE_TAGS = [
   '雨天',
@@ -783,6 +787,12 @@ export function PlaceFormSheet({
   const [deleting, setDeleting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const reduceMotion = useReducedMotion();
+  const dismiss = useDismissibleSheet({
+    enabled: isMobile && !pickMode && !deleting,
+    onClose,
+    scrollRef: scrollContainerRef,
+  });
 
   // Cleanup preview blob: URLs via live ref on unmount (CD-24)
   useEffect(() => {
@@ -1469,8 +1479,14 @@ export function PlaceFormSheet({
   const saveDisabled = saving || confirmDelete || Boolean(savedPlaceId) || Boolean(mergingTargetId);
   const mobileHeader = isMobile && (
     <>
-      <div className="am-grabber-bar am-form-grabber" aria-hidden="true" />
-      <div className="am-form-mobile-head">
+      <button
+        className="v14-sheet-grabber am-form-grabber"
+        aria-label={mode === 'create' ? '收起添加地点' : '收起编辑地点'}
+        {...dismiss.grabberProps}
+      >
+        <span className="am-grabber-bar" aria-hidden="true" />
+      </button>
+      <div className="am-form-mobile-head v14-sheet-drag-header" {...dismiss.headerProps}>
         <button
           type="button"
           className="am-circle-close"
@@ -1495,11 +1511,8 @@ export function PlaceFormSheet({
     </>
   );
 
-  return (
-    <aside
-      className={`form-panel ${isMobile ? 'mobile' : 'desktop'}`}
-      aria-label={mode === 'create' ? '添加地点' : '编辑地点'}
-    >
+  const formInner = (
+    <>
       <form className={`form-body${hasFadingHeader ? ' has-fading-header' : ''}`} onSubmit={handleSubmit}>
         {isMobile ? (
           hasFadingHeader ? (
@@ -1533,8 +1546,8 @@ export function PlaceFormSheet({
                 <ListChecks size={17} strokeWidth={2} />
               </span>
               <span className="v13-cw-entry-copy">
-                <span className="v13-cw-entry-title">整篇攻略批量拆店</span>
-                <span className="v13-cw-entry-sub">粘贴小红书或豆包探店清单，高德校对后一次入库</span>
+                <span className="v13-cw-entry-title">整篇攻略批量拆店 · 地点清单</span>
+                <span className="v13-cw-entry-sub">导入 AI 整理的地点，或继续核对待确认清单</span>
               </span>
             </button>
           )}
@@ -2524,6 +2537,34 @@ export function PlaceFormSheet({
           onCancel={() => setConfirmDelete(false)}
         />
       )}
+    </>
+  );
+
+  if (isMobile) {
+    return (
+      <motion.div
+        className="form-panel mobile v14-apple-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label={mode === 'create' ? '添加地点' : '编辑地点'}
+        style={dismiss.sheetStyle}
+        transformTemplate={dismiss.sheetTransformTemplate}
+        initial={reduceMotion ? { opacity: 0 } : { y: 64, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        exit={reduceMotion ? { opacity: 0 } : { y: 56, opacity: 0 }}
+        transition={GLASS_SPRING}
+      >
+        {formInner}
+      </motion.div>
+    );
+  }
+
+  return (
+    <aside
+      className="form-panel desktop"
+      aria-label={mode === 'create' ? '添加地点' : '编辑地点'}
+    >
+      {formInner}
     </aside>
   );
 }

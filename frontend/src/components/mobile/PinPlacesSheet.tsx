@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Check, Pin, Plus, Search, X } from 'lucide-react';
+import { Check, MapPin, Pin, Plus, Search, X } from 'lucide-react';
 import type { PlaceSummary } from '../../api/types';
 import { GLASS_SPRING } from '../../utils/glassOptics';
+import { AppleEmptyState } from '../AppleEmptyState';
 import { CategoryBadge } from '../CategoryBadge';
+import { useDismissibleSheet } from './useDismissibleSheet';
+import '../../styles/v14-apple-sheets.css';
 
 interface PinPlacesSheetProps {
   open: boolean;
@@ -27,6 +30,12 @@ export function PinPlacesSheet({
   const [query, setQuery] = useState('');
   const [initialPinnedSnapshot, setInitialPinnedSnapshot] = useState<Set<string>>(new Set());
   const reduceMotion = useReducedMotion();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const dismiss = useDismissibleSheet({
+    enabled: open,
+    onClose,
+    scrollRef,
+  });
 
   useEffect(() => {
     if (open) {
@@ -87,7 +96,8 @@ export function PinPlacesSheet({
     <AnimatePresence>
       {open && (
         <motion.div
-          className="modal-scrim bottom am-pin-sheet-scrim"
+          className="modal-scrim bottom am-pin-sheet-scrim v14-dismissible-scrim"
+          style={dismiss.scrimStyle}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -96,16 +106,26 @@ export function PinPlacesSheet({
         >
           <motion.section
             className="am-add-sheet am-sheet-full am-pin-sheet"
+            role="dialog"
+            aria-modal="true"
             aria-label="添加置顶"
+            style={dismiss.sheetStyle}
+            transformTemplate={dismiss.sheetTransformTemplate}
             initial={reduceMotion ? { opacity: 0 } : { y: 64, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             exit={reduceMotion ? { opacity: 0 } : { y: 56, opacity: 0 }}
             transition={GLASS_SPRING}
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="am-grabber-bar am-pin-sheet-grabber" aria-hidden="true" />
+            <button
+              className="v14-sheet-grabber am-pin-sheet-grabber"
+              aria-label="收起添加置顶"
+              {...dismiss.grabberProps}
+            >
+              <span className="am-grabber-bar" aria-hidden="true" />
+            </button>
 
-            <div className="am-pin-sheet-head">
+            <div className="am-pin-sheet-head v14-sheet-drag-header" {...dismiss.headerProps}>
               <span className="am-pin-head-spacer" aria-hidden="true" />
               <h3>添加置顶</h3>
               <button
@@ -142,7 +162,7 @@ export function PinPlacesSheet({
               </div>
             </div>
 
-            <div className="am-add-scroll">
+            <div ref={scrollRef} className="am-add-scroll">
               {(query.trim() || (places.length > 0 && unpinnedCount === 0)) && (
                 <div className="am-pin-section-head">
                   {query.trim() ? (
@@ -154,23 +174,30 @@ export function PinPlacesSheet({
               )}
 
               {places.length === 0 ? (
-                <div className="am-card am-empty-card">
-                  <p>暂无收藏地点</p>
-                  <button
-                    type="button"
-                    className="am-pin-empty-cta"
-                    onClick={() => {
+                <div className="am-card">
+                  <AppleEmptyState
+                    icon={<MapPin size={40} strokeWidth={1.45} />}
+                    title="暂无收藏地点"
+                    description="先收藏常去或重点关注的地点，即可在这里一键置顶。"
+                    actionLabel="添加地点"
+                    actionIcon={<Plus size={15} strokeWidth={2.3} />}
+                    actionVariant="pill"
+                    onAction={() => {
                       onClose();
                       onOpenAddNewPlace();
                     }}
-                  >
-                    <Plus size={15} strokeWidth={2.3} />
-                    <span>添加地点</span>
-                  </button>
+                  />
                 </div>
               ) : filteredPlaces.length === 0 ? (
-                <div className="am-card am-empty-card">
-                  <p>无匹配地点</p>
+                <div className="am-card">
+                  <AppleEmptyState
+                    icon={<Search size={40} strokeWidth={1.45} />}
+                    title="未找到匹配的地点"
+                    description="试试换个关键词，或清空搜索查看全部收藏。"
+                    actionLabel="清空搜索"
+                    actionVariant="secondary"
+                    onAction={() => setQuery('')}
+                  />
                 </div>
               ) : (
                 <div className="am-card am-grouped-list">

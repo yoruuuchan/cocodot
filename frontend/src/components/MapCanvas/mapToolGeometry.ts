@@ -86,8 +86,8 @@ export function resolveRoutePath(
 export const SUN_LAYER_STYLES = {
   sector: { color: '#edb45a', opacity: 0.17, width: 0 },
   arc: { color: '#e4a84a', opacity: 0.72, width: 1.5 },
-  sunrise: { color: '#eda449', opacity: 0.86, width: 1.6 },
-  sunset: { color: '#cb766a', opacity: 0.85, width: 1.6 },
+  sunrise: { color: '#f0942e', opacity: 0.94, width: 2.4 },
+  sunset: { color: '#e25c53', opacity: 0.94, width: 2.4 },
   sun: { color: '#f1b83e', opacity: 0.96, width: 3 },
   shadow: { color: '#5875ba', opacity: 0.84, width: 2.5 },
   anchor: { color: '#e4a84a', opacity: 1, width: 4 },

@@ -20,7 +20,9 @@ import { glassHaptics } from '../utils/glassHaptics';
 import { GLASS_SPRING } from '../utils/glassOptics';
 import { getPreciseLocation } from '../utils/location';
 import { PRESET_SCENE_TAGS } from './PlaceFormSheet';
+import { useDismissibleSheet } from './mobile/useDismissibleSheet';
 import '../styles/v13-intake.css';
+import '../styles/v14-apple-sheets.css';
 
 export function mergeFilterTags(
   libraryTags: readonly string[],
@@ -114,6 +116,12 @@ export function FilterPopover({
   const [locationError, setLocationError] = useState('');
   const attempt = useRef(0);
   const latest = useRef(value);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const dismiss = useDismissibleSheet({
+    enabled: isMobile,
+    onClose,
+    scrollRef,
+  });
   latest.current = value;
   useEffect(() => () => { attempt.current += 1; }, []);
 
@@ -164,7 +172,8 @@ export function FilterPopover({
     const hasRegionOrCollection = collections.length > 0 || cities.length > 0 || districts.length > 0;
     return (
       <motion.div
-        className="modal-scrim bottom"
+        className="modal-scrim bottom v14-dismissible-scrim"
+        style={dismiss.scrimStyle}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
@@ -176,14 +185,22 @@ export function FilterPopover({
           role="dialog"
           aria-modal="true"
           aria-label="筛选收藏"
+          style={dismiss.sheetStyle}
+          transformTemplate={dismiss.sheetTransformTemplate}
           initial={reduceMotion ? { opacity: 0 } : { y: 64, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           exit={reduceMotion ? { opacity: 0 } : { y: 56, opacity: 0 }}
           transition={GLASS_SPRING}
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="am-full-sheet-head">
-            <div className="am-grabber-bar" onClick={onClose} aria-hidden="true" />
+          <div className="am-full-sheet-head v14-sheet-drag-header" {...dismiss.headerProps}>
+            <button
+              className="v14-sheet-grabber"
+              aria-label="收起筛选收藏"
+              {...dismiss.grabberProps}
+            >
+              <span className="am-grabber-bar" aria-hidden="true" />
+            </button>
             <div className="am-subview-header">
               <h2>筛选收藏</h2>
               <div className="am-head-right-group">
@@ -205,7 +222,7 @@ export function FilterPopover({
             </div>
           </div>
 
-          <div className="am-full-sheet-scroll">
+          <div ref={scrollRef} className="am-full-sheet-scroll">
             {/* Group 1: Status & Access */}
             <div className="am-filter-section-wrap">
               <div className="am-card am-filter-card">

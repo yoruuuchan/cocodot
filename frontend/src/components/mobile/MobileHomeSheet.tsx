@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
+  AnimatePresence,
   animate,
+  motion,
   useMotionValue,
   useMotionValueEvent,
   useReducedMotion,
@@ -11,6 +13,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Compass,
   Copy,
   FolderOpen,
@@ -23,9 +26,9 @@ import {
   Pin,
   PinOff,
   Plus,
-  RefreshCw,
   Route,
   Search,
+  Settings,
   Share,
   SlidersHorizontal,
   SquarePlus,
@@ -34,7 +37,6 @@ import {
 } from 'lucide-react';
 import {
   APP_VERSION,
-  GITHUB_RELEASES_API,
   GITHUB_REPO_URL,
   PLACE_STATUS_LABELS,
   type Basket,
@@ -59,9 +61,15 @@ import { createScrollBand, type ScrollBand } from '../liquid-glass/scroll-band';
 import { EditablePlacesList } from './EditablePlacesList';
 import { PinPlacesSheet } from './PinPlacesSheet';
 import { RouteCardContextMenu, type RouteCardMenuTarget } from './RouteCardContextMenu';
+import {
+  SwipeablePlaceRow,
+  resolveMutualExclusionOpenId,
+  type SwipePlaceAction,
+} from './SwipeablePlaceRow';
 import { requestFpvGyroPermission } from '../MapCanvas/DroneHudOverlay';
 import { preloadEarthDiveBundle } from '../MapCanvas/MapStage';
 import '../../styles/v13-cards-polish.css';
+import '../../styles/v14-apple-home-detail.css';
 
 export type MobileHomeSnap = 'collapsed' | 'half' | 'expanded';
 export interface MobileHomeVisualState {
@@ -70,7 +78,24 @@ export interface MobileHomeVisualState {
   mapControlsOpacity: number;
 }
 
-type HomeSubview = 'home' | 'places' | 'places-pinned' | 'places-saved' | 'recents' | 'routes';
+export type HomeSubview = 'home' | 'places' | 'places-pinned' | 'places-saved' | 'recents' | 'routes';
+
+const HOME_SUBVIEW_DEPTH: Record<HomeSubview, number> = {
+  home: 0,
+  places: 1,
+  recents: 1,
+  routes: 1,
+  'places-pinned': 2,
+  'places-saved': 2,
+};
+
+const HOME_SUBVIEW_TITLES: Record<Exclude<HomeSubview, 'home'>, string> = {
+  places: '地点',
+  'places-pinned': '已置顶',
+  'places-saved': '已存地点',
+  recents: '最近查看',
+  routes: '路线',
+};
 
 interface MobileHomeSheetProps {
   hidden?: boolean;
@@ -108,22 +133,14 @@ interface MobileHomeSheetProps {
   onShareMyLocationImage: () => Promise<void>;
   onCopyMyLocationName: () => Promise<boolean>;
   onOpenFeedback: () => void;
+  onCheckUpdate?: () => void;
+  checkingUpdate?: boolean;
   onToast: (message: string, tone?: 'ok' | 'info' | 'error') => void;
   onActivateDroneHud?: () => void;
   onVisualStateChange?: (state: MobileHomeVisualState) => void;
   onSettledHeightChange?: (height: number) => void;
   registerBackHandler?: (handler: (() => boolean) | null) => void;
-}
-
-function compareSemver(a: string, b: string): number {
-  const pa = a.replace(/^v/i, '').split('-')[0].split('.').map((n) => Number.parseInt(n, 10) || 0);
-  const pb = b.replace(/^v/i, '').split('-')[0].split('.').map((n) => Number.parseInt(n, 10) || 0);
-  const len = Math.max(pa.length, pb.length, 3);
-  for (let i = 0; i < len; i += 1) {
-    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (diff !== 0) return diff;
-  }
-  return 0;
+  initialSubview?: HomeSubview;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -134,7 +151,7 @@ const COLLAPSED_BOTTOM_MARGIN = 24;
 const COLLAPSED_HEIGHT = 60;
 const OPEN_SHEET_INSET = 8;
 const DOCK_TRAVEL = 84 - (COLLAPSED_BOTTOM_MARGIN - OPEN_SHEET_INSET);
-const OPAQUE_VIEWPORT_RATIO = 0.64;
+const OPAQUE_VIEWPORT_RATIO = 0.8;
 const MAP_CONTROLS_FADE_FRACTION = 0.3;
 
 export const initialMobileHomeVisualState: MobileHomeVisualState = {
@@ -203,8 +220,13 @@ export function MobileHomeSheet({
   onVisualStateChange,
   onSettledHeightChange,
   registerBackHandler,
+  initialSubview = 'home',
 }: MobileHomeSheetProps) {
-  const [subview, setSubview] = useState<HomeSubview>('home');
+  const [subview, setSubview] = useState<HomeSubview>(initialSubview);
+  const [subviewDir, setSubviewDir] = useState<1 | -1 | 0>(0);
+  const [openSwipeRowId, setOpenSwipeRowId] = useState<string | null>(null);
+  const openSwipeRowIdRef = useRef<string | null>(null);
+  openSwipeRowIdRef.current = openSwipeRowId;
   const {
     pinnedIds,
     savedOrderIds,
@@ -238,7 +260,6 @@ export function MobileHomeSheet({
   const [shareLocBusy, setShareLocBusy] = useState<'image' | 'copy' | null>(null);
   const [shareLocCopied, setShareLocCopied] = useState(false);
   const [importingDemo, setImportingDemo] = useState(false);
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const shareLocCopiedTimerRef = useRef<number | null>(null);
   const versionTapsRef = useRef<{ count: number; lastTap: number }>({ count: 0, lastTap: 0 });
   const dragRef = useRef<{
@@ -263,8 +284,10 @@ export function MobileHomeSheet({
 
   useEffect(() => {
     if (snap === 'collapsed') {
+      setSubviewDir(0);
       setSubview('home');
       setOpenMenuId(null);
+      setOpenSwipeRowId(null);
       setRouteMenu(null);
       setShareLocMenuOpen(false);
       setEditingSubview(null);
@@ -272,12 +295,15 @@ export function MobileHomeSheet({
       setSelectedEditIds(new Set());
       setPinSheetOpen(false);
       setPendingDelete(null);
+      sheetRef.current?.style.setProperty('--v14-subview-collapse', '0');
     }
   }, [snap]);
 
   useEffect(() => {
     setRouteMenu(null);
     setShareLocMenuOpen(false);
+    setOpenSwipeRowId(null);
+    sheetRef.current?.style.setProperty('--v14-subview-collapse', '0');
     if (editingSubview && editingSubview !== subview) {
       setEditingSubview(null);
       setMultiSelectMode(false);
@@ -300,6 +326,22 @@ export function MobileHomeSheet({
     document.addEventListener('pointerdown', onDocPointer);
     return () => document.removeEventListener('pointerdown', onDocPointer);
   }, [openMenuId, shareLocMenuOpen]);
+
+  useEffect(() => {
+    if (!openSwipeRowId) return;
+    const onDocPointer = (e: PointerEvent) => {
+      if (!(e.target instanceof Element)) {
+        setOpenSwipeRowId(null);
+        return;
+      }
+      const row = e.target.closest('.v14-swipe-row');
+      if (!row || row.getAttribute('data-swipe-row-id') !== openSwipeRowId) {
+        setOpenSwipeRowId(null);
+      }
+    };
+    document.addEventListener('pointerdown', onDocPointer);
+    return () => document.removeEventListener('pointerdown', onDocPointer);
+  }, [openSwipeRowId]);
 
   useEffect(() => {
     return () => {
@@ -411,13 +453,47 @@ export function MobileHomeSheet({
   }, [getBand]);
   const handleScroll = useCallback(() => {
     const next = scrollRef.current?.scrollTop ?? 0;
-    const crossed = next <= 2 !== scrollTopRef.current <= 2;
+    const prev = scrollTopRef.current;
+    const crossed = next <= 2 !== prev <= 2;
     scrollTopRef.current = next;
+    if (openSwipeRowIdRef.current !== null && Math.abs(next - prev) > 2) {
+      setOpenSwipeRowId(null);
+    }
+    if (subviewRef.current !== 'home') {
+      const collapse = clamp(next / 42, 0, 1);
+      sheetRef.current?.style.setProperty('--v14-subview-collapse', String(collapse));
+    }
     // The glass leaves the map's canvas for the list's band (or comes back) once, on the crossing:
     // neither may be drawn with the other's backdrop.
     if (crossed) notifyGlassBackdropChanged({ sceneChanged: false });
     // From here on the glass reads the band where it scrolls to: draw again from what it has.
     wakeGlassRedraw();
+  }, []);
+
+  const navigateSubview = useCallback((next: HomeSubview, silent = false) => {
+    const current = subviewRef.current;
+    if (current === next) return;
+    const delta = HOME_SUBVIEW_DEPTH[next] - HOME_SUBVIEW_DEPTH[current];
+    setSubviewDir(silent ? 0 : delta > 0 ? 1 : delta < 0 ? -1 : 0);
+    setOpenMenuId(null);
+    setOpenSwipeRowId(null);
+    setRouteMenu(null);
+    setShareLocMenuOpen(false);
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+    scrollTopRef.current = 0;
+    sheetRef.current?.style.setProperty('--v14-subview-collapse', '0');
+    setSubview(next);
+  }, []);
+
+  const handleSwipeRowOpenChange = useCallback((rowId: string, open: boolean) => {
+    setOpenSwipeRowId((prev) => resolveMutualExclusionOpenId(prev, rowId, open));
+    if (open) {
+      setOpenMenuId(null);
+      setRouteMenu(null);
+      setShareLocMenuOpen(false);
+    }
   }, []);
 
   useEffect(() => () => backdropRefresh.cancel(), [backdropRefresh]);
@@ -871,6 +947,7 @@ export function MobileHomeSheet({
     if (e.target instanceof Element && e.target.closest('button, input, a')) return;
     backdropRefresh.cancel();
     setRouteMenu(null);
+    setOpenSwipeRowId(null);
     settleAnimation.current?.stop();
     const startLift = visualLift.get();
     const startHeight = getPanelHeight(startLift, collapsedLift);
@@ -1003,32 +1080,6 @@ export function MobileHomeSheet({
     }
   };
 
-  const handleCheckUpdate = async () => {
-    if (checkingUpdate) return;
-    setCheckingUpdate(true);
-    try {
-      const response = await fetch(GITHUB_RELEASES_API, {
-        headers: { Accept: 'application/vnd.github+json' },
-      });
-      if (response.status === 404) {
-        onToast(`当前已是最新版本 v${APP_VERSION}（暂未发布新 Release）`, 'info');
-        return;
-      }
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = (await response.json()) as { tag_name?: string; html_url?: string };
-      const latest = (data.tag_name || '').replace(/^v/i, '');
-      if (!latest || compareSemver(latest, APP_VERSION) <= 0) {
-        onToast(`当前已是最新版本 v${APP_VERSION}`, 'ok');
-      } else {
-        onToast(`发现新版本 v${latest}，可前往 GitHub Releases 更新`, 'info');
-      }
-    } catch {
-      onToast(`检查更新失败，当前版本 v${APP_VERSION}`, 'error');
-    } finally {
-      setCheckingUpdate(false);
-    }
-  };
-
   const handleVersionTap = () => {
     const now = Date.now();
     const tracker = versionTapsRef.current;
@@ -1057,11 +1108,63 @@ export function MobileHomeSheet({
       }
       // Trigger iOS DeviceOrientation permission inside the user tap gesture before entering FPV mode.
       void requestFpvGyroPermission();
-      setSubview('home');
+      navigateSubview('home', true);
       onSnapChange('collapsed');
       onActivateDroneHud?.();
     }
   };
+
+  const renderUnavailableCard = ({
+    icon,
+    title,
+    description,
+    compact = false,
+    primaryAction,
+    secondaryAction,
+  }: {
+    icon: ReactNode;
+    title: string;
+    description: string;
+    compact?: boolean;
+    primaryAction?: { label: string; onClick: () => void };
+    secondaryAction?: { label: string; onClick: () => void };
+  }) => (
+    <div className={`am-card v14-empty-state${compact ? ' is-compact' : ''}`}>
+      <span className="v14-empty-icon" aria-hidden="true">
+        {icon}
+      </span>
+      <h3 className="v14-empty-title">{title}</h3>
+      <p className="v14-empty-desc">{description}</p>
+      {(primaryAction || secondaryAction) && (
+        <div className="v14-empty-actions">
+          {primaryAction && (
+            <button
+              type="button"
+              className="v14-empty-cta"
+              onClick={() => {
+                glassHaptics.selection();
+                primaryAction.onClick();
+              }}
+            >
+              {primaryAction.label}
+            </button>
+          )}
+          {secondaryAction && (
+            <button
+              type="button"
+              className="v14-empty-cta is-secondary"
+              onClick={() => {
+                glassHaptics.selection();
+                secondaryAction.onClick();
+              }}
+            >
+              {secondaryAction.label}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
 
   const renderPlaceRow = (
     item: {
@@ -1078,13 +1181,62 @@ export function MobileHomeSheet({
     const inBasket = basketIds.has(item.placeId);
     const isPinned = pinnedIds.includes(item.placeId);
     const menuOpen = openMenuId === item.menuKey;
+    const handleTogglePinAction = () => {
+      const pinned = togglePin(item.placeId);
+      if (pinned) glassHaptics.snap();
+      else glassHaptics.selection();
+      onToast(pinned ? `已置顶「${item.name}」` : `已取消置顶「${item.name}」`, 'ok');
+    };
+    const swipeActions: SwipePlaceAction[] = [
+      {
+        id: 'pin',
+        label: isPinned ? '取消置顶' : '置顶',
+        ariaLabel: isPinned ? `取消置顶：${item.name}` : `置顶：${item.name}`,
+        tone: 'orange',
+        icon: isPinned ? <PinOff size={17} strokeWidth={2.1} /> : <Pin size={17} strokeWidth={2.1} />,
+        onAction: handleTogglePinAction,
+      },
+      {
+        id: 'basket',
+        label: inBasket ? '移出' : '待规划',
+        ariaLabel: inBasket ? `移出待规划：${item.name}` : `加入待规划：${item.name}`,
+        tone: 'blue',
+        icon: inBasket ? <Check size={17} strokeWidth={2.3} /> : <Plus size={17} strokeWidth={2.3} />,
+        onAction: () => {
+          glassHaptics.selection();
+          onToggleBasket(item.placeId);
+        },
+      },
+    ];
+    if (item.removableRecentId) {
+      const recentId = item.removableRecentId;
+      swipeActions.push({
+        id: 'remove-recent',
+        label: '移除',
+        ariaLabel: `移除最近查看：${item.name}`,
+        tone: 'red',
+        icon: <Trash2 size={17} strokeWidth={2.1} />,
+        onAction: () => {
+          glassHaptics.selection();
+          onRemoveRecent(recentId);
+        },
+      });
+    }
+
     return (
-      <div key={item.menuKey} className="am-list-row-wrap">
+      <SwipeablePlaceRow
+        key={item.menuKey}
+        rowId={item.menuKey}
+        isOpen={openSwipeRowId === item.menuKey}
+        onOpenChange={handleSwipeRowOpenChange}
+        actions={swipeActions}
+      >
         <button
           type="button"
           className="am-list-row"
           onClick={() => {
             setOpenMenuId(null);
+            setOpenSwipeRowId(null);
             onSelectPlace(item.placeId);
           }}
         >
@@ -1109,6 +1261,7 @@ export function MobileHomeSheet({
             aria-expanded={menuOpen}
             onClick={(e) => {
               e.stopPropagation();
+              setOpenSwipeRowId(null);
               setOpenMenuId(menuOpen ? null : item.menuKey);
             }}
           >
@@ -1121,10 +1274,7 @@ export function MobileHomeSheet({
               className="am-popover-item"
               onClick={() => {
                 setOpenMenuId(null);
-                const pinned = togglePin(item.placeId);
-                if (pinned) glassHaptics.snap();
-                else glassHaptics.selection();
-                onToast(pinned ? `已置顶「${item.name}」` : `已取消置顶「${item.name}」`, 'ok');
+                handleTogglePinAction();
               }}
             >
               <Pin size={15} strokeWidth={2} />
@@ -1167,7 +1317,7 @@ export function MobileHomeSheet({
             )}
           </GlassMenu>
         </div>
-      </div>
+      </SwipeablePlaceRow>
     );
   };
 
@@ -1180,6 +1330,10 @@ export function MobileHomeSheet({
     }
     if (pinSheetOpen) {
       setPinSheetOpen(false);
+      return true;
+    }
+    if (openSwipeRowId !== null) {
+      setOpenSwipeRowId(null);
       return true;
     }
     if (routeMenu || openMenuId || shareLocMenuOpen) {
@@ -1198,11 +1352,11 @@ export function MobileHomeSheet({
       return true;
     }
     if (subview === 'places-pinned' || subview === 'places-saved') {
-      setSubview('places');
+      navigateSubview('places');
       return true;
     }
     if (subview !== 'home') {
-      setSubview('home');
+      navigateSubview('home');
       return true;
     }
     if (searchText.trim().length > 0) {
@@ -1307,24 +1461,15 @@ export function MobileHomeSheet({
 
             <button
               type="button"
-              className="am-settings-gear-btn"
+              className="am-settings-gear-btn v14-settings-glass-btn"
               data-tour="settings"
+              data-glass-tier="dew"
               onClick={onOpenSettings}
               aria-label="打开设置"
               title="设置"
             >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.95"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="3.2" />
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-              </svg>
+              <span className="v14-settings-glass-surface" aria-hidden="true" />
+              <Settings size={20} strokeWidth={2} aria-hidden="true" />
             </button>
           </div>
         ) : isEditingPlaces ? (
@@ -1374,42 +1519,26 @@ export function MobileHomeSheet({
             )}
           </div>
         ) : (
-          <div className="am-subview-header">
+          <div className="am-subview-header v14-has-large-title">
             <div className="am-subview-title-group">
               {(subview === 'places-pinned' || subview === 'places-saved') && (
                 <button
                   type="button"
                   className="am-circle-close"
                   data-glass-tier="dew"
-                  onClick={() => {
-                    setOpenMenuId(null);
-                    setSubview('places');
-                  }}
+                  onClick={() => navigateSubview('places')}
                   aria-label="返回地点"
                 >
                   <ChevronLeft size={19} strokeWidth={2.2} />
                 </button>
               )}
-              <h2>
-                {subview === 'places'
-                  ? '地点'
-                  : subview === 'places-pinned'
-                    ? '已置顶'
-                    : subview === 'places-saved'
-                      ? '已存地点'
-                      : subview === 'recents'
-                        ? '最近查看'
-                        : '路线'}
-              </h2>
+              <h2>{HOME_SUBVIEW_TITLES[subview]}</h2>
             </div>
             <button
               type="button"
               className="am-circle-close"
               data-glass-tier="dew"
-              onClick={() => {
-                setOpenMenuId(null);
-                setSubview('home');
-              }}
+              onClick={() => navigateSubview('home')}
               aria-label="返回主页"
             >
               <X size={18} strokeWidth={2.2} />
@@ -1420,14 +1549,39 @@ export function MobileHomeSheet({
 
       {/* Sheet Scrollable Content (visible once expanded past collapsed) */}
       <div className="am-sheet-scroll" ref={scrollRef} inert={isCollapsed} onScroll={handleScroll}>
+        <AnimatePresence mode="popLayout" initial={false} custom={subviewDir}>
+          <motion.div
+            key={subview}
+            className="v14-subview-stage"
+            custom={subviewDir}
+            initial={
+              reduceMotion || subviewDir === 0
+                ? { opacity: 1, x: 0 }
+                : { opacity: 0, x: subviewDir > 0 ? '24%' : '-16%' }
+            }
+            animate={{ opacity: 1, x: 0 }}
+            exit={
+              reduceMotion || subviewDir === 0
+                ? { opacity: 0, x: 0 }
+                : { opacity: 0, x: subviewDir > 0 ? '-14%' : '24%' }
+            }
+            transition={
+              reduceMotion
+                ? { duration: 0 }
+                : { duration: 0.26, ease: [0.22, 1, 0.36, 1] }
+            }
+          >
           {subview === 'places' ? (
             /* ==================== 图8：地点完整子页（目录卡片 + 最近添加） ==================== */
             <div className="am-subview-body">
+              <div className="v14-subview-large-title" aria-hidden="true">
+                <div className="v14-subview-large-title-text">{HOME_SUBVIEW_TITLES.places}</div>
+              </div>
               <div className="am-card am-grouped-list am-dir-list">
                 <button
                   type="button"
                   className="am-dir-row"
-                  onClick={() => setSubview('places-pinned')}
+                  onClick={() => navigateSubview('places-pinned')}
                 >
                   <Pin size={20} strokeWidth={1.9} className="am-dir-icon" />
                   <span className="am-dir-label">已置顶</span>
@@ -1438,7 +1592,7 @@ export function MobileHomeSheet({
                 <button
                   type="button"
                   className="am-dir-row"
-                  onClick={() => setSubview('places-saved')}
+                  onClick={() => navigateSubview('places-saved')}
                 >
                   <MapPin size={20} strokeWidth={1.9} className="am-dir-icon" />
                   <span className="am-dir-label">已存地点</span>
@@ -1462,9 +1616,12 @@ export function MobileHomeSheet({
               <section className="am-section">
                 <h3 className="am-section-heading">最近添加</h3>
                 {places.length === 0 ? (
-                  <div className="am-card am-empty-card">
-                    <p>还没有收藏地点</p>
-                  </div>
+                  renderUnavailableCard({
+                    icon: <MapPin size={22} strokeWidth={1.85} />,
+                    title: '还没有收藏地点',
+                    description: '添加探店链接、照片识位或在地图落针，点位会自动出现在这里。',
+                    primaryAction: { label: '添加地点', onClick: onOpenAddSheet },
+                  })
                 ) : (
                   <div className="am-card am-grouped-list">
                     {places.slice(0, 20).map((place) => {
@@ -1484,11 +1641,26 @@ export function MobileHomeSheet({
               </section>
             </div>
           ) : subview === 'places-pinned' ? (
-            <div
-              className={`am-subview-body am-has-floating-dock${pinnedPlaces.length === 0 ? ' am-pinned-empty' : ''}`}
-            >
+            <div className="am-subview-body am-has-floating-dock">
+              {!isEditingPlaces && (
+                <div className="v14-subview-large-title" aria-hidden="true">
+                  <div className="v14-subview-large-title-text">
+                    {HOME_SUBVIEW_TITLES['places-pinned']}
+                  </div>
+                </div>
+              )}
               {pinnedPlaces.length === 0 ? (
-                <p>还没有置顶地点。</p>
+                <div className="v14-subview-empty-stage">
+                  {renderUnavailableCard({
+                    icon: <Pin size={22} strokeWidth={1.85} />,
+                    title: '还没有置顶地点',
+                    description: '把常去或最想拍的点位置顶，打开首页抽屉就能一键直达。',
+                    primaryAction: {
+                      label: '添加置顶',
+                      onClick: () => setPinSheetOpen(true),
+                    },
+                  })}
+                </div>
               ) : isEditingPlaces ? (
                 <EditablePlacesList
                   places={pinnedPlaces}
@@ -1519,11 +1691,26 @@ export function MobileHomeSheet({
               )}
             </div>
           ) : subview === 'places-saved' ? (
-            <div
-              className={`am-subview-body am-has-floating-dock${orderedSavedPlaces.length === 0 ? ' am-pinned-empty' : ''}`}
-            >
+            <div className="am-subview-body am-has-floating-dock">
+              {!isEditingPlaces && (
+                <div className="v14-subview-large-title" aria-hidden="true">
+                  <div className="v14-subview-large-title-text">
+                    {HOME_SUBVIEW_TITLES['places-saved']}
+                  </div>
+                </div>
+              )}
               {orderedSavedPlaces.length === 0 ? (
-                <p>暂无已存地点。</p>
+                <div className="v14-subview-empty-stage">
+                  {renderUnavailableCard({
+                    icon: <MapPin size={22} strokeWidth={1.85} />,
+                    title: '暂无已存地点',
+                    description: '粘贴攻略链接、从相册照片识位或在地图落针，开始整理你的私藏地图。',
+                    primaryAction: {
+                      label: '添加地点',
+                      onClick: onOpenAddSheet,
+                    },
+                  })}
+                </div>
               ) : isEditingPlaces ? (
                 <EditablePlacesList
                   places={orderedSavedPlaces}
@@ -1556,6 +1743,9 @@ export function MobileHomeSheet({
           ) : subview === 'recents' ? (
             /* ==================== 最近查看完整页 ==================== */
             <div className="am-subview-body">
+              <div className="v14-subview-large-title" aria-hidden="true">
+                <div className="v14-subview-large-title-text">{HOME_SUBVIEW_TITLES.recents}</div>
+              </div>
               {validRecentPlaces.length === 0 ? (
                 places.length > 0 ? (
                   <div className="am-group-block">
@@ -1576,8 +1766,16 @@ export function MobileHomeSheet({
                     </div>
                   </div>
                 ) : (
-                  <div className="am-card am-empty-card">
-                    还没有最近查看记录。在顶部搜索或点击地图上的收藏地点后会自动记在这里。
+                  <div className="v14-subview-empty-stage">
+                    {renderUnavailableCard({
+                      icon: <Clock size={22} strokeWidth={1.85} />,
+                      title: '还没有最近查看记录',
+                      description: '在地图点选或搜索打开过的地点，会自动按时间整理在这里。',
+                      primaryAction: {
+                        label: '添加地点',
+                        onClick: onOpenAddSheet,
+                      },
+                    })}
                   </div>
                 )
               ) : (
@@ -1671,6 +1869,9 @@ export function MobileHomeSheet({
           ) : subview === 'routes' ? (
             /* ==================== 图8：路线完整页 ==================== */
             <div className="am-subview-body am-routes-subview-body">
+              <div className="v14-subview-large-title" aria-hidden="true">
+                <div className="v14-subview-large-title-text">{HOME_SUBVIEW_TITLES.routes}</div>
+              </div>
               <div className="am-routes-vertical-list">
                 {basket.count > 0 && (
                   <div className="am-card am-route-row-card is-draft">
@@ -1693,7 +1894,17 @@ export function MobileHomeSheet({
                   </div>
                 )}
                 {basket.count === 0 && routeCards.length === 0 && (
-                  <div className="am-card am-empty-card"><p>还没有保存的路线</p></div>
+                  <div className="v14-subview-empty-stage">
+                    {renderUnavailableCard({
+                      icon: <Route size={22} strokeWidth={1.85} />,
+                      title: '还没有保存的路线',
+                      description: '把想去的几个地点加入待规划，一键排好顺路行程并保存。',
+                      primaryAction: {
+                        label: '新建路线',
+                        onClick: onOpenRoutePlanner,
+                      },
+                    })}
+                  </div>
                 )}
                 {routeCards.map((card) => (
                   <div key={card.id} className="am-card am-route-row-card">
@@ -1739,9 +1950,19 @@ export function MobileHomeSheet({
                 <span className="am-muted-caption">仅搜索我的收藏</span>
               </div>
               {matchedSearchPlaces.length === 0 ? (
-                <div className="am-card am-empty-card">
-                  没有匹配的收藏地点。可以点「+ 添加」直接新增或粘贴链接。
-                </div>
+                renderUnavailableCard({
+                  icon: <Search size={22} strokeWidth={1.85} />,
+                  title: '没有匹配的收藏地点',
+                  description: '试试换个关键词、地名或分类，也可以直接把新地点收进地图。',
+                  primaryAction: {
+                    label: '添加地点',
+                    onClick: onOpenAddSheet,
+                  },
+                  secondaryAction: {
+                    label: '清空搜索',
+                    onClick: () => onSearchChange(''),
+                  },
+                })
               ) : (
                 <div className="am-card am-grouped-list">
                   {matchedSearchPlaces.slice(0, 15).map((place) =>
@@ -1856,7 +2077,7 @@ export function MobileHomeSheet({
                   className="am-section-title-btn"
                   onClick={() => {
                     onSnapChange('expanded');
-                    setSubview('places');
+                    navigateSubview('places');
                   }}
                 >
                   <span>地点</span>
@@ -1944,7 +2165,7 @@ export function MobileHomeSheet({
                   className="am-section-title-btn"
                   onClick={() => {
                     onSnapChange('expanded');
-                    setSubview('recents');
+                    navigateSubview('recents');
                   }}
                 >
                   <span>最近查看</span>
@@ -1952,7 +2173,12 @@ export function MobileHomeSheet({
                 </button>
 
                 {previewRecents.length === 0 ? (
-                  <div className="am-card am-empty-card">还没有查看过的收藏地点</div>
+                  renderUnavailableCard({
+                    icon: <Clock size={19} strokeWidth={1.85} />,
+                    title: '还没有查看过的收藏地点',
+                    description: '点选地图上的点位或搜索地点后会自动记在这里。',
+                    compact: true,
+                  })
                 ) : (
                   <div className="am-card am-grouped-list">
                     {previewRecents.map((entry) =>
@@ -1977,7 +2203,7 @@ export function MobileHomeSheet({
                   className="am-section-title-btn"
                   onClick={() => {
                     onSnapChange('expanded');
-                    setSubview('routes');
+                    navigateSubview('routes');
                   }}
                 >
                   <span>路线</span>
@@ -2131,21 +2357,14 @@ export function MobileHomeSheet({
                   </GlassMenu>
                 </div>
 
-                <div className="am-split-pill-row">
-                  <button type="button" className="am-home-pill-btn half" onClick={onOpenFeedback}>
-                    <MessageSquareWarning size={18} strokeWidth={2.1} />
-                    <span>报告问题</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="am-home-pill-btn half"
-                    disabled={checkingUpdate}
-                    onClick={() => void handleCheckUpdate()}
-                  >
-                    {checkingUpdate ? <span className="ya-breathe" /> : <RefreshCw size={18} strokeWidth={2.1} />}
-                    <span>{checkingUpdate ? '检查中…' : '检查更新'}</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="am-soft-pill-btn v14-bottom-report-pill"
+                  onClick={onOpenFeedback}
+                >
+                  <MessageSquareWarning size={19} strokeWidth={2} aria-hidden="true" />
+                  <span>报告问题</span>
+                </button>
 
                 <div className="am-version-footer">
                   <button
@@ -2174,6 +2393,8 @@ export function MobileHomeSheet({
               </section>
             </div>
           )}
+          </motion.div>
+        </AnimatePresence>
       </div>
 
       {/* 图1 / 图3：已置顶 & 已存地点 底部悬浮玻璃双钮 / 编辑完成钮 / 多选批量删除栏 */}

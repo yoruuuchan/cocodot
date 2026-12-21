@@ -13,10 +13,16 @@ export interface AppPreferences {
   coordFormat: CoordFormatPreference;
   navApp: NavAppPreference;
   autoLocateOnStart: boolean;
+  autoCheckUpdates: boolean;
+}
+
+interface StoredAppPreferences extends Partial<AppPreferences> {
+  prefsVersion?: number;
 }
 
 const PREFS_KEY = 'urbex-app-preferences-v1';
 const PREFS_EVENT = 'urbex-app-preferences-changed';
+const CURRENT_PREFS_VERSION = 2;
 
 export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   themeMode: 'auto',
@@ -24,7 +30,8 @@ export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   defaultRouteMode: 'transit',
   coordFormat: 'gcj02',
   navApp: 'amap',
-  autoLocateOnStart: false,
+  autoLocateOnStart: true,
+  autoCheckUpdates: true,
 };
 
 function emitChange(): void {
@@ -59,8 +66,10 @@ export function loadAppPreferences(): AppPreferences {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<AppPreferences>;
-      return {
+      const parsed = JSON.parse(raw) as StoredAppPreferences;
+      const needsAutoLocateMigration =
+        typeof parsed.prefsVersion !== 'number' || parsed.prefsVersion < CURRENT_PREFS_VERSION;
+      const resolved: AppPreferences = {
         themeMode: isThemePref(parsed.themeMode) ? parsed.themeMode : DEFAULT_APP_PREFERENCES.themeMode,
         glassEnabled:
           typeof parsed.glassEnabled === 'boolean'
@@ -73,11 +82,27 @@ export function loadAppPreferences(): AppPreferences {
           ? parsed.coordFormat
           : DEFAULT_APP_PREFERENCES.coordFormat,
         navApp: isNavApp(parsed.navApp) ? parsed.navApp : DEFAULT_APP_PREFERENCES.navApp,
-        autoLocateOnStart:
-          typeof parsed.autoLocateOnStart === 'boolean'
+        autoLocateOnStart: needsAutoLocateMigration
+          ? true
+          : typeof parsed.autoLocateOnStart === 'boolean'
             ? parsed.autoLocateOnStart
             : DEFAULT_APP_PREFERENCES.autoLocateOnStart,
+        autoCheckUpdates:
+          typeof parsed.autoCheckUpdates === 'boolean'
+            ? parsed.autoCheckUpdates
+            : DEFAULT_APP_PREFERENCES.autoCheckUpdates,
       };
+      if (needsAutoLocateMigration) {
+        try {
+          localStorage.setItem(
+            PREFS_KEY,
+            JSON.stringify({ ...resolved, prefsVersion: CURRENT_PREFS_VERSION }),
+          );
+        } catch {
+          // Ignore storage quota errors during one-time migration.
+        }
+      }
+      return resolved;
     }
   } catch {
     // ignore storage failures
@@ -91,7 +116,10 @@ export function saveAppPreferences(patch: Partial<AppPreferences>): AppPreferenc
     ...patch,
   };
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+    localStorage.setItem(
+      PREFS_KEY,
+      JSON.stringify({ ...next, prefsVersion: CURRENT_PREFS_VERSION }),
+    );
   } catch {
     // ignore storage quota errors
   }

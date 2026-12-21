@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Moon, Sun, X } from 'lucide-react';
 import { GLASS_SPRING } from '../utils/glassOptics';
 import type { RouteCardFormat, RouteCardTheme } from '../utils/routeCardCanvas';
 import { LiquidGlassSegmented } from './glass/LiquidGlassSegmented';
+import { useDismissibleSheet } from './mobile/useDismissibleSheet';
+import '../styles/v14-apple-sheets.css';
 
 interface ShareCardSheetProps {
   open: boolean;
@@ -26,6 +28,12 @@ export function ShareCardSheet({
   children,
 }: ShareCardSheetProps) {
   const reduceMotion = useReducedMotion();
+  const sheetRef = useRef<HTMLElement | null>(null);
+  const dismiss = useDismissibleSheet({
+    enabled: open && isMobile,
+    onClose,
+    scrollRef: sheetRef,
+  });
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -42,7 +50,8 @@ export function ShareCardSheet({
     <AnimatePresence>
       {open && (
         <motion.div
-          className={`modal-scrim am-share-card-scrim ${isMobile ? 'bottom' : 'center'}`}
+          className={`modal-scrim am-share-card-scrim ${isMobile ? 'bottom v14-dismissible-scrim' : 'center'}`}
+          style={dismiss.scrimStyle}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -50,17 +59,29 @@ export function ShareCardSheet({
           onClick={onClose}
         >
           <motion.section
+            ref={sheetRef}
             className={`am-share-card-sheet ${isMobile ? 'mobile' : 'desktop'} ${className}`}
             role="dialog"
             aria-modal="true"
             aria-label={title}
-            initial={reduceMotion ? { opacity: 0 } : isMobile ? { y: 48, opacity: 0 } : { scale: 0.96, opacity: 0 }}
+            style={dismiss.sheetStyle}
+            transformTemplate={isMobile ? dismiss.sheetTransformTemplate : undefined}
+            initial={reduceMotion ? { opacity: 0 } : isMobile ? { y: 64, opacity: 0 } : { scale: 0.96, opacity: 0 }}
             animate={isMobile ? { y: 0, opacity: 1 } : { scale: 1, opacity: 1 }}
-            exit={reduceMotion ? { opacity: 0 } : isMobile ? { y: 40, opacity: 0 } : { scale: 0.96, opacity: 0 }}
+            exit={reduceMotion ? { opacity: 0 } : isMobile ? { y: 56, opacity: 0 } : { scale: 0.96, opacity: 0 }}
             transition={GLASS_SPRING}
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="am-sheet-modal-head">
+            {isMobile && (
+              <button
+                className="v14-sheet-grabber"
+                aria-label={closeLabel}
+                {...dismiss.grabberProps}
+              >
+                <span className="am-grabber-bar" aria-hidden="true" />
+              </button>
+            )}
+            <div className="am-sheet-modal-head v14-sheet-drag-header" {...dismiss.headerProps}>
               <div className="am-sheet-modal-title"><h3>{title}</h3></div>
               <button
                 type="button"

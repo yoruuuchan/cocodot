@@ -1,0 +1,566 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* ==================== iOS 26 Liquid Glass Capsule Slider ==================== */
+.lg-slider {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 30px;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  font-variant-numeric: tabular-nums;
+}
+
+.lg-slider.is-disabled {
+  opacity: 0.48;
+  cursor: default;
+  pointer-events: none;
+}
+
+.lg-slider-native-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.lg-slider-track {
+  position: relative;
+  width: 100%;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--am-input-bg-focus);
+  overflow: visible;
+}
+
+.lg-slider.has-custom-track .lg-slider-track {
+  height: 9px;
+  background: transparent;
+}
+
+.lg-slider-custom-track {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.08);
+}
+
+[data-theme='yoru'] .lg-slider-custom-track {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.lg-slider-custom-track .map-sun-band {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border-radius: inherit;
+}
+
+.lg-slider-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--am-blue);
+  pointer-events: none;
+}
+
+.lg-slider-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.lg-slider-tick {
+  position: absolute;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.24);
+  transform: translate3d(-50%, -50%, 0);
+  transition: transform 140ms ease, background 140ms ease;
+}
+
+.lg-slider-tick.is-active {
+  background: #ffffff;
+  transform: translate3d(-50%, -50%, 0) scale(1.4);
+  box-shadow: 0 0 0 1.5px var(--am-blue);
+}
+
+.lg-slider-thumb-anchor {
+  position: absolute;
+  top: 50%;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.lg-slider-thumb-rest {
+  position: absolute;
+  left: -10px;
+  top: -10px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #ffffff 0%, #f3f5fa 100%);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.96),
+    0 2px 7px rgba(15, 23, 42, 0.22),
+    0 1px 2px rgba(15, 23, 42, 0.12);
+  will-change: transform, opacity;
+}
+
+[data-theme='yoru'] .lg-slider-thumb-rest {
+  background: linear-gradient(180deg, #ffffff 0%, #e7ebf4 100%);
+  border-color: rgba(255, 255, 255, 0.36);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.92),
+    0 2px 9px rgba(0, 0, 0, 0.45);
+}
+
+/* Expanded iOS 26 horizontal clear glass capsule while actively dragging */
+.lg-slider-thumb-lens {
+  position: absolute;
+  left: -19px;
+  top: -12px;
+  width: 38px;
+  height: 24px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(255, 255, 255, 0.14) 52%,
+    rgba(255, 255, 255, 0.28) 100%
+  );
+  -webkit-backdrop-filter: blur(2.5px) saturate(1.48) brightness(1.06);
+  backdrop-filter: blur(2.5px) saturate(1.48) brightness(1.06);
+  box-shadow:
+    0 6px 18px -4px rgba(15, 23, 42, 0.28),
+    0 1px 4px rgba(15, 23, 42, 0.14);
+  will-change: transform, opacity;
+}
+
+[data-theme='yoru'] .lg-slider-thumb-lens {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.08) 54%,
+    rgba(255, 255, 255, 0.18) 100%
+  );
+  box-shadow:
+    0 8px 20px -4px rgba(0, 0, 0, 0.56),
+    0 1px 4px rgba(0, 0, 0, 0.32);
+}
+
+.lg-slider-thumb-lens-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1.25px solid rgba(255, 255, 255, 0.88);
+  box-shadow:
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.92),
+    inset 0 -1px 2px rgba(15, 23, 42, 0.12);
+}
+
+[data-theme='yoru'] .lg-slider-thumb-lens-rim {
+  border-color: rgba(255, 255, 255, 0.62);
+  box-shadow:
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.72),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.34);
+}
+
+.lg-slider-thumb-lens-core {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--am-blue) 76%, #ffffff);
+  transform: translate3d(-50%, -50%, 0);
+  opacity: 0.75;
+}
+
+.lg-slider.is-snapped .lg-slider-thumb-lens-rim {
+  border-color: color-mix(in srgb, var(--am-blue) 58%, #ffffff);
+}
+
+.lg-slider.is-focused .lg-slider-thumb-rest {
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--am-blue) 42%, transparent),
+    0 2px 7px rgba(15, 23, 42, 0.22);
+}
+
+/* Matte / glass-off / reduced-transparency fallbacks */
+[data-glass-enabled='false'] .lg-slider-thumb-lens {
+  background: var(--am-card-bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.22);
+}
+
+[data-glass-enabled='false'] .lg-slider-thumb-lens-rim {
+  border: 2px solid var(--am-blue);
+  box-shadow: none;
+}
+
+[data-glass-motion='true'] .lg-slider-thumb-lens {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .lg-slider-thumb-lens {
+    background: var(--am-card-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .lg-slider-thumb-lens-rim {
+    border: 2px solid var(--am-blue);
+    box-shadow: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lg-slider-tick {
+    transition: none;
+  }
+}
+
+/* ==================== Airspace Country GlassMenu Picker ==================== */
+.v14-country-select {
+  position: relative;
+  width: 100%;
+}
+
+.v14-country-trigger {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px 8px 14px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--am-input-bg);
+  color: var(--ink-1);
+  font: 500 var(--am-type-body)/1.35 var(--font-ui);
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease, transform var(--dur-tap) ease;
+}
+
+.v14-country-trigger:active {
+  transform: scale(0.99);
+}
+
+.v14-country-trigger[aria-expanded='true'] {
+  border-color: var(--am-blue);
+  background: var(--am-input-bg-focus);
+}
+
+.v14-country-trigger:focus-visible {
+  outline: 2px solid var(--am-blue);
+  outline-offset: 2px;
+}
+
+.v14-country-trigger-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v14-country-trigger-chev {
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+
+.v14-country-menu-portal {
+  position: fixed;
+  z-index: calc(var(--z-airspace, 230) + 12);
+  pointer-events: none;
+}
+
+.glass-menu.v14-country-menu {
+  width: 100%;
+  max-height: min(300px, 48dvh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  background: rgba(250, 252, 255, 0.94);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(24px) saturate(165%);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.9),
+    0 14px 36px rgba(15, 23, 42, 0.16),
+    0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+[data-theme='yoru'] .glass-menu.v14-country-menu {
+  --ink-1: #f5f5f7;
+  --ink-2: #c7c7cc;
+  --ink-3: #8e8e93;
+  background: rgba(34, 34, 38, 0.95);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.12),
+    0 18px 42px rgba(0, 0, 0, 0.52);
+}
+
+[data-glass-enabled='false'] .glass-menu.v14-country-menu {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--surface-solid, #ffffff);
+}
+
+[data-theme='yoru'][data-glass-enabled='false'] .glass-menu.v14-country-menu {
+  background: #24252a;
+}
+
+.v14-country-option {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 11px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink-1);
+  font: 500 var(--am-type-body)/1.35 var(--font-ui);
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .v14-country-option:hover {
+    background: var(--am-input-bg);
+  }
+}
+
+.v14-country-option:active {
+  background: var(--am-input-bg-focus);
+}
+
+.v14-country-option.is-selected {
+  color: var(--am-blue);
+  font-weight: var(--weight-semibold);
+}
+
+.v14-country-option-check {
+  flex-shrink: 0;
+  color: var(--am-blue);
+}
+
+/* Auth disclosure button inside TileForm (replaces native <details>) */
+.v14-auth-disclosure {
+  display: flex;
+  flex-direction: column;
+}
+
+.v14-auth-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-1);
+  font: 500 var(--am-type-body)/1.35 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.v14-auth-trigger:focus-visible {
+  outline: 2px solid var(--am-blue);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+.v14-auth-trigger-chev {
+  color: var(--ink-3);
+  flex-shrink: 0;
+  transition: transform 180ms ease;
+}
+
+.v14-auth-disclosure[data-open='true'] .v14-auth-trigger-chev {
+  transform: rotate(180deg);
+}
+
+.v14-auth-body {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.v14-disclosure-anim {
+  overflow: hidden;
+}
+
+/* ==================== Sheet Pull-Down Grabber ==================== */
+.v14-sheet-grabber-zone {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 18px;
+  padding-top: 6px;
+  flex-shrink: 0;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.v14-sheet-grabber-zone:active {
+  cursor: grabbing;
+}
+
+.v14-sheet-grabber-bar {
+  width: 40px;
+  height: 4.5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-3) 45%, transparent);
+}
+
+.am-airspace-sheet.mobile .am-airspace-head {
+  padding-top: 6px;
+  touch-action: none;
+}
+
+/* ==================== Locate Following State ==================== */
+/* Match Apple Maps: keep the prism capsule crystal clear; only the solid-filled arrow signals following. */
+.am-map-fab-btn.locate.following {
+  color: var(--am-blue);
+}
+
+.map-ctrl-btn.locate.following {
+  color: var(--am-blue);
+  border-color: color-mix(in srgb, var(--am-blue) 45%, var(--am-card-border));
+}
+
+/* ==================== Auto-Appearing Apple Maps Compass Capsule ==================== */
+.v14-compass-wrap {
+  position: absolute;
+  z-index: 25;
+  pointer-events: none;
+}
+
+.v14-compass-wrap.mobile {
+  right: 22px;
+  bottom: 96px;
+  margin-bottom: 148px;
+}
+
+.v14-compass-wrap.desktop {
+  top: 20px;
+  right: 22px;
+}
+
+.v14-compass-btn {
+  pointer-events: auto;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--am-search-glass-bg);
+  -webkit-backdrop-filter: var(--am-search-glass-filter);
+  backdrop-filter: var(--am-search-glass-filter);
+  border: 1px solid var(--am-search-glass-border);
+  box-shadow: var(--am-search-glass-shadow);
+  color: var(--ink-1);
+  cursor: pointer;
+  isolation: isolate;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform var(--dur-tap) ease;
+}
+
+.v14-compass-btn:active {
+  transform: scale(0.92);
+}
+
+.v14-compass-btn:focus-visible {
+  outline: 2px solid var(--am-blue);
+  outline-offset: 2px;
+}
+
+.v14-compass-dial {
+  width: 28px;
+  height: 28px;
+  display: block;
+  will-change: transform;
+}
+
+.v14-compass-ring {
+  fill: none;
+  stroke: color-mix(in srgb, var(--ink-3) 34%, transparent);
+  stroke-width: 1.1;
+}
+
+.v14-compass-north {
+  fill: #ff3b30;
+}
+
+.v14-compass-south {
+  fill: color-mix(in srgb, var(--ink-2) 62%, #ffffff);
+}
+
+[data-theme='yoru'] .v14-compass-south {
+  fill: rgba(245, 245, 247, 0.78);
+}
+
+.v14-compass-pivot {
+  fill: var(--am-card-bg);
+  stroke: color-mix(in srgb, var(--ink-3) 45%, transparent);
+  stroke-width: 0.9;
+}
+
+[data-glass-enabled='false'] .v14-compass-btn,
+[data-glass-motion='true'] .v14-compass-btn {
+  background: var(--am-card-bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--am-card-border);
+  box-shadow: 0 6px 20px -6px rgba(15, 23, 42, 0.16), 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .v14-compass-btn {
+    background: var(--am-card-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border: 1px solid var(--am-card-border);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v14-auth-trigger-chev,
+  .v14-compass-btn {
+    transition: none;
+  }
+}

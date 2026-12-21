@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   BookmarkPlus,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import { api, getFriendlyErrorMessage } from '../api/client';
 import { glassHaptics } from '../utils/glassHaptics';
+import { GLASS_SPRING } from '../utils/glassOptics';
 import {
   PLACE_STATUS_LABELS,
   type CoordinateInput,
@@ -32,14 +34,17 @@ import {
 } from '../api/types';
 import { formatCoordPair, formatTimestamp, wgs84ToGcj02Display } from '../utils/format';
 import { pinRouteLocation, ROUTE_MODE_LABELS } from '../utils/routes';
+import { AppleEmptyState } from './AppleEmptyState';
 import { CategoryBadge } from './CategoryBadge';
 import { GlassConfirmDialog } from './glass/GlassConfirmDialog';
 import {
   LiquidGlassSegmented,
   type LiquidGlassSegmentedOption,
 } from './glass/LiquidGlassSegmented';
+import { useDismissibleSheet } from './mobile/useDismissibleSheet';
 import { RoutePointPicker } from './routes/RoutePointPicker';
 import '../styles/v13-cards-polish.css';
+import '../styles/v14-apple-sheets.css';
 
 export type LibrarySection = 'places' | 'collections' | 'departures' | 'routes';
 
@@ -119,6 +124,13 @@ export function LibraryPanel({
   collectionsRef.current = collections;
   const onCollectionsChangeRef = useRef(onCollectionsChange);
   onCollectionsChangeRef.current = onCollectionsChange;
+  const reduceMotion = useReducedMotion();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const dismiss = useDismissibleSheet({
+    enabled: isMobile && !pickingOnMap,
+    onClose,
+    scrollRef,
+  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -162,35 +174,54 @@ export function LibraryPanel({
 
   if (isMobile) {
     return (
-      <div hidden={pickingOnMap}>
-        <div className="modal-scrim bottom" onClick={onClose}>
-          <section
-            className="am-sheet-full am-library-sheet"
-            role="dialog"
-            aria-label="地点合集"
-            aria-modal="true"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="am-full-sheet-head">
-              <div className="am-grabber-bar" onClick={onClose} aria-hidden="true" />
-              <div className="am-subview-header">
-                <h2>地点合集</h2>
-                <button
-                  type="button"
-                  className="am-circle-close"
-                  data-glass-tier="dew"
-                  onClick={onClose}
-                  aria-label="关闭地点合集"
-                >
-                  <X size={18} strokeWidth={2.2} />
-                </button>
-              </div>
+      <motion.div
+        hidden={pickingOnMap}
+        className="modal-scrim bottom v14-dismissible-scrim"
+        style={dismiss.scrimStyle}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: reduceMotion ? 0.01 : 0.16 }}
+        onClick={onClose}
+      >
+        <motion.section
+          className="am-sheet-full am-library-sheet"
+          role="dialog"
+          aria-label="地点合集"
+          aria-modal="true"
+          style={dismiss.sheetStyle}
+          transformTemplate={dismiss.sheetTransformTemplate}
+          initial={reduceMotion ? { opacity: 0 } : { y: 64, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          exit={reduceMotion ? { opacity: 0 } : { y: 56, opacity: 0 }}
+          transition={GLASS_SPRING}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <div className="am-full-sheet-head v14-sheet-drag-header" {...dismiss.headerProps}>
+            <button
+              className="v14-sheet-grabber"
+              aria-label="收起地点合集"
+              {...dismiss.grabberProps}
+            >
+              <span className="am-grabber-bar" aria-hidden="true" />
+            </button>
+            <div className="am-subview-header">
+              <h2>地点合集</h2>
+              <button
+                type="button"
+                className="am-circle-close"
+                data-glass-tier="dew"
+                onClick={onClose}
+                aria-label="关闭地点合集"
+              >
+                <X size={18} strokeWidth={2.2} />
+              </button>
             </div>
+          </div>
 
-            <div className="am-full-sheet-scroll">{collectionsAndDeparturesBody}</div>
-          </section>
-        </div>
-      </div>
+          <div ref={scrollRef} className="am-full-sheet-scroll">{collectionsAndDeparturesBody}</div>
+        </motion.section>
+      </motion.div>
     );
   }
 
@@ -314,29 +345,29 @@ function DesktopPlacesSection({
       </div>
 
       {places.length === 0 ? (
-        <div className="am-card am-empty-card am-library-empty-cta">
-          <p>还没有收藏任何地点，先去地图上添加第一个吧。</p>
-          {onOpenAddPlace && (
-            <button
-              type="button"
-              className="ya-btn ya-btn-primary ya-btn-sm"
-              onClick={onOpenAddPlace}
-            >
-              <Plus size={14} strokeWidth={2.2} />
-              <span>添加地点</span>
-            </button>
-          )}
+        <div className="am-card">
+          <AppleEmptyState
+            compact
+            icon={<MapPin size={40} strokeWidth={1.45} />}
+            title="暂无收藏地点"
+            description="还没有收藏任何地点，先去地图上添加第一个吧。"
+            actionLabel={onOpenAddPlace ? '添加地点' : undefined}
+            actionIcon={<Plus size={15} strokeWidth={2.2} />}
+            actionVariant="primary"
+            onAction={onOpenAddPlace}
+          />
         </div>
       ) : visiblePlaces.length === 0 ? (
-        <div className="am-card am-empty-card am-library-empty-cta">
-          <p>没有匹配的地点</p>
-          <button
-            type="button"
-            className="ya-btn ya-btn-secondary ya-btn-sm"
-            onClick={() => setQuery('')}
-          >
-            清空筛选
-          </button>
+        <div className="am-card">
+          <AppleEmptyState
+            compact
+            icon={<Search size={40} strokeWidth={1.45} />}
+            title="没有匹配的地点"
+            description="换个关键词试试，或清空搜索查看全部地点。"
+            actionLabel="清空筛选"
+            actionVariant="secondary"
+            onAction={() => setQuery('')}
+          />
         </div>
       ) : (
         <div className="am-card am-grouped-list">
@@ -441,18 +472,17 @@ function DesktopSavedRoutesSection({
       </div>
 
       {routes.length === 0 ? (
-        <div className="am-card am-empty-card am-library-empty-cta">
-          <p>暂无保存的路线，挑几个想去的地方排一条顺路行程吧。</p>
-          {onStartNewRoute && (
-            <button
-              type="button"
-              className="ya-btn ya-btn-primary ya-btn-sm"
-              onClick={onStartNewRoute}
-            >
-              <Route size={14} strokeWidth={2} />
-              <span>新建路线</span>
-            </button>
-          )}
+        <div className="am-card">
+          <AppleEmptyState
+            compact
+            icon={<Route size={40} strokeWidth={1.45} />}
+            title="暂无保存的路线"
+            description="挑几个想去的地方排一条顺路行程吧。"
+            actionLabel={onStartNewRoute ? '新建路线' : undefined}
+            actionIcon={<Route size={15} strokeWidth={2} />}
+            actionVariant="primary"
+            onAction={onStartNewRoute}
+          />
         </div>
       ) : (
         <div className="am-card am-grouped-list">
@@ -698,28 +728,37 @@ function CollectionsSection({
           )}
 
           {visible.length > 0 && (
-            <div className="am-flat-check-list">
+            <div className="am-flat-check-list" role="group" aria-label="选择合集地点">
               {visible.map((place) => {
                 const checked = draft.placeIds.includes(place.id);
                 return (
-                  <label className="am-flat-check-row" key={place.id}>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={(event) => {
-                        const placeIds = event.target.checked
-                          ? [...draft.placeIds, place.id]
-                          : draft.placeIds.filter((id) => id !== place.id);
-                        setDraft({ ...draft, placeIds });
-                      }}
-                    />
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={checked}
+                    className="am-flat-check-row v14-apple-check-row"
+                    key={place.id}
+                    onClick={() => {
+                      glassHaptics.selection();
+                      const placeIds = checked
+                        ? draft.placeIds.filter((id) => id !== place.id)
+                        : [...draft.placeIds, place.id];
+                      setDraft({ ...draft, placeIds });
+                    }}
+                  >
+                    <span
+                      className={`v14-apple-check-circle${checked ? ' is-checked' : ''}`}
+                      aria-hidden="true"
+                    >
+                      {checked && <Check size={13} strokeWidth={3} />}
+                    </span>
                     <span className="am-list-main">
                       <span className="am-list-title">{place.name}</span>
                       <span className="am-list-sub">
                         {place.category || '未分类'} · {PLACE_STATUS_LABELS[place.status]}
                       </span>
                     </span>
-                  </label>
+                  </button>
                 );
               })}
             </div>
@@ -753,8 +792,17 @@ function CollectionsSection({
           </div>
         </fieldset>
       ) : collections.length === 0 ? (
-        <div className="am-card am-empty-card">
-          <p>暂无地点合集</p>
+        <div className="am-card">
+          <AppleEmptyState
+            compact
+            icon={<FolderOpen size={40} strokeWidth={1.45} />}
+            title="暂无地点合集"
+            description="把同主题或同城市的地点整理进合集，方便一键筛选与排路线。"
+            actionLabel="新建合集"
+            actionIcon={<Plus size={15} strokeWidth={2.2} />}
+            actionVariant="pill"
+            onAction={() => begin()}
+          />
         </div>
       ) : (
         <div className="am-card am-grouped-list">
@@ -1045,8 +1093,20 @@ function DeparturePointsSection({
           <span>正在读取常用出发点…</span>
         </div>
       ) : points.length === 0 ? (
-        <div className="am-card am-empty-card">
-          <p>把家、公司或常住酒店存下来，排路线选起点时不用每次重复找。</p>
+        <div className="am-card">
+          <AppleEmptyState
+            compact
+            icon={<Compass size={40} strokeWidth={1.45} />}
+            title="暂无常用出发点"
+            description="把家、公司或常住酒店存下来，排路线选起点时不用每次重复找。"
+            actionLabel="添加出发点"
+            actionIcon={<Plus size={15} strokeWidth={2.2} />}
+            actionVariant="pill"
+            onAction={() => {
+              setError('');
+              setDraft({ name: '', coordinate: null });
+            }}
+          />
         </div>
       ) : (
         <div className="am-card am-grouped-list">

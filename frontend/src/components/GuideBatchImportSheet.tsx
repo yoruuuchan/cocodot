@@ -1,38 +1,50 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import {
-  AlertTriangle,
-  Check,
-  Copy,
-  Info,
-  ListChecks,
-  MapPin,
-  Search,
-  Sparkles,
-  X,
-} from 'lucide-react';
-import { api, getFriendlyErrorMessage } from '../api/client';
-import type { MapConfig, PlaceDetail, PlaceSummary } from '../api/types';
+import { AlertTriangle, Check, Copy, Info, Sparkles, X } from 'lucide-react';
+import { getFriendlyErrorMessage } from '../api/client';
+import type { CoordinateInput, MapConfig, PlaceDetail, PlaceSummary } from '../api/types';
 import { hasLocalAiConfig } from '../local/aiConfig';
-import type { McpPoiCandidate, McpToolTrace } from '../local/amapMcp';
-import {
-  buildExternalAiPrompt,
-  parseMultiPlaceGuide,
-  resolveGuideCandidates,
-  type CitywalkPlaceInput,
-  type GuidePlaceCandidate,
-  type ResolvedGuideCandidate,
-} from '../local/citywalkAssistant';
-import { haversineMeters } from '../local/coords';
+import { buildExternalAiPrompt, parseMultiPlaceGuide, type CitywalkPlaceInput, type GuidePlaceCandidate } from '../local/citywalkAssistant';
+import { onDraftDelivery } from '../local/draftDelivery';
+import { parseDraftBatch, validateDraftBatch, type DraftBatch } from '../local/draftExchange';
+import { draftInbox, type InboxDraft } from '../local/draftInbox';
 import { glassHaptics } from '../utils/glassHaptics';
 import { GLASS_SPRING } from '../utils/glassOptics';
 import { copyTextToClipboard } from '../utils/sharing';
+import { DraftImportPanel } from './DraftImportPanel';
+import { DraftReviewList } from './DraftReviewList';
+import { GlassConfirmDialog } from './glass/GlassConfirmDialog';
+import { LiquidGlassSegmented } from './glass/LiquidGlassSegmented';
 import { LiquidGlassSwitch } from './glass/LiquidGlassSwitch';
+import { useDismissibleSheet } from './mobile/useDismissibleSheet';
 import '../styles/v13-citywalk.css';
+import '../styles/draft-inbox.css';
+import '../styles/v14-apple-sheets.css';
+
+export { findDuplicateExistingPlace } from '../local/draftReview';
+
+type Tab = 'guide' | 'import' | 'review';
+type Task = (signal: AbortSignal) => Promise<string | void>;
+interface Confirmation {
+  title: string;
+  description: string;
+  label: string;
+  tone?: 'danger' | 'primary';
+  action: Task;
+}
+
+export interface DraftActions {
+  busy: boolean;
+  run: (label: string, task: Task) => Promise<void>;
+  confirm: (dialog: Confirmation) => void;
+}
 
 export interface GuideBatchImportSheetProps {
   open: boolean;
+  pickingOnMap?: boolean;
+  onPickOnMap?: (accept: (point: CoordinateInput) => void) => void;
+  onCancelPick?: () => void;
   isMobile: boolean;
   mapConfig: MapConfig | null;
   existingPlaces: PlaceSummary[];
@@ -40,32 +52,6 @@ export interface GuideBatchImportSheetProps {
   onNotify?: (text: string, tone?: 'ok' | 'info' | 'error') => void;
   registerBackHandler?: (handler: (() => boolean) | null) => void;
   onClose: () => void;
-}
-
-function normalizeName(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[\s·\-—_()（）【】「」『』\[\]"'.,，。!！?？]/g, '');
-}
-
-export function findDuplicateExistingPlace(
-  poi: McpPoiCandidate | null,
-  candidateName: string,
-  existingPlaces: readonly PlaceSummary[],
-): PlaceSummary | null {
-  const candidateKey = normalizeName(candidateName);
-  const poiKey = poi ? normalizeName(poi.name) : '';
-
-  for (const existing of existingPlaces) {
-    const existingKey = normalizeName(existing.name);
-    if (existingKey && (existingKey === candidateKey || (poiKey && existingKey === poiKey))) {
-      return existing;
-    }
-    if (poi && haversineMeters(existing.coordinate, poi.coordinate) < 80) {
-      return existing;
-    }
-  }
-  return null;
 }
 
 export function formatBatchImportSummary(stats: {
@@ -123,6 +109,7 @@ function buildPlaceNoteFromCandidate(candidate: GuidePlaceCandidate): string | n
 
 export function GuideBatchImportSheet({
   open,
+  pickingOnMap, onPickOnMap, onCancelPick,
   isMobile,
   mapConfig,
   existingPlaces,
@@ -134,17 +121,15 @@ export function GuideBatchImportSheet({
   const [rawText, setRawText] = useState('');
   const [cityHint, setCityHint] = useState('');
   const [useAiParse, setUseAiParse] = useState(false);
-  const [aiAvailable, setAiAvailable] = useState(() => hasLocalAiConfig());
+  const [aiAvailable] = useState(() => hasLocalAiConfig());
 
-  const [parsing, setParsing] = useState(false);
-  const [resolving, setResolving] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [tab, setTab] = useState<Tab>('guide');
+  const [drafts, setDrafts] = useState<InboxDraft[]>([]);
+  const [jsonText, setJsonText] = useState('');
+  const [operation, setOperation] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<Confirmation | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
-
-  const [candidates, setCandidates] = useState<GuidePlaceCandidate[]>([]);
-  const [resolvedMap, setResolvedMap] = useState<Record<string, ResolvedGuideCandidate>>({});
-  const [selectedPois, setSelectedPois] = useState<Record<string, McpPoiCandidate>>({});
-  const [traces, setTraces] = useState<McpToolTrace[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -156,61 +141,127 @@ export function GuideBatchImportSheet({
   const abortRef = useRef<AbortController | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
-  const cancelRunning = useCallback(() => {
-    abortRef.current?.abort();
-    abortRef.current = null;
+  const busy = !!operation;
+  const touched = useRef(false);
+  const editingDirtyRef = useRef(false);
+  const sheetRef = useRef<HTMLElement>(null);
+  const latestRead = useRef(0);
+  const setEditingDirty = useCallback((dirty: boolean) => {
+    editingDirtyRef.current = dirty;
+  }, []);
+  const handleEditingChange = useCallback((next: string | null) => {
+    if (!next) editingDirtyRef.current = false;
+    setEditingId(next);
+  }, []);
+  const refresh = useCallback(async () => {
+    const serial = ++latestRead.current;
+    const rows = await draftInbox.list();
+    if (serial !== latestRead.current) return;
+    setDrafts(rows);
+    if (!touched.current && rows.length) setTab('review');
   }, []);
 
   useEffect(() => {
+    if (!open) return;
+    const load = () => { void refresh().catch(() => setError('无法读取本机待确认列表，请检查可用存储空间')); };
+    load();
+    const unsubscribe = onDraftDelivery(load);
+    const before = document.activeElement;
+    sheetRef.current?.focus({ preventScroll: true });
     return () => {
-      cancelRunning();
+      unsubscribe();
+      abortRef.current?.abort();
+      editingDirtyRef.current = false;
+      setEditingId(null);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
     };
-  }, [cancelRunning]);
+  }, [open, refresh]);
 
   useEffect(() => {
-    if (!open) {
-      cancelRunning();
-      setParsing(false);
-      setResolving(false);
-      setSaving(false);
+    if (!touched.current) setCityHint((prev) => prev || inferDefaultCity(existingPlaces));
+  }, [existingPlaces]);
+
+  const run = async (label: string, task: Task) => {
+    if (abortRef.current) return;
+    touched.current = true;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setOperation(label);
+    setError(null);
+    setNotice(null);
+    try {
+      const message = await task(controller.signal);
+      if (message && !controller.signal.aborted) setNotice(message);
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setError(getFriendlyErrorMessage(err));
+        glassHaptics.reject();
+      }
+    } finally {
+      try { await refresh(); }
+      catch { setError('无法刷新待确认列表，请重新打开核对'); }
+      abortRef.current = null;
+      setOperation('');
+    }
+  };
+
+  const handleClose = () => {
+    if (pickingOnMap) return onCancelPick?.();
+    if (dialog) return setDialog(null);
+    if (busy) return;
+    if (editingId) {
+      if (editingDirtyRef.current) {
+        setDialog({
+          title: '放弃这条地点的修改？', label: '放弃', description: '原待确认内容会保留在这台设备上。',
+          action: async () => {
+            editingDirtyRef.current = false;
+            setEditingId(null);
+          },
+        });
+      } else {
+        setEditingId(null);
+      }
       return;
     }
-    setAiAvailable(hasLocalAiConfig());
-    setUseAiParse(false);
-    setCityHint((prev) => prev || inferDefaultCity(existingPlaces));
-  }, [open, existingPlaces, cancelRunning]);
-
-  const handleClose = useCallback(() => {
-    if (saving) return;
-    cancelRunning();
-    onClose();
-  }, [saving, cancelRunning, onClose]);
-
-  useEffect(() => {
-    if (!registerBackHandler) return;
-    if (!open) {
-      registerBackHandler(null);
-      return;
-    }
-    registerBackHandler(() => {
-      handleClose();
-      return true;
-    });
-    return () => registerBackHandler(null);
-  }, [open, registerBackHandler, handleClose]);
+    if (rawText.trim() || jsonText.trim()) {
+      setDialog({
+        title: '放弃未导入的内容？', label: '放弃', description: '已加入待确认的地点会保留在这台设备上。',
+        action: async () => { onClose(); },
+      });
+    } else onClose();
+  };
 
   useEffect(() => {
     if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
+    registerBackHandler?.(() => { handleClose(); return true; });
+    const handleKey = (event: KeyboardEvent) => {
+      if (dialog || event.defaultPrevented) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         handleClose();
       }
+      if (event.key !== 'Tab' || pickingOnMap || !sheetRef.current) return;
+      const targets = Array.from(sheetRef.current.querySelectorAll<HTMLElement>(
+        'button:enabled, input:enabled, textarea:enabled, a[href], summary, select:enabled',
+      )).filter((el) => el.getClientRects().length > 0);
+      const first = targets[0];
+      const last = targets.at(-1);
+      if (!first || !last) return;
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === sheetRef.current)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, handleClose]);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      registerBackHandler?.(null);
+      window.removeEventListener('keydown', handleKey);
+    };
+  });
 
   const promptPlaceInputs = useMemo<CitywalkPlaceInput[]>(
     () =>
@@ -252,202 +303,64 @@ export function GuideBatchImportSheet({
     }
   };
 
-  const handleParseGuide = async () => {
-    const trimmed = rawText.trim();
-    if (!trimmed || parsing || resolving || saving) return;
-    cancelRunning();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setParsing(true);
+  const changeTab = (value: Tab) => {
+    touched.current = true;
+    setTab(value);
     setError(null);
     setNotice(null);
-    setResolvedMap({});
-    setSelectedPois({});
-    setTraces([]);
+  };
 
-    try {
-      const result = await parseMultiPlaceGuide({
-        text: trimmed,
-        cityHint: cityHint.trim() || undefined,
-        useAi: aiAvailable && useAiParse,
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) return;
+  const importBatch = async (batch: DraftBatch, kind: 'file' | 'paste', clearPaste = true) => {
+    const count = await draftInbox.receive(batch, { kind });
+    if (kind === 'paste' && clearPaste) setJsonText('');
+    changeTab('review');
+    glassHaptics.confirm();
+    return `已加入 ${count} 个地点，选好位置后再存入`;
+  };
 
-      setCandidates(result.items);
-      if (result.cityHint && !cityHint.trim()) {
-        setCityHint(result.cityHint);
-      }
-      if (result.items.length === 0) {
-        setNotice('没有拆出明确的店铺名，试试把每个地点写成一行或带编号（如 1. 山城巷）');
-      } else if (result.warning) {
-        setNotice(result.warning);
-      } else if (result.usedAi) {
-        setNotice(`已用 AI 精细拆出 ${result.items.length} 个候选店铺，下一步点「高德校对位置」`);
-      } else {
-        setNotice(`本地已拆出 ${result.items.length} 个候选店铺，下一步点「高德校对位置」`);
-      }
-      glassHaptics.confirm();
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      glassHaptics.reject();
-      setError(getFriendlyErrorMessage(err, '攻略拆解失败，请稍后重试'));
-    } finally {
-      if (abortRef.current === controller) abortRef.current = null;
-      setParsing(false);
+  const handleParseGuide = () => run('正在拆解', async (signal) => {
+    const text = rawText.trim();
+    if (/^(?:\{|\[\s*\{|```(?:json)?\s*\{)/i.test(text)) {
+      const message = await importBatch(parseDraftBatch(rawText), 'paste', false);
+      setRawText('');
+      return message;
     }
-  };
+    const result = await parseMultiPlaceGuide({
+      text, cityHint: cityHint.trim() || undefined, useAi: aiAvailable && useAiParse, signal,
+    });
+    signal.throwIfAborted();
+    if (!result.items.length) throw new Error('没有拆出明确的店铺名，试试每行写一个地点');
+    const batch = validateDraftBatch({
+      formatVersion: 1,
+      items: result.items.map((item) => ({
+        name: item.name, addressHint: item.addressHint, cityHint: result.cityHint || cityHint || null,
+        category: item.category ?? '店铺', tags: item.tags, note: buildPlaceNoteFromCandidate(item),
+      })),
+    });
+    const count = await draftInbox.receive(batch, { kind: 'paste' });
+    setRawText('');
+    changeTab('review');
+    return [`已拆出 ${count} 个地点`, result.warning].filter(Boolean).join('。');
+  });
 
-  const handleResolveLocations = async () => {
-    const activeCandidates = candidates.filter((item) => item.selected);
-    if (activeCandidates.length === 0 || resolving || parsing || saving) return;
-
-    cancelRunning();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setResolving(true);
-    setError(null);
-    setNotice(null);
-
-    try {
-      const result = await resolveGuideCandidates(activeCandidates, {
-        cityHint: cityHint.trim() || undefined,
-        fallbackSdk: mapConfig?.sdk ?? null,
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) return;
-
-      const nextResolved: Record<string, ResolvedGuideCandidate> = {};
-      const nextSelectedPois: Record<string, McpPoiCandidate> = {};
-      let matchedCount = 0;
-
-      for (const item of result.items) {
-        nextResolved[item.candidate.id] = item;
-        if (item.primaryMatch) {
-          nextSelectedPois[item.candidate.id] = item.primaryMatch;
-          matchedCount += 1;
-        }
-      }
-
-      setResolvedMap(nextResolved);
-      setSelectedPois(nextSelectedPois);
-      setTraces(result.traces);
-
-      if (matchedCount === 0) {
-        setNotice('未在高德查到坐标，请确认已填写高德 Key 或补充城市名后重试');
-      } else {
-        setNotice(`已为 ${matchedCount} / ${activeCandidates.length} 个店铺校对高德位置，勾选后即可批量存入`);
-      }
-      glassHaptics.confirm();
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      glassHaptics.reject();
-      setError(getFriendlyErrorMessage(err, '高德位置校对失败，请检查网络或高德 Key 配置'));
-    } finally {
-      if (abortRef.current === controller) abortRef.current = null;
-      setResolving(false);
-    }
-  };
-
-  const toggleCandidate = (id: string) => {
-    glassHaptics.selection();
-    setCandidates((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, selected: !item.selected } : item)),
-    );
-  };
-
-  const chooseAlternativePoi = (candidateId: string, poi: McpPoiCandidate) => {
-    glassHaptics.selection();
-    setSelectedPois((prev) => ({ ...prev, [candidateId]: poi }));
-  };
-
-  const readyToSaveItems = useMemo(() => {
-    return candidates
-      .filter((item) => item.selected && Boolean(selectedPois[item.id]))
-      .map((item) => ({
-        candidate: item,
-        poi: selectedPois[item.id],
-        duplicate: findDuplicateExistingPlace(selectedPois[item.id], item.name, existingPlaces),
-      }));
-  }, [candidates, selectedPois, existingPlaces]);
-
-  const newSaveCount = useMemo(
-    () => readyToSaveItems.filter((entry) => !entry.duplicate).length,
-    [readyToSaveItems],
-  );
-
-  const handleBatchSave = async () => {
-    if (readyToSaveItems.length === 0 || saving) return;
-    setSaving(true);
-    setError(null);
-
-    const createdPlaces: PlaceDetail[] = [];
-    let skippedDuplicate = 0;
-    let failed = 0;
-    const runtimeExisting = [...existingPlaces];
-
-    try {
-      for (const { candidate, poi } of readyToSaveItems) {
-        const dup = findDuplicateExistingPlace(poi, candidate.name, runtimeExisting);
-        if (dup) {
-          skippedDuplicate += 1;
-          continue;
-        }
-        try {
-          const created = await api.createPlace({
-            name: poi.name || candidate.name,
-            coordinate: poi.coordinate,
-            address: poi.address ?? candidate.addressHint ?? null,
-            province: poi.province ?? null,
-            city: poi.city ?? (cityHint.trim() || null),
-            district: poi.district ?? null,
-            adcode: poi.adcode ?? null,
-            category: candidate.category ?? '店铺',
-            tags: candidate.tags,
-            status: 'want_to_go',
-            note: buildPlaceNoteFromCandidate(candidate),
-          });
-          createdPlaces.push(created);
-          runtimeExisting.push(created);
-        } catch {
-          failed += 1;
-        }
-      }
-
-      if (createdPlaces.length > 0) {
-        await onImported(createdPlaces);
-      }
-      const summary = formatBatchImportSummary({
-        created: createdPlaces.length,
-        skippedDuplicate,
-        failed,
-      });
-      if (createdPlaces.length > 0) {
-        glassHaptics.confirm();
-        onNotify?.(summary, failed > 0 ? 'info' : 'ok');
-        onClose();
-      } else {
-        glassHaptics.selection();
-        setNotice(summary);
-        onNotify?.(summary, failed > 0 ? 'error' : 'info');
-      }
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const traceSummary = useMemo(() => {
-    const mcpOk = traces.filter((t) => t.source === 'amap-mcp' && t.ok).length;
-    const fallbackOk = traces.filter((t) => t.source === 'amap-fallback' && t.ok).length;
-    const failed = traces.filter((t) => !t.ok).length;
-    return { mcpOk, fallbackOk, failed };
-  }, [traces]);
+  const actions = { busy, run, confirm: setDialog };
+  const dismiss = useDismissibleSheet({
+    enabled: open && isMobile && !pickingOnMap && !busy && !dialog,
+    onClose: handleClose,
+    scrollRef: sheetRef,
+  });
 
   return (
     <AnimatePresence>
       {open && (
         <motion.div
-          className={`modal-scrim ${isMobile ? 'bottom' : 'center'}`}
+          key="draft-sheet"
+          style={
+            pickingOnMap
+              ? { display: 'none' }
+              : dismiss.scrimStyle
+          }
+          className={`modal-scrim ${isMobile ? 'bottom v14-dismissible-scrim' : 'center'}`}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -455,47 +368,68 @@ export function GuideBatchImportSheet({
           onClick={handleClose}
         >
           <motion.section
-            className={`v13-cw-sheet ${isMobile ? 'mobile' : 'desktop'}`}
+            ref={sheetRef}
+            tabIndex={-1}
+            className={`draft-sheet v13-cw-sheet ${isMobile ? 'mobile' : 'desktop'}`}
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
-            initial={reduceMotion ? { opacity: 0 } : isMobile ? { y: 48, opacity: 0 } : { scale: 0.96, opacity: 0 }}
+            style={dismiss.sheetStyle}
+            transformTemplate={isMobile ? dismiss.sheetTransformTemplate : undefined}
+            initial={reduceMotion ? { opacity: 0 } : isMobile ? { y: 64, opacity: 0 } : { scale: 0.96, opacity: 0 }}
             animate={isMobile ? { y: 0, opacity: 1 } : { scale: 1, opacity: 1 }}
-            exit={reduceMotion ? { opacity: 0 } : isMobile ? { y: 40, opacity: 0 } : { scale: 0.96, opacity: 0 }}
+            exit={reduceMotion ? { opacity: 0 } : isMobile ? { y: 56, opacity: 0 } : { scale: 0.96, opacity: 0 }}
             transition={GLASS_SPRING}
             onClick={(e) => e.stopPropagation()}
           >
             {isMobile && (
               <button
-                type="button"
-                className="v13-cw-grabber"
-                aria-label="收起整篇攻略批量拆店"
-                onClick={handleClose}
+                className="v13-cw-grabber v14-sheet-grabber"
+                aria-label="收起批量添加地点"
+                {...dismiss.grabberProps}
               >
                 <span className="am-grabber-bar" aria-hidden="true" />
               </button>
             )}
 
-            <div className="v13-cw-head">
-              <h2 id={titleId} className="v13-cw-title">整篇攻略批量拆店</h2>
+            <div className="v13-cw-head v14-sheet-drag-header" {...dismiss.headerProps}>
+              <h2 id={titleId} className="v13-cw-title">批量添加地点</h2>
               <button
                 type="button"
                 className="am-circle-close"
                 data-glass-tier="dew"
                 onClick={handleClose}
-                disabled={saving}
+                disabled={busy}
                 aria-label="关闭窗口"
               >
                 <X size={18} strokeWidth={2.2} />
               </button>
             </div>
 
+            <div className="draft-tabs">
+              <LiquidGlassSegmented<Tab> ariaLabel="添加方式" value={tab} onChange={changeTab}
+                disabled={busy || !!editingId} svgRefraction={false}
+                options={[
+                  { value: 'guide', label: '攻略拆店' },
+                  { value: 'import', label: '导入清单' },
+                  { value: 'review', label: drafts.length ? `待确认 ${drafts.length}` : '待确认' },
+                ]} />
+            </div>
+            {error && <div className="form-error-banner draft-message" role="alert">
+              <AlertTriangle size={15} /><span>{error}</span>
+            </div>}
+            {(notice || operation) && <div className="v13-cw-notice draft-message" role="status">
+              <Info size={15} /><span>{operation || notice}</span>
+              {operation === '高德校对中' && <button type="button" className="draft-link"
+                onClick={() => abortRef.current?.abort()}>停止</button>}
+            </div>}
+            {tab === 'guide' && (
             <div className="v13-cw-scroll">
               {/* 1. External AI prompt bridge + Paste guide input */}
               <div className="am-card v13-cw-card">
                 <div className="v13-cw-section">
                   <div className="v13-cw-row-between">
-                    <span className="v13-cw-label">零 AI Key 玩法</span>
+                    <span className="v13-cw-label">整篇攻略批量拆店</span>
                     <button
                       type="button"
                       className="ya-btn ya-btn-secondary ya-btn-sm"
@@ -506,7 +440,7 @@ export function GuideBatchImportSheet({
                     </button>
                   </div>
                   <p className="v13-cw-sub">
-                    复制给豆包、ChatGPT 或千问生成带日落时段的探店清单，再整段粘贴到下方一键落图。
+                    生成游玩攻略后粘贴到下方，每次最多拆出 12 个地点。已有 JSON 文件可直接导入清单。
                   </p>
                 </div>
 
@@ -520,6 +454,7 @@ export function GuideBatchImportSheet({
                     className="v13-cw-input-inline"
                     placeholder="如 重庆、上海（留空自动识别）"
                     value={cityHint}
+                    disabled={busy}
                     onChange={(e) => setCityHint(e.target.value)}
                   />
 
@@ -531,6 +466,7 @@ export function GuideBatchImportSheet({
                     className="v13-cw-textarea"
                     placeholder="粘贴小红书、豆包、ChatGPT 或公众号的探店笔记，支持 1. 2. 编号、箭头路线或每行一店…"
                     value={rawText}
+                    disabled={busy}
                     onChange={(e) => setRawText(e.target.value)}
                   />
 
@@ -557,205 +493,34 @@ export function GuideBatchImportSheet({
                   <button
                     type="button"
                     className="ya-btn v13-settings-primary"
-                    disabled={!rawText.trim() || parsing || resolving || saving}
+                    disabled={!rawText.trim() || busy}
                     onClick={() => void handleParseGuide()}
                   >
-                    {parsing ? <span className="ya-breathe" /> : <Sparkles size={16} strokeWidth={2} />}
-                    <span>{parsing ? '正在拆解店铺…' : '拆解店铺'}</span>
+                    {busy ? <span className="ya-breathe" /> : <Sparkles size={16} strokeWidth={2} />}
+                    <span>{busy ? '正在拆解店铺…' : '拆解店铺'}</span>
                   </button>
                 </div>
               </div>
 
-              {error && (
-                <p className="form-error-banner" role="alert">
-                  <AlertTriangle size={14} strokeWidth={2} />
-                  <span>{error}</span>
-                </p>
-              )}
-
-              {notice && (
-                <div className="v13-cw-notice" role="status">
-                  <Info size={15} strokeWidth={2} aria-hidden="true" />
-                  <span>{notice}</span>
-                </div>
-              )}
-
-              {/* 2. Parsed candidates & AMap coordinate calibration */}
-              {candidates.length > 0 && (
-                <div className="am-card v13-cw-card">
-                  <div className="v13-cw-section">
-                    <div className="v13-cw-row-between">
-                      <span className="v13-cw-label">
-                        已拆出 {candidates.length} 个候选店铺
-                      </span>
-                      <button
-                        type="button"
-                        className="ya-btn ya-btn-secondary ya-btn-sm"
-                        disabled={
-                          resolving ||
-                          saving ||
-                          candidates.every((item) => !item.selected)
-                        }
-                        onClick={() => void handleResolveLocations()}
-                      >
-                        {resolving ? (
-                          <span className="ya-breathe" />
-                        ) : (
-                          <Search size={14} strokeWidth={2} />
-                        )}
-                        <span>{resolving ? '校对中…' : '高德校对位置'}</span>
-                      </button>
-                    </div>
-
-                    {traces.length > 0 && (
-                      <div className="v13-cw-trace-bar" aria-label="高德位置校对来源">
-                        {traceSummary.mcpOk > 0 && (
-                          <span className="v13-cw-trace-pill">
-                            高德 MCP · 地点校对 ({traceSummary.mcpOk})
-                          </span>
-                        )}
-                        {traceSummary.fallbackOk > 0 && (
-                          <span className="v13-cw-trace-pill is-fallback">
-                            高德搜索回退 ({traceSummary.fallbackOk})
-                          </span>
-                        )}
-                        {traceSummary.failed > 0 && (
-                          <span className="v13-cw-trace-pill is-error">
-                            未命中或失败 ({traceSummary.failed})
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {candidates.map((candidate) => {
-                    const resolved = resolvedMap[candidate.id];
-                    const activePoi = selectedPois[candidate.id] ?? null;
-                    const dup = activePoi
-                      ? findDuplicateExistingPlace(activePoi, candidate.name, existingPlaces)
-                      : null;
-                    const altOptions = resolved
-                      ? [
-                          ...(resolved.primaryMatch ? [resolved.primaryMatch] : []),
-                          ...resolved.alternatives,
-                        ]
-                      : [];
-
-                    return (
-                      <div key={candidate.id} className="v13-cw-candidate-row">
-                        <input
-                          type="checkbox"
-                          className="v13-cw-checkbox"
-                          checked={candidate.selected}
-                          aria-label={`选择 ${candidate.name}`}
-                          onChange={() => toggleCandidate(candidate.id)}
-                        />
-                        <div className="v13-cw-candidate-main">
-                          <div className="v13-cw-row-wrap">
-                            <span className="v13-cw-candidate-title">{candidate.name}</span>
-                            {candidate.category && (
-                              <span className="v13-cw-badge">{candidate.category}</span>
-                            )}
-                            {candidate.suggestedTimeSlot && (
-                              <span className="v13-cw-badge">{candidate.suggestedTimeSlot}</span>
-                            )}
-                            {dup && (
-                              <span className="v13-cw-badge is-dup">
-                                地点库已有「{dup.name}」
-                              </span>
-                            )}
-                          </div>
-
-                          {candidate.highlight && (
-                            <p className="v13-cw-sub">{candidate.highlight}</p>
-                          )}
-
-                          {resolved ? (
-                            activePoi ? (
-                              <>
-                                <div className="v13-cw-candidate-match">
-                                  <MapPin size={13} strokeWidth={2} aria-hidden="true" />
-                                  <span>
-                                    {activePoi.name}
-                                    {activePoi.address ? ` · ${activePoi.address}` : ''}
-                                  </span>
-                                  <span
-                                    className={`v13-cw-badge${resolved.source === 'amap-mcp' ? ' is-mcp' : ''}`}
-                                  >
-                                    {resolved.source === 'amap-mcp' ? '高德 MCP' : '高德搜索'}
-                                  </span>
-                                </div>
-                                {altOptions.length > 1 && (
-                                  <div className="v13-cw-alt-row" role="group" aria-label="切换备选地点">
-                                    {altOptions.slice(0, 3).map((option) => {
-                                      const picked = option.providerId === activePoi.providerId;
-                                      return (
-                                        <button
-                                          key={option.providerId}
-                                          type="button"
-                                          className="v13-cw-alt-btn"
-                                          aria-pressed={picked}
-                                          onClick={() => chooseAlternativePoi(candidate.id, option)}
-                                        >
-                                          {picked ? `✓ ${option.name}` : option.name}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </>
-                            ) : (
-                              <div className="v13-cw-candidate-match is-error">
-                                <AlertTriangle size={13} strokeWidth={2} aria-hidden="true" />
-                                <span>
-                                  {resolved.errorMessage || '未在高德查到坐标，可补充城市名后重试'}
-                                </span>
-                              </div>
-                            )
-                          ) : (
-                            <p className="v13-cw-sub">
-                              {candidate.addressHint
-                                ? `线索：${candidate.addressHint} · 待高德校对位置`
-                                : '待高德校对位置'}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
             </div>
-
-            {candidates.length > 0 && (
-              <div className="v13-cw-footer">
-                <span className="v13-cw-footer-meta">
-                  {readyToSaveItems.length > 0
-                    ? `待存入 ${newSaveCount} 个${
-                        readyToSaveItems.length > newSaveCount
-                          ? `（跳过 ${readyToSaveItems.length - newSaveCount} 个重复）`
-                          : ''
-                      }`
-                    : '请先点「高德校对位置」'}
-                </span>
-                <button
-                  type="button"
-                  className="ya-btn v13-settings-primary v13-cw-footer-cta"
-                  disabled={readyToSaveItems.length === 0 || saving || resolving}
-                  onClick={() => void handleBatchSave()}
-                >
-                  {saving ? (
-                    <span className="ya-breathe" />
-                  ) : (
-                    <ListChecks size={16} strokeWidth={2} />
-                  )}
-                  <span>{saving ? '正在批量存入…' : '一键批量存入地点库'}</span>
-                </button>
-              </div>
             )}
+            {tab === 'import' && <DraftImportPanel {...actions} raw={jsonText} onRaw={setJsonText}
+              onImport={importBatch} onReceived={() => changeTab('review')} />}
+            <DraftReviewList {...actions} active={tab === 'review'} drafts={drafts}
+              existingPlaces={existingPlaces} mapConfig={mapConfig} onImported={onImported}
+              onPickOnMap={onPickOnMap} onImport={() => changeTab('import')}
+              editingId={editingId} onEditingChange={handleEditingChange}
+              onEditingDirtyChange={setEditingDirty} />
           </motion.section>
         </motion.div>
       )}
+      {open && dialog && <GlassConfirmDialog key="draft-confirm" open title={dialog.title} description={dialog.description}
+            confirmLabel={dialog.label} tone={dialog.tone} busy={busy}
+            onCancel={() => setDialog(null)}
+            onConfirm={() => {
+              setDialog(null);
+              void run(dialog.label, dialog.action);
+            }} />}
     </AnimatePresence>
   );
 }

@@ -69,11 +69,13 @@ import {
   toWgs84,
 } from './coords';
 import { DEMO_SEED_PLACES, generateDemoCoverBlob } from './seedDemo';
-import { sanitizeExternalUrl, sanitizeLinkItems } from './urlSafety';
+import { MAX_LINK_TITLE_LENGTH, sanitizeExternalUrl, sanitizeLinkItems } from './urlSafety';
+import { validateDraftBatch, validateDraftItem, type DraftBatch, type DraftItem } from './draftExchange';
+import type { RelayConfig, RelayOrigin } from './draftRelay';
 
 const DB_NAME = 'urbex-route-local-v1';
-const DB_VERSION = 1;
-const ALL_STORE_NAMES = [
+const DB_VERSION = 2;
+const LIBRARY_STORE_NAMES = [
   'places',
   'images',
   'collections',
@@ -81,6 +83,8 @@ const ALL_STORE_NAMES = [
   'routes',
   'state',
 ] as const;
+const DRAFT_STORE_NAMES = ['drafts', 'draftReceipts', 'draftRelay'] as const;
+const DRAFT_RECEIPT_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 
 export const DEMO_SEED_VERSION = 2;
 export const DEMO_COLLECTION_ID = '22222222-2222-4222-8222-222222222201';
@@ -125,6 +129,27 @@ export interface LocalMapEngineStatus {
   usingLocalKey: boolean;
   usingServerSdk: boolean;
   missingForcedAmapKey: boolean;
+}
+
+export type DraftOrigin = { kind: 'file' | 'paste' } | RelayOrigin;
+
+export interface InboxDraft {
+  id: string;
+  item: DraftItem;
+  origin: DraftOrigin;
+  createdAt: string;
+  selectedCoordinate?: CoordinateInput;
+  remotePending?: boolean;
+}
+
+interface StoredDraft extends Omit<InboxDraft, 'id'> {
+  id: number;
+}
+
+interface StoredDraftReceipt {
+  relayUrl: string;
+  batchId: string;
+  retainedUntil: number;
 }
 
 interface StoredPlace {
@@ -272,7 +297,7 @@ function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
+    req.onupgradeneeded = (event) => {
       const db = req.result;
       if (!db.objectStoreNames.contains('places')) {
         db.createObjectStore('places', { keyPath: 'id' });
@@ -292,6 +317,12 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains('state')) {
         db.createObjectStore('state', { keyPath: 'key' });
+      }
+      if (event.oldVersion < 2) {
+        db.createObjectStore('drafts', { keyPath: 'id', autoIncrement: true });
+        const receipts = db.createObjectStore('draftReceipts', { keyPath: ['relayUrl', 'batchId'] });
+        receipts.createIndex('retainedUntil', 'retainedUntil');
+        db.createObjectStore('draftRelay', { keyPath: 'key' });
       }
     };
     req.onsuccess = () => {
@@ -341,6 +372,30 @@ function waitTransaction(tx: IDBTransaction): Promise<void> {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error('本地数据库事务提交失败'));
     tx.onabort = () => reject(tx.error ?? new Error('本地数据库事务已中止'));
+  });
+}
+
+function writeLocalTransaction<T>(
+  storeNames: string | string[],
+  write: (tx: IDBTransaction) => Promise<T>,
+  options?: IDBTransactionOptions,
+): Promise<T> {
+  return withStoreLock(async () => {
+    const db = await openDb();
+    const tx = db.transaction(storeNames, 'readwrite', options);
+    const done = waitTransaction(tx);
+    try {
+      const [result] = await Promise.all([write(tx), done]);
+      return result;
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {
+        // A request failure may have already aborted the transaction.
+      }
+      await done.catch(() => {});
+      throw error;
+    }
   });
 }
 
@@ -586,7 +641,11 @@ export function detectImageMediaType(bytes: Uint8Array): string | null {
   return null;
 }
 
-function normalizeValidatedLinks(rawLinks: unknown, errorCode: 'VALIDATION_ERROR' | 'INVALID_BACKUP'): LinkItem[] {
+function normalizeValidatedLinks(
+  rawLinks: unknown,
+  errorCode: 'VALIDATION_ERROR' | 'INVALID_BACKUP',
+  { strictTitleLength = false }: { strictTitleLength?: boolean } = {},
+): LinkItem[] {
   if (rawLinks === undefined) return [];
   if (!Array.isArray(rawLinks)) {
     throw new ApiClientError(422, errorCode, '链接列表格式无效');
@@ -600,9 +659,12 @@ function normalizeValidatedLinks(rawLinks: unknown, errorCode: 'VALIDATION_ERROR
     if (!safeUrl) {
       throw new ApiClientError(422, errorCode, '链接包含不允许的协议，仅支持 http:// 或 https://');
     }
-    const title =
-      typeof item.title === 'string' && item.title.trim() ? item.title.trim().slice(0, 160) : null;
-    result.push({ url: safeUrl, title });
+    const title = typeof item.title === 'string' ? item.title.trim() : '';
+    if (strictTitleLength && Array.from(title).length > MAX_LINK_TITLE_LENGTH) {
+      throw new ApiClientError(422, errorCode, '链接标题最多 160 字');
+    }
+    const normalizedTitle = strictTitleLength ? title : title.slice(0, MAX_LINK_TITLE_LENGTH);
+    result.push({ url: safeUrl, title: normalizedTitle || null });
   }
   return result;
 }
@@ -769,7 +831,7 @@ async function seedDemoDatasetUnlocked(): Promise<void> {
 
   // Single atomic readwrite transaction across all 6 stores (never clears existing user data).
   const db = await openDb();
-  const tx = db.transaction([...ALL_STORE_NAMES], 'readwrite');
+  const tx = db.transaction([...LIBRARY_STORE_NAMES], 'readwrite');
   const placeStore = tx.objectStore('places');
   const imageStore = tx.objectStore('images');
   const collectionStore = tx.objectStore('collections');
@@ -799,7 +861,7 @@ export async function seedDemoDataset(): Promise<void> {
 export const importDemoDataset = seedDemoDataset;
 
 /**
- * Destructively reset the entire local library inside a single atomic transaction.
+ * Destructively reset the local library and draft inbox in a single transaction.
  * Intended only for explicit danger-zone actions guarded by secondary confirmation in UI.
  */
 export async function resetLocalLibrary(
@@ -807,13 +869,9 @@ export async function resetLocalLibrary(
 ): Promise<void> {
   return withStoreLock(async () => {
     const db = await openDb();
-    const tx = db.transaction([...ALL_STORE_NAMES], 'readwrite');
-    tx.objectStore('places').clear();
-    tx.objectStore('images').clear();
-    tx.objectStore('collections').clear();
-    tx.objectStore('departures').clear();
-    tx.objectStore('routes').clear();
-    tx.objectStore('state').clear();
+    const storeNames = [...LIBRARY_STORE_NAMES, ...DRAFT_STORE_NAMES];
+    const tx = db.transaction(storeNames, 'readwrite');
+    for (const name of storeNames) tx.objectStore(name).clear();
     tx.objectStore('state').put({
       key: 'singleton',
       basketIds: [],
@@ -929,6 +987,260 @@ async function toPlaceDetail(place: StoredPlace): Promise<PlaceDetail> {
     createdAt: place.createdAt,
   };
 }
+
+function buildStoredPlace(payload: PlaceCreatePayload): StoredPlace {
+  if (!isValidCoordinate(payload.coordinate?.lng, payload.coordinate?.lat)) {
+    throw new ApiClientError(422, 'VALIDATION_ERROR', '地点坐标无效');
+  }
+  const safeLinks = normalizeValidatedLinks(payload.links, 'VALIDATION_ERROR');
+  const wgs = toWgs84(payload.coordinate);
+  const now = new Date().toISOString();
+  return {
+    id: generateUuid(),
+    name: payload.name.trim(),
+    wgsLng: wgs.lng,
+    wgsLat: wgs.lat,
+    address: payload.address?.trim() || null,
+    province: payload.province?.trim() || null,
+    city: payload.city?.trim() || null,
+    district: payload.district?.trim() || null,
+    adcode: payload.adcode?.trim() || null,
+    category: payload.category?.trim() || null,
+    additionalCategories: (payload.additionalCategories ?? []).filter(Boolean),
+    tags: (payload.tags ?? []).filter(Boolean),
+    status: payload.status ?? 'want_to_go',
+    accessStatus: payload.accessStatus ?? 'unknown',
+    accessInfoDate: payload.accessInfoDate?.trim() || null,
+    note: payload.note?.trim() || null,
+    transportNote: payload.transportNote?.trim() || null,
+    links: safeLinks,
+    imageIds: [],
+    deletedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+type DraftMergePatch = Pick<PlacePatchPayload, 'note' | 'tags' | 'links'>;
+
+// Use the same limits as the PlacePatch API so the approved additions can be
+// applied to either local or private server places without truncating them.
+export function buildDraftMergePatch(
+  existing: Pick<PlaceDetail, 'note' | 'tags' | 'links'>,
+  delta: PlacePatchPayload,
+): DraftMergePatch {
+  const patch: DraftMergePatch = {};
+  const addition = delta.note?.trim();
+  const originalNote = existing.note ?? '';
+  if (addition && !('\n\n' + originalNote.trim() + '\n\n').includes('\n\n' + addition + '\n\n')) {
+    const note = originalNote ? originalNote + '\n\n' + addition : addition;
+    if (Array.from(note).length > 10_000) {
+      throw new ApiClientError(422, 'VALIDATION_ERROR', '合并后的备注最多 10,000 字');
+    }
+    patch.note = note;
+  }
+
+  const tags = [...existing.tags];
+  const seenTags = new Set(tags.map((tag) => tag.trim()));
+  for (const rawTag of delta.tags ?? []) {
+    const tag = rawTag.trim();
+    if (!tag || seenTags.has(tag)) continue;
+    if (Array.from(tag).length > 64) {
+      throw new ApiClientError(422, 'VALIDATION_ERROR', '每个标签最多 64 字');
+    }
+    seenTags.add(tag);
+    tags.push(tag);
+  }
+  if (tags.length > existing.tags.length) {
+    if (tags.length > 50) throw new ApiClientError(422, 'VALIDATION_ERROR', '每个地点最多有 50 个标签');
+    patch.tags = tags;
+  }
+
+  const links = [...existing.links];
+  for (const link of normalizeValidatedLinks(delta.links, 'VALIDATION_ERROR', { strictTitleLength: true })) {
+    if (!links.some((current) => current.url.trim() === link.url)) links.push(link);
+  }
+  if (links.length > existing.links.length) {
+    if (links.length > 50) throw new ApiClientError(422, 'VALIDATION_ERROR', '每个地点最多有 50 个链接');
+    patch.links = links;
+  }
+  return patch;
+}
+
+async function getActiveStoredPlace(store: IDBObjectStore, placeId: string): Promise<StoredPlace> {
+  const place = await idbReq<StoredPlace | undefined>(store.get(placeId));
+  if (!place || place.deletedAt) {
+    throw new ApiClientError(404, 'NOT_FOUND', '找不到对应地点');
+  }
+  return place;
+}
+
+function getDraftKey(id: string): number | null {
+  const key = Number(id);
+  return Number.isSafeInteger(key) && key > 0 && String(key) === id ? key : null;
+}
+
+async function requireDraft(store: IDBObjectStore, id: string): Promise<StoredDraft> {
+  const key = getDraftKey(id);
+  const draft = key === null ? undefined : await idbReq<StoredDraft | undefined>(store.get(key));
+  if (!draft) throw new ApiClientError(404, 'NOT_FOUND', '找不到待确认草稿');
+  return draft;
+}
+
+function requireDraftReady(draft: StoredDraft): void {
+  if (draft.remotePending) {
+    throw new ApiClientError(409, 'REQUEST_ERROR', '这条草稿的保存结果待核对');
+  }
+}
+
+function updateStoredDraft(
+  id: string,
+  update: (draft: StoredDraft) => void,
+  options?: IDBTransactionOptions,
+): Promise<void> {
+  return writeLocalTransaction('drafts', async (tx) => {
+    const store = tx.objectStore('drafts');
+    const draft = await requireDraft(store, id);
+    update(draft);
+    store.put(draft);
+  }, options);
+}
+
+export const draftInbox = {
+  async receive(batch: DraftBatch, origin: DraftOrigin): Promise<number> {
+    const { items } = validateDraftBatch(batch);
+    const storedOrigin: DraftOrigin = origin.kind === 'relay'
+      ? {
+        kind: 'relay',
+        relayUrl: origin.relayUrl,
+        batchId: origin.batchId,
+        senderId: origin.senderId,
+        ...(origin.senderName ? { senderName: origin.senderName } : {}),
+        receivedAt: origin.receivedAt,
+      }
+      : { kind: origin.kind };
+    const stores = storedOrigin.kind === 'relay' ? ['drafts', 'draftReceipts'] : 'drafts';
+    // The caller may acknowledge the relay only after durable local receipt.
+    return writeLocalTransaction(stores, async (tx) => {
+      const now = Date.now();
+      if (storedOrigin.kind === 'relay') {
+        const receipts = tx.objectStore('draftReceipts');
+        const { relayUrl, batchId } = storedOrigin;
+        const previous = await idbReq<StoredDraftReceipt | undefined>(receipts.get([relayUrl, batchId]));
+        if (previous && previous.retainedUntil > now) return 0;
+        const expired = await idbReq(receipts.index('retainedUntil').getAllKeys(IDBKeyRange.upperBound(now)));
+        for (const key of expired) receipts.delete(key);
+        receipts.put({
+          relayUrl,
+          batchId,
+          retainedUntil: now + DRAFT_RECEIPT_RETENTION_MS,
+        } satisfies StoredDraftReceipt);
+      }
+      const drafts = tx.objectStore('drafts');
+      const createdAt = new Date(now).toISOString();
+      for (const item of items) {
+        drafts.add({ item, origin: storedOrigin, createdAt } satisfies Omit<StoredDraft, 'id'>);
+      }
+      return items.length;
+    }, { durability: 'strict' });
+  },
+
+  async list(): Promise<InboxDraft[]> {
+    const drafts = await getAll<StoredDraft>('drafts');
+    return drafts.map((draft) => ({ ...draft, id: String(draft.id) }));
+  },
+
+  async edit(id: string, item: DraftItem): Promise<void> {
+    const validated = validateDraftItem(item);
+    await updateStoredDraft(id, (draft) => {
+      draft.item = validated;
+      delete draft.selectedCoordinate;
+    });
+  },
+
+  async selectCoordinate(id: string, coordinate: CoordinateInput | null): Promise<void> {
+    if (coordinate && (!isValidCoordinate(coordinate.lng, coordinate.lat)
+      || (coordinate.coordinateSystem !== 'WGS84' && coordinate.coordinateSystem !== 'GCJ02'))) {
+      throw new ApiClientError(422, 'VALIDATION_ERROR', '地点坐标无效');
+    }
+    await updateStoredDraft(id, (draft) => {
+      if (coordinate) {
+        draft.selectedCoordinate = {
+          lng: coordinate.lng,
+          lat: coordinate.lat,
+          coordinateSystem: coordinate.coordinateSystem,
+        };
+      } else {
+        delete draft.selectedCoordinate;
+      }
+    });
+  },
+
+  async markRemotePending(id: string, pending: boolean): Promise<void> {
+    await updateStoredDraft(id, (draft) => {
+      if (pending) {
+        requireDraftReady(draft);
+        draft.remotePending = true;
+      } else {
+        delete draft.remotePending;
+      }
+    }, { durability: 'strict' });
+  },
+
+  async discard(id: string): Promise<void> {
+    const key = getDraftKey(id);
+    if (key !== null) await withStoreLock(() => deleteOne('drafts', key));
+  },
+
+  async commitPlace(id: string, payload: PlaceCreatePayload): Promise<PlaceDetail> {
+    await ensureLocalInitialized();
+    const place = await writeLocalTransaction(['drafts', 'places'], async (tx) => {
+      const drafts = tx.objectStore('drafts');
+      const draft = await requireDraft(drafts, id);
+      requireDraftReady(draft);
+      const record = buildStoredPlace(payload);
+      tx.objectStore('places').add(record);
+      drafts.delete(draft.id);
+      return record;
+    });
+    return toPlaceDetail(place);
+  },
+
+  async mergePlace(id: string, placeId: string, delta: PlacePatchPayload): Promise<PlaceDetail> {
+    await ensureLocalInitialized();
+    const place = await writeLocalTransaction(['drafts', 'places'], async (tx) => {
+      const drafts = tx.objectStore('drafts');
+      const places = tx.objectStore('places');
+      const draft = await requireDraft(drafts, id);
+      requireDraftReady(draft);
+      const existing = await getActiveStoredPlace(places, placeId);
+      const patch = buildDraftMergePatch(existing, delta);
+      const next = Object.keys(patch).length
+        ? { ...existing, ...patch, updatedAt: new Date().toISOString() }
+        : existing;
+      if (next !== existing) places.put(next);
+      drafts.delete(draft.id);
+      return next;
+    });
+    return toPlaceDetail(place);
+  },
+
+  async getRelay(): Promise<RelayConfig | null> {
+    const config = await getOne<RelayConfig>('draftRelay', 'singleton');
+    return config ? { relayUrl: config.relayUrl, receiverToken: config.receiverToken } : null;
+  },
+
+  async setRelay(config: RelayConfig | null): Promise<void> {
+    await withStoreLock(async () => {
+      if (config) {
+        const { relayUrl, receiverToken } = config;
+        await putOne('draftRelay', { key: 'singleton', relayUrl, receiverToken });
+      } else {
+        await deleteOne('draftRelay', 'singleton');
+      }
+    });
+  },
+};
 
 async function compressImageFile(
   file: File,
@@ -1979,83 +2291,54 @@ export const localStore = {
 
   async createPlace(payload: PlaceCreatePayload): Promise<PlaceDetail> {
     await ensureLocalInitialized();
-    if (!isValidCoordinate(payload.coordinate?.lng, payload.coordinate?.lat)) {
-      throw new ApiClientError(422, 'VALIDATION_ERROR', '地点坐标无效');
-    }
-    const safeLinks = normalizeValidatedLinks(payload.links, 'VALIDATION_ERROR');
-    const wgs = toWgs84(payload.coordinate);
-    const now = new Date().toISOString();
-    const record: StoredPlace = {
-      id: generateUuid(),
-      name: payload.name.trim(),
-      wgsLng: wgs.lng,
-      wgsLat: wgs.lat,
-      address: payload.address?.trim() || null,
-      province: payload.province?.trim() || null,
-      city: payload.city?.trim() || null,
-      district: payload.district?.trim() || null,
-      adcode: payload.adcode?.trim() || null,
-      category: payload.category?.trim() || null,
-      additionalCategories: (payload.additionalCategories ?? []).filter(Boolean),
-      tags: (payload.tags ?? []).filter(Boolean),
-      status: payload.status ?? 'want_to_go',
-      accessStatus: payload.accessStatus ?? 'unknown',
-      accessInfoDate: payload.accessInfoDate?.trim() || null,
-      note: payload.note?.trim() || null,
-      transportNote: payload.transportNote?.trim() || null,
-      links: safeLinks,
-      imageIds: [],
-      deletedAt: null,
-      createdAt: now,
-      updatedAt: now,
-    };
+    const record = buildStoredPlace(payload);
     await putOne('places', record);
     return toPlaceDetail(record);
   },
 
   async updatePlace(placeId: string, payload: PlacePatchPayload): Promise<PlaceDetail> {
     await ensureLocalInitialized();
-    const existing = await getOne<StoredPlace>('places', placeId);
-    if (!existing || existing.deletedAt) {
-      throw new ApiClientError(404, 'NOT_FOUND', '找不到对应地点');
-    }
-    const next: StoredPlace = { ...existing, updatedAt: new Date().toISOString() };
-    if (payload.name !== undefined) next.name = payload.name.trim();
-    if (payload.coordinate !== undefined) {
-      if (!isValidCoordinate(payload.coordinate.lng, payload.coordinate.lat)) {
-        throw new ApiClientError(422, 'VALIDATION_ERROR', '地点坐标无效');
+    const place = await writeLocalTransaction('places', async (tx) => {
+      const places = tx.objectStore('places');
+      const existing = await getActiveStoredPlace(places, placeId);
+      const next: StoredPlace = { ...existing, updatedAt: new Date().toISOString() };
+      if (payload.name !== undefined) next.name = payload.name.trim();
+      if (payload.coordinate !== undefined) {
+        if (!isValidCoordinate(payload.coordinate.lng, payload.coordinate.lat)) {
+          throw new ApiClientError(422, 'VALIDATION_ERROR', '地点坐标无效');
+        }
+        const wgs = toWgs84(payload.coordinate);
+        next.wgsLng = wgs.lng;
+        next.wgsLat = wgs.lat;
+        // A user-picked position is validated above, so the row is usable again.
+        delete next.coordinateQuarantine;
       }
-      const wgs = toWgs84(payload.coordinate);
-      next.wgsLng = wgs.lng;
-      next.wgsLat = wgs.lat;
-      // A user-picked position is validated above: the row is repaired, not quarantined any more.
-      delete next.coordinateQuarantine;
-    }
-    if (payload.address !== undefined) next.address = payload.address?.trim() || null;
-    if (payload.province !== undefined) next.province = payload.province?.trim() || null;
-    if (payload.city !== undefined) next.city = payload.city?.trim() || null;
-    if (payload.district !== undefined) next.district = payload.district?.trim() || null;
-    if (payload.adcode !== undefined) next.adcode = payload.adcode?.trim() || null;
-    if (payload.category !== undefined) next.category = payload.category?.trim() || null;
-    if (payload.additionalCategories !== undefined) {
-      next.additionalCategories = payload.additionalCategories.filter(Boolean);
-    }
-    if (payload.tags !== undefined) next.tags = payload.tags.filter(Boolean);
-    if (payload.status !== undefined) next.status = payload.status;
-    if (payload.accessStatus !== undefined) next.accessStatus = payload.accessStatus;
-    if (payload.accessInfoDate !== undefined) {
-      next.accessInfoDate = payload.accessInfoDate?.trim() || null;
-    }
-    if (payload.note !== undefined) next.note = payload.note?.trim() || null;
-    if (payload.transportNote !== undefined) {
-      next.transportNote = payload.transportNote?.trim() || null;
-    }
-    if (payload.links !== undefined) {
-      next.links = normalizeValidatedLinks(payload.links, 'VALIDATION_ERROR');
-    }
-
-    await putOne('places', next);
-    return toPlaceDetail(next);
+      if (payload.address !== undefined) next.address = payload.address?.trim() || null;
+      if (payload.province !== undefined) next.province = payload.province?.trim() || null;
+      if (payload.city !== undefined) next.city = payload.city?.trim() || null;
+      if (payload.district !== undefined) next.district = payload.district?.trim() || null;
+      if (payload.adcode !== undefined) next.adcode = payload.adcode?.trim() || null;
+      if (payload.category !== undefined) next.category = payload.category?.trim() || null;
+      if (payload.additionalCategories !== undefined) {
+        next.additionalCategories = payload.additionalCategories.filter(Boolean);
+      }
+      if (payload.tags !== undefined) next.tags = payload.tags.filter(Boolean);
+      if (payload.status !== undefined) next.status = payload.status;
+      if (payload.accessStatus !== undefined) next.accessStatus = payload.accessStatus;
+      if (payload.accessInfoDate !== undefined) {
+        next.accessInfoDate = payload.accessInfoDate?.trim() || null;
+      }
+      if (payload.note !== undefined) next.note = payload.note?.trim() || null;
+      if (payload.transportNote !== undefined) {
+        next.transportNote = payload.transportNote?.trim() || null;
+      }
+      if (payload.links !== undefined) {
+        next.links = normalizeValidatedLinks(payload.links, 'VALIDATION_ERROR');
+      }
+      places.put(next);
+      return next;
+    });
+    return toPlaceDetail(place);
   },
 
   async deletePlace(placeId: string): Promise<void> {
@@ -3037,7 +3320,7 @@ export const localStore = {
 
       // Phase 2: single atomic readwrite transaction across all 6 stores with latest seedVersion.
       const db = await openDb();
-      const tx = db.transaction([...ALL_STORE_NAMES], 'readwrite');
+      const tx = db.transaction([...LIBRARY_STORE_NAMES], 'readwrite');
       const placeStore = tx.objectStore('places');
       const imageStore = tx.objectStore('images');
       const collectionStore = tx.objectStore('collections');

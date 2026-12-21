@@ -30,6 +30,33 @@ export function resolveAmapMapStyle(theme: 'akari' | 'yoru', fpv3dBuildings = fa
   return theme === 'yoru' ? 'amap://styles/darkblue' : 'amap://styles/normal';
 }
 
+/**
+ * Shift a GCJ-02 camera center so the visual target lands in the center of the unobstructed map
+ * viewport (above the mobile bottom sheet or left of the desktop right drawer).
+ */
+export function offsetGcjCenterForInsets(
+  lng: number,
+  lat: number,
+  zoom: number,
+  insets: { isMobile: boolean; rightInsetPx: number; bottomInsetPx: number },
+): [number, number] {
+  const safeLat = Math.max(-85, Math.min(85, lat));
+  const cosLat = Math.max(0.1, Math.cos((safeLat * Math.PI) / 180));
+  const metersPerPx = (156543.03392 * cosLat) / Math.pow(2, zoom);
+  let targetLng = lng;
+  let targetLat = safeLat;
+  if (insets.isMobile && insets.bottomInsetPx > 0) {
+    // Shift camera center south so the target dot sits higher in the visible top area.
+    const deltaLat = ((insets.bottomInsetPx / 2) * metersPerPx) / 111320;
+    targetLat = Math.max(-85, safeLat - deltaLat);
+  } else if (!insets.isMobile && insets.rightInsetPx > 0) {
+    // Shift camera center east so the target dot sits left of the desktop side panel.
+    const deltaLng = ((insets.rightInsetPx / 2) * metersPerPx) / (111320 * cosLat);
+    targetLng = lng + deltaLng;
+  }
+  return [targetLng, targetLat];
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -69,6 +96,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     pickMode,
     draftPin,
     userLocation,
+    suppressInitialPlacesFit = false,
     routeOverlay,
     distanceOverlay,
     vectorOverlays,
@@ -84,6 +112,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     onMapPick,
     onScaleChange,
     onCameraChange,
+    onUserMapInteraction,
     onViewportChange,
     onTileError,
     onSdkError,
@@ -105,6 +134,12 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
   const trafficLayerRef = useRef<any>(null);
   const lastViewRef = useRef<{ center: [number, number]; zoom: number } | null>(null);
   const hasFittedRef = useRef(false);
+  const userInteractedRef = useRef(false);
+  const lastLocatedKeyRef = useRef<string | null>(null);
+  const initialUserLocRef = useRef(userLocation);
+  initialUserLocRef.current = userLocation;
+  const suppressFitRef = useRef(suppressInitialPlacesFit);
+  suppressFitRef.current = suppressInitialPlacesFit;
   const backdropRefresh = useMemo(() => createGlassBackdropRefresh(MAP_BACKDROP_SETTLE_DELAYS, true), []);
 
   const pickModeRef = useRef(pickMode);
@@ -117,6 +152,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     onMapPick,
     onScaleChange,
     onCameraChange,
+    onUserMapInteraction,
     onViewportChange,
     onTileError,
   });
@@ -126,6 +162,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     onMapPick,
     onScaleChange,
     onCameraChange,
+    onUserMapInteraction,
     onViewportChange,
     onTileError,
   };
@@ -168,6 +205,20 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
       }
       if (options.rotation !== undefined && typeof map.setRotation === 'function') {
         map.setRotation(options.rotation, immediate, durationMs);
+      }
+    },
+    resetNorth: () => {
+      if (!map) return;
+      const reduced =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const durationMs = reduced ? 0 : 420;
+      if (typeof map.setRotation === 'function') {
+        map.setRotation(0, reduced, durationMs);
+      }
+      if (typeof map.setPitch === 'function') {
+        map.setPitch(0, reduced, durationMs);
       }
     },
     zoomIn: () => {
@@ -242,15 +293,19 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
         const el = containerRef.current;
         if (cancelled || !el) return;
         const savedView = lastViewRef.current;
+        const bootUserLoc = initialUserLocRef.current;
+        const bootCenter = bootUserLoc && !bootUserLoc.skipCamera
+          ? offsetGcjCenterForInsets(bootUserLoc.lng, bootUserLoc.lat, 15.5, insetRef.current)
+          : [106.5715, 29.5473];
         const map = new AMap.Map(el, {
-          zoom: savedView?.zoom ?? 12.5,
+          zoom: savedView?.zoom ?? (bootUserLoc && !bootUserLoc.skipCamera ? 15.5 : 12.5),
           zooms: [3, 20],
-          center: savedView?.center ?? [106.5715, 29.5473],
+          center: savedView?.center ?? bootCenter,
           viewMode: '3D',
           pitch: 0,
           rotation: 0,
-          rotateEnable: false,
-          pitchEnable: false,
+          rotateEnable: true,
+          pitchEnable: true,
           skyColor: '#091426',
           mapStyle: resolveAmapMapStyle(theme, false),
           showBuildingBlock: true,
@@ -273,7 +328,18 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
           const wgs = gcj02ToWgs84(gcjLng, gcjLat);
           const pitch = typeof map.getPitch === 'function' ? Number(map.getPitch()) || 0 : 0;
           const rotation = typeof map.getRotation === 'function' ? Number(map.getRotation()) || 0 : 0;
-          cb({ wgsLng: wgs.lng, wgsLat: wgs.lat, gcjLng, gcjLat, zoom, pitch, rotation, supports3d: true });
+          cb({
+            wgsLng: wgs.lng,
+            wgsLat: wgs.lat,
+            gcjLng,
+            gcjLat,
+            zoom,
+            pitch,
+            rotation,
+            pitchDeg: pitch,
+            rotationDeg: -rotation,
+            supports3d: true,
+          });
         };
 
         const updateScale = () => {
@@ -318,6 +384,16 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
             }, 1000);
           }
         };
+        const markUserInteraction = () => {
+          userInteractedRef.current = true;
+          callbacksRef.current.onUserMapInteraction?.();
+        };
+        const onWheelInteraction = () => markUserInteraction();
+        const onMultiTouchStart = (ev: TouchEvent) => {
+          if (ev.touches.length >= 2) markUserInteraction();
+        };
+        el.addEventListener('wheel', onWheelInteraction, { passive: true });
+        el.addEventListener('touchstart', onMultiTouchStart, { passive: true });
         const backdropEvents: [string, () => void][] = [
           ['complete', complete],
           ['mapmove', updateMotion],
@@ -328,11 +404,13 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
           ['moveend', finishMotion],
           ['resize', updateScale],
           ['movestart', () => { cancelColdSettle(); backdropRefresh.cancel(); }],
-          ['dragstart', () => { cancelColdSettle(); backdropRefresh.cancel(); }],
+          ['dragstart', () => { markUserInteraction(); cancelColdSettle(); backdropRefresh.cancel(); }],
           ['zoomstart', () => { cancelColdSettle(); backdropRefresh.cancel(); }],
         ];
         for (const [event, handler] of backdropEvents) map.on(event, handler);
         unbindBackdropEvents = () => {
+          el.removeEventListener('wheel', onWheelInteraction);
+          el.removeEventListener('touchstart', onMultiTouchStart);
           for (const [event, handler] of backdropEvents) map.off(event, handler);
         };
 
@@ -451,6 +529,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
       roadNetLayerRef.current = null;
       trafficLayerRef.current = null;
       hasFittedRef.current = false;
+      lastLocatedKeyRef.current = null;
       if (instance) {
         try {
           const c = instance.getCenter?.();
@@ -490,8 +569,8 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     if (!map) return;
     try {
       map.setStatus?.({
-        rotateEnable: Boolean(fpv3dBuildings),
-        pitchEnable: Boolean(fpv3dBuildings),
+        rotateEnable: true,
+        pitchEnable: true,
       });
       const immediate =
         typeof window !== 'undefined' &&
@@ -520,8 +599,11 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
       map.remove(userOverlaysRef.current);
       userOverlaysRef.current = [];
     }
-    if (!userLocation) return;
-    const { lng, lat, accuracy } = userLocation;
+    if (!userLocation) {
+      lastLocatedKeyRef.current = null;
+      return;
+    }
+    const { lng, lat, accuracy, seq, skipCamera } = userLocation;
     const center = [lng, lat];
     const circle = new AMap.Circle({
       center, radius: accuracy, fillColor: '#4f6ce8', fillOpacity: 0.16,
@@ -536,7 +618,20 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     });
     userOverlaysRef.current = [circle, dot];
     map.add(userOverlaysRef.current);
-    map.setZoomAndCenter(Math.max(map.getZoom(), 16), center);
+    const locKey = `${lng.toFixed(6)},${lat.toFixed(6)},${Math.round(accuracy)},${seq ?? 0}`;
+    if (lastLocatedKeyRef.current !== locKey) {
+      lastLocatedKeyRef.current = locKey;
+      if (!skipCamera) {
+        hasFittedRef.current = true;
+        const reduced =
+          typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const targetZoom = Math.max(map.getZoom(), 15.5);
+        const offsetCenter = offsetGcjCenterForInsets(lng, lat, targetZoom, insetRef.current);
+        map.setZoomAndCenter(targetZoom, offsetCenter, reduced, reduced ? 0 : 420);
+      }
+    }
   }, [map, userLocation]);
 
   // Sync distance filter circle overlay
@@ -748,10 +843,14 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     }
 
     if (!hasFittedRef.current && places.length > 0) {
+      if (suppressInitialPlacesFit || initialUserLocRef.current || userInteractedRef.current) {
+        return;
+      }
       hasFittedRef.current = true;
+      const { isMobile: mob, rightInsetPx: rIn, bottomInsetPx: bIn } = insetRef.current;
       if (places.length === 1) {
         const c = places[0].amapCoordinate;
-        map.setZoomAndCenter(14.5, [c.lng, c.lat]);
+        map.setZoomAndCenter(14.5, offsetGcjCenterForInsets(c.lng, c.lat, 14.5, insetRef.current));
       } else {
         const lngs = places.map((p) => p.amapCoordinate.lng);
         const lats = places.map((p) => p.amapCoordinate.lat);
@@ -759,10 +858,10 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
           [Math.min(...lngs), Math.min(...lats)],
           [Math.max(...lngs), Math.max(...lats)],
         );
-        map.setBounds(bounds, false, [90, 90, 90, 90]);
+        map.setBounds(bounds, false, [90, mob ? 72 : rIn + 90, mob ? bIn + 80 : 90, 90]);
       }
     }
-  }, [map, places, selectedPlaceId, basketIds, pinnedPlaceIds]);
+  }, [map, places, selectedPlaceId, basketIds, pinnedPlaceIds, suppressInitialPlacesFit]);
 
   // Sync draggable draft pin
   useEffect(() => {

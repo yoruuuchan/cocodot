@@ -50,8 +50,10 @@ import { glassHaptics } from '../../utils/glassHaptics';
 import { GLASS_SPRING } from '../../utils/glassOptics';
 import { getPreciseLocation } from '../../utils/location';
 import { readClipboardText } from '../../utils/nativeBridge';
+import { useDismissibleSheet } from './useDismissibleSheet';
 import '../../styles/v12-settings-share.css';
 import '../../styles/v13-intake.css';
+import '../../styles/v14-apple-sheets.css';
 
 export interface MobileAddDraftPrefill {
   providerId?: string;
@@ -216,6 +218,8 @@ export function MobileAddPlaceSheet({
   onNotify,
 }: MobileAddPlaceSheetProps) {
   const [view, setView] = useState<'main' | 'search' | 'quick'>('main');
+  const [viewDir, setViewDir] = useState<1 | -1>(1);
+  const sheetRef = useRef<HTMLElement | null>(null);
   const [inputText, setInputText] = useState('');
   const [parsing, setParsing] = useState(false);
   const [localDraft, setLocalDraft] = useState<{ text: string; draft: MobileAddDraftPrefill } | null>(null);
@@ -352,6 +356,7 @@ export function MobileAddPlaceSheet({
     setPoiLoading(false);
     setPoiLoadingMore(false);
     setQuickLocating(false);
+    setViewDir(-1);
     setView('main');
   }, []);
 
@@ -382,6 +387,7 @@ export function MobileAddPlaceSheet({
   const openQuickPinView = useCallback(() => {
     glassHaptics.selection();
     setQuickSaveError('');
+    setViewDir(1);
     setView('quick');
     void locateQuickPin();
   }, [locateQuickPin]);
@@ -717,11 +723,36 @@ export function MobileAddPlaceSheet({
   const showOnlineParseBar = Boolean(trimmed) && (!parsedCoord || looksLikeLinkOrShare);
   const quickDefaultNamePreview = buildQuickPinDefaultName();
 
+  const dismiss = useDismissibleSheet({
+    enabled: open,
+    onClose: handleClose,
+    scrollRef: sheetRef,
+  });
+
+  const subviewVariants = {
+    enter: (direction: 1 | -1) =>
+      reduceMotion
+        ? { opacity: 0, x: 0 }
+        : { x: direction > 0 ? '24%' : '-14%', opacity: 0 },
+    center: { x: 0, opacity: 1 },
+    exit: (direction: 1 | -1) =>
+      reduceMotion
+        ? { opacity: 0, x: 0 }
+        : { x: direction > 0 ? '-12%' : '26%', opacity: 0 },
+  };
+  const subviewTransition = reduceMotion
+    ? { duration: 0.01 }
+    : {
+        x: { type: 'spring' as const, stiffness: 420, damping: 36, mass: 0.9 },
+        opacity: { duration: 0.16 },
+      };
+
   return (
     <AnimatePresence>
       {open && (
         <motion.div
-          className="modal-scrim bottom"
+          className="modal-scrim bottom v14-dismissible-scrim"
+          style={dismiss.scrimStyle}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -729,18 +760,27 @@ export function MobileAddPlaceSheet({
           onClick={handleClose}
         >
           <motion.section
+            ref={sheetRef}
             className={`am-add-sheet v12-add-sheet am-motion-sheet${isSearchView && canSearchPoi ? ' v12-add-sheet-search' : ''}`}
             role="dialog"
             aria-modal="true"
             aria-label={isSearchView ? '搜索添加' : isQuickView ? '闪电速记' : '添加地点'}
+            style={dismiss.sheetStyle}
+            transformTemplate={dismiss.sheetTransformTemplate}
             initial={reduceMotion ? { opacity: 0 } : { y: 64, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             exit={reduceMotion ? { opacity: 0 } : { y: 56, opacity: 0 }}
             transition={GLASS_SPRING}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="am-grabber-bar" style={{ marginTop: 8, marginBottom: 0 }} aria-hidden="true" />
-            <div className="am-add-head">
+            <button
+              className="v14-sheet-grabber"
+              aria-label="收起添加地点"
+              {...dismiss.grabberProps}
+            >
+              <span className="am-grabber-bar" aria-hidden="true" />
+            </button>
+            <div className="am-add-head v14-sheet-drag-header" {...dismiss.headerProps}>
               <button
                 type="button"
                 className="am-circle-close"
@@ -765,6 +805,19 @@ export function MobileAddPlaceSheet({
                 </button>
               )}
             </div>
+
+            <div className="v14-add-nav-stage">
+              <AnimatePresence mode="popLayout" initial={false} custom={viewDir}>
+                <motion.div
+                  key={view}
+                  className="v14-add-nav-page"
+                  custom={viewDir}
+                  variants={subviewVariants}
+                  initial="enter"
+                  animate="center"
+                  exit="exit"
+                  transition={subviewTransition}
+                >
 
             {isSearchView ? (
               !canSearchPoi ? (
@@ -848,9 +901,20 @@ export function MobileAddPlaceSheet({
 
                   <div className="am-add-scroll v12-poi-scroll">
                     {poiLoading && (
-                      <div className="am-card v12-poi-status-card" role="status">
-                        <span className="ya-breathe" />
-                        <span>正在搜索高德地点…</span>
+                      <div
+                        className="am-card v14-poi-skeleton-list"
+                        role="status"
+                        aria-label="正在搜索高德地点"
+                      >
+                        {[0, 1, 2, 3].map((idx) => (
+                          <div key={idx} className="v14-poi-skeleton-row" aria-hidden="true">
+                            <span className="v14-skel-circle" />
+                            <span className="v14-skel-lines">
+                              <span className="v14-skel-line is-title" />
+                              <span className="v14-skel-line is-sub" />
+                            </span>
+                          </div>
+                        ))}
                       </div>
                     )}
 
@@ -1378,7 +1442,7 @@ export function MobileAddPlaceSheet({
                             <ListChecks size={18} strokeWidth={1.9} />
                           </span>
                           <span className="am-list-main">
-                            <span className="am-list-title">整篇攻略批量拆店</span>
+                            <span className="am-list-title">整篇攻略批量拆店 · 地点清单</span>
                           </span>
                           <ChevronRight size={16} strokeWidth={2} className="am-muted-chevron" />
                         </button>
@@ -1422,6 +1486,7 @@ export function MobileAddPlaceSheet({
                         className="am-list-row"
                         onClick={() => {
                           glassHaptics.selection();
+                          setViewDir(1);
                           setView('search');
                         }}
                       >
@@ -1499,6 +1564,9 @@ export function MobileAddPlaceSheet({
                 </div>
               </>
             )}
+                </motion.div>
+              </AnimatePresence>
+            </div>
           </motion.section>
         </motion.div>
       )}

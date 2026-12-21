@@ -134,7 +134,7 @@ Route planning puts weather checks, nearby discovery, travel times, road-snapped
 Field tools for architectural photography, sunset timing, and pre-flight airspace checks all dock alongside the map so the viewport stays usable.
 
 - **Coco Sun Compass (offline astronomy engine)**: Zero network calls and zero paid APIs. It computes sunrise, sunset, blue hour, golden hour, solar altitude, and true-north azimuth for any spot and date, drawing live incident sun rays, shadow lines, and the daylight sector on the map. Mobile uses the three-detent liquid-glass sheet: collapsed keeps the rays clear, half opens the dial and time scrubber, and expanded shows all six solar phases.
-- **3D Aerial Framing entry and HUD**: Jump straight into the 3D framing HUD using AMap's `amap://styles/dark` 3D buildings and tilted view to check camera heading, building occlusion, and street depth before heading out.
+- **3D Aerial Framing Easter egg HUD**: Tap the version number 10 times in the mobile home footer to trigger the orbital dive Easter egg into AMap's `amap://styles/dark` 3D buildings and tilted view to check camera heading, building occlusion, and street depth before heading out.
 - **Neutral airspace reference layers**: Both basemap engines support local GeoJSON / KML vector imports and authenticated HTTPS XYZ tile layers. Access credentials stay isolated on-device and are **never included in shared configs or ZIP backups**. Built-in presets cover US FAA UASFM, European ED-269 (with custom member-state NAA endpoints and offline import), and OpenAIP BYO-Key layers; mainland China workflows include one-tap WGS-84 copy and links to official UOM / DJI GEO verification portals.
 
 <table>

@@ -154,6 +154,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     pickMode,
     draftPin,
     userLocation,
+    suppressInitialPlacesFit = false,
     routeOverlay,
     distanceOverlay,
     vectorOverlays,
@@ -169,6 +170,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     onMapPick,
     onScaleChange,
     onCameraChange,
+    onUserMapInteraction,
     onViewportChange,
     onTileError,
     onLoadError,
@@ -186,8 +188,13 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
   const userMarkerRef = useRef<maplibregl.Marker | null>(null);
   const draftMarkerRef = useRef<maplibregl.Marker | null>(null);
   const hasFittedRef = useRef(false);
+  const userInteractedRef = useRef(false);
   const lastLocatedKeyRef = useRef<string | null>(null);
   const initialCenterRef = useRef(initialCenterWgs);
+  const initialUserLocRef = useRef(userLocation);
+  initialUserLocRef.current = userLocation;
+  const suppressFitRef = useRef(suppressInitialPlacesFit);
+  suppressFitRef.current = suppressInitialPlacesFit;
   const [zoomLevel, setZoomLevel] = useState(11.5);
   const backdropRefresh = useMemo(() => createGlassBackdropRefresh(MAP_BACKDROP_SETTLE_DELAYS, true), []);
 
@@ -209,6 +216,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     onMapPick,
     onScaleChange,
     onCameraChange,
+    onUserMapInteraction,
     onViewportChange,
     onTileError,
     onLoadError,
@@ -219,6 +227,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     onMapPick,
     onScaleChange,
     onCameraChange,
+    onUserMapInteraction,
     onViewportChange,
     onTileError,
     onLoadError,
@@ -367,9 +376,16 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     styleLoadedRef.current = false;
 
     const startCenter = initialCenterRef.current;
+    const bootUserWgs = initialUserLocRef.current
+      ? gcjToSafeWgs84(initialUserLocRef.current.lng, initialUserLocRef.current.lat)
+      : null;
     // A persisted camera position from an older build may hold a coordinate MapLibre rejects.
     const safeStartCenter =
-      startCenter && isValidWgs84(startCenter.lng, startCenter.lat) ? startCenter : undefined;
+      bootUserWgs
+        ? { lng: bootUserWgs.lng, lat: bootUserWgs.lat, zoom: 15.2 }
+        : startCenter && isValidWgs84(startCenter.lng, startCenter.lat)
+          ? startCenter
+          : undefined;
     const webglOpts = getAmapWebglOptions(glassEnabled);
     const map = new maplibregl.Map({
       container: el,
@@ -408,14 +424,18 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
       const center = map.getCenter();
       const zoom = map.getZoom();
       const gcj = wgs84ToGcj02(center.lng, center.lat);
+      const pitch = map.getPitch();
+      const bearing = map.getBearing();
       cb({
         wgsLng: center.lng,
         wgsLat: center.lat,
         gcjLng: gcj.lng,
         gcjLat: gcj.lat,
         zoom,
-        pitch: map.getPitch(),
-        rotation: map.getBearing(),
+        pitch,
+        rotation: bearing,
+        pitchDeg: pitch,
+        rotationDeg: bearing,
         supports3d: true,
       });
     };
@@ -538,12 +558,30 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     map.on('error', handleError);
     map.on('move', updateMotion);
     map.on('zoom', updateMotion);
+    map.on('rotate', updateMotion);
+    map.on('pitch', updateMotion);
     map.on('moveend', finishMotion);
     map.on('zoomend', finishMotion);
+    map.on('rotateend', finishMotion);
+    map.on('pitchend', finishMotion);
     map.on('resize', updateScale);
-    map.on('movestart', backdropRefresh.cancel);
-    map.on('zoomstart', backdropRefresh.cancel);
-    map.on('dragstart', backdropRefresh.cancel);
+    const markUserInteraction = (evt?: { originalEvent?: unknown }) => {
+      if (evt && !evt.originalEvent) return;
+      userInteractedRef.current = true;
+      callbacksRef.current.onUserMapInteraction?.();
+    };
+    map.on('movestart', (evt) => {
+      markUserInteraction(evt);
+      backdropRefresh.cancel();
+    });
+    map.on('zoomstart', (evt) => {
+      markUserInteraction(evt);
+      backdropRefresh.cancel();
+    });
+    map.on('dragstart', (evt) => {
+      markUserInteraction(evt);
+      backdropRefresh.cancel();
+    });
     registerCanvas();
     updateScale();
 
@@ -762,6 +800,15 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
         map.easeTo({ ...next, duration: Math.max(250, options.durationMs ?? 950) });
       }
     },
+    resetNorth: () => {
+      const map = mapRef.current;
+      if (!map) return;
+      const reduced =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      map.easeTo({ bearing: 0, pitch: 0, duration: reduced ? 0 : 420 });
+    },
     zoomIn: () => mapRef.current?.zoomIn(),
     zoomOut: () => mapRef.current?.zoomOut(),
     fitPlaces: (list) => {
@@ -791,20 +838,24 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     },
   }));
 
-  // Initial fit to user's places once on mount
+  // Initial fit to user's places once on mount (waits while startup auto-locate is pending)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || hasFittedRef.current || places.length === 0) return;
+    if (suppressInitialPlacesFit || initialUserLocRef.current || userInteractedRef.current) {
+      return;
+    }
     const points = validWgsPoints(places.map((p) => p.coordinate));
     if (points.length === 0) return;
     hasFittedRef.current = true;
+    const { rightInsetPx: rInset, bottomInsetPx: bInset } = insetRef.current;
     fitCameraToPoints<maplibregl.LngLatBounds>(map, () => new maplibregl.LngLatBounds(), points, {
       duration: 0,
       singleZoom: 13.5,
       maxZoom: 13.5,
-      padding: { top: 60, left: 44, right: 44, bottom: 120 },
+      padding: { top: 60, left: 44, right: 44 + rInset, bottom: 120 + bInset },
     });
-  }, [places]);
+  }, [places, suppressInitialPlacesFit]);
 
   // Render place markers (with screen-space clustering when zoomed out)
   useEffect(() => {
@@ -907,14 +958,28 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
         .setLngLat([userWgs.lng, userWgs.lat])
         .addTo(map);
 
-      const locKey = `${userLocation.lng.toFixed(6)},${userLocation.lat.toFixed(6)},${Math.round(userLocation.accuracy)}`;
+      const locKey = `${userLocation.lng.toFixed(6)},${userLocation.lat.toFixed(6)},${Math.round(userLocation.accuracy)},${userLocation.seq ?? 0}`;
       if (lastLocatedKeyRef.current !== locKey) {
         lastLocatedKeyRef.current = locKey;
-        map.flyTo({
-          center: [userWgs.lng, userWgs.lat],
-          zoom: Math.max(map.getZoom(), 15.2),
-          duration: 420,
-        });
+        if (!userLocation.skipCamera) {
+          hasFittedRef.current = true;
+          const reduced =
+            typeof window !== 'undefined' &&
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          const { rightInsetPx: rInset, bottomInsetPx: bInset } = insetRef.current;
+          map.flyTo({
+            center: [userWgs.lng, userWgs.lat],
+            zoom: Math.max(map.getZoom(), 15.2),
+            padding: {
+              top: 40,
+              left: 40,
+              right: 40 + rInset,
+              bottom: 40 + bInset,
+            },
+            duration: reduced ? 0 : 420,
+          });
+        }
       }
     } else {
       lastLocatedKeyRef.current = null;

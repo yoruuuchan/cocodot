@@ -12,7 +12,7 @@ const FLOATING_INSET = 24;
 const OPEN_INSET = 8;
 const COLLAPSED_LIFT = COLLAPSED_HEIGHT + FLOATING_INSET;
 const DOCK_TRAVEL = 84 - (FLOATING_INSET - OPEN_INSET);
-const OPAQUE_VIEWPORT_RATIO = 0.64;
+const OPAQUE_VIEWPORT_RATIO = 0.8;
 const CONTROLS_FADE_FRACTION = 0.3;
 const DRAG_SLOP = 4;
 
@@ -69,6 +69,7 @@ export function resolveMobileSheetSnap(
 
 export function useMobileSnapSheet(enabled: boolean) {
   const [snap, setSnap] = useState<MobileSnap>('half');
+  const [settledSnap, setSettledSnap] = useState<MobileSnap>('half');
   const [viewportHeight, setViewportHeight] = useState(() =>
     typeof window === 'undefined' ? 844 : window.innerHeight,
   );
@@ -121,6 +122,7 @@ export function useMobileSnapSheet(enabled: boolean) {
     if (entering || reduceMotion || (Math.abs(distance) < 0.25 && Math.abs(momentum) < 6)) {
       liftPx.jump(targetLift);
       setSettling(false);
+      setSettledSnap(snap);
       settleGlassMotion();
       return;
     }
@@ -133,11 +135,12 @@ export function useMobileSnapSheet(enabled: boolean) {
       restSpeed: 6,
       onComplete: () => {
         setSettling(false);
+        setSettledSnap(snap);
         settleGlassMotion();
       },
     });
     return () => animation.stop();
-  }, [enabled, dragging, reduceMotion, targetLift, liftPx]);
+  }, [enabled, dragging, reduceMotion, snap, targetLift, liftPx]);
 
   useMotionValueEvent(liftPx, 'change', () => {
     if (enabled && (dragging || settling)) notifyGlassMotion({ degradeCanvas: true });
@@ -289,7 +292,16 @@ export function useMobileSnapSheet(enabled: boolean) {
   };
 
   return {
-    snap, setSnap, isMoving: dragging || settling, settledHeightPx: heights[snap],
+    snap, setSnap, settledSnap, isMoving: dragging || settling, settledHeightPx: heights[snap],
+    maxHeightPx: expanded,
+    scrollTailPx: settledSnap === 'half' ? expanded - half : 0,
+    collapsedLift: COLLAPSED_LIFT,
+    collapsedHeight: COLLAPSED_HEIGHT,
+    halfHeight: half,
+    opaqueHeight,
+    dockTravel: DOCK_TRAVEL,
+    floatingInset: FLOATING_INSET,
+    openInset: OPEN_INSET,
     liftPx, heightPx, dock, coverage, mapControlsOpacity, grabberProps, scrollRef,
   };
 }

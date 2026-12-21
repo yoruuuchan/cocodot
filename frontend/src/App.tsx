@@ -20,6 +20,8 @@ import {
   setUnauthorizedListener,
 } from './api/client';
 import { isNativeApp } from './local/amapKeys';
+import { syncDrafts } from './local/draftDelivery';
+import { DraftRelayError } from './local/draftRelay';
 import { getCoordinateQuarantineReport, markCoordinateQuarantineNotified } from './local/localStore';
 import type {
   AccessStatus,
@@ -37,6 +39,7 @@ import type {
   SavedRoute,
 } from './api/types';
 import { AuthGate } from './components/AuthGate';
+import { AppUpdateDialog } from './components/AppUpdateDialog';
 import { BasketPanel } from './components/BasketPanel';
 import { FilterPopover, countActiveFilters, type ActiveFilters } from './components/FilterPopover';
 import { FloatingControls } from './components/FloatingControls';
@@ -47,6 +50,7 @@ import type {
   MapCameraHandle,
   MapDistanceOverlay,
   MapRouteOverlay,
+  MapUserLocation,
 } from './components/MapCanvas/FallbackCanvasMap';
 import { MapStage } from './components/MapCanvas/MapStage';
 import { MobileAddPlaceSheet, type MobileAddDraftPrefill } from './components/mobile/MobileAddPlaceSheet';
@@ -105,6 +109,12 @@ import {
 } from './hooks/useIncomingShare';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { useAppPreferences } from './utils/appPreferences';
+import {
+  AUTO_UPDATE_DELAY_MS,
+  checkForAppUpdate,
+  shouldShowAutoUpdatePrompt,
+  type UpdateReleaseInfo,
+} from './utils/appUpdater';
 import { formatNowHHMM, wgs84ToGcj02Display } from './utils/format';
 import { glassHaptics } from './utils/glassHaptics';
 import { getPreciseLocation, getQuickLocationSilent } from './utils/location';
@@ -177,6 +187,8 @@ export function App() {
   const { pinnedIds } = useUserProfile();
   const pinnedPlaceIds = useMemo(() => new Set(pinnedIds), [pinnedIds]);
   const autoLocatedOnStartRef = useRef(false);
+  const autoUpdateCheckedRef = useRef(false);
+  const manualUpdateAbortRef = useRef<AbortController | null>(null);
 
   // Auth state — local-first & Android APK boot straight to the map with zero password wall
   const [authState, setAuthState] = useState<'checking' | 'unauthenticated' | 'authenticated'>(() =>
@@ -195,6 +207,13 @@ export function App() {
   const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([]);
   const [recentPlaces, setRecentPlaces] = useState<RecentPlaceEntry[]>(() => loadRecentPlaces());
   const [userWgsCoord, setUserWgsCoord] = useState<{ lng: number; lat: number } | null>(null);
+  const [userLocation, setUserLocation] = useState<MapUserLocation | null>(null);
+  const [autoLocatePhase, setAutoLocatePhase] = useState<'pending' | 'resolved' | 'skipped'>(() =>
+    prefs.autoLocateOnStart ? 'pending' : 'skipped',
+  );
+  const userLocationSeqRef = useRef(0);
+  const userInteractedWithMapRef = useRef(false);
+  const updateDialogBackHandlerRef = useRef<(() => boolean) | null>(null);
 
   // Search & filter state
   const [searchText, setSearchText] = useState('');
@@ -290,6 +309,11 @@ export function App() {
   >(null);
   const routeExportRequest = useRef<AbortController | null>(null);
   const [droneHudActive, setDroneHudActive] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateRelease, setUpdateRelease] = useState<UpdateReleaseInfo | null>(null);
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
+  const [updateDialogIsAuto, setUpdateDialogIsAuto] = useState(false);
+  const [availableUpdateVersion, setAvailableUpdateVersion] = useState<string | null>(null);
 
   // Selected place detail & nearby
   const [placeDetail, setPlaceDetail] = useState<PlaceDetail | null>(null);
@@ -335,13 +359,14 @@ export function App() {
   // while any of them is open, and wakes on close. When Settings hosts an active glass overlay
   // (nav-app dropdown or update confirm dialog), briefly wake the engine until it closes.
   const glassSleeping =
-    (mobileSettingsOpen && !settingsGlassOverlayActive) ||
-    mobileAddOpen ||
-    batchImportOpen ||
-    feedbackOpen ||
-    keyGuideOpen ||
-    locationShareCard !== null ||
-    routeExport !== null;
+    !updateDialogOpen &&
+    ((mobileSettingsOpen && !settingsGlassOverlayActive) ||
+      mobileAddOpen ||
+      (batchImportOpen && mapPickLabel === null) ||
+      feedbackOpen ||
+      keyGuideOpen ||
+      locationShareCard !== null ||
+      routeExport !== null);
   useLayoutEffect(() => {
     if (!glassSleeping) return;
     setGlassEnginePaused(true);
@@ -367,27 +392,83 @@ export function App() {
     void StatusBar.setOverlaysWebView({ overlay: true }).catch(() => {});
   }, [theme, droneHudActive]);
 
-  // Optional silent geolocation on startup when enabled in Settings
+  const applyResolvedUserLocation = useCallback(
+    (
+      wgsLng: number,
+      wgsLat: number,
+      accuracy: number,
+      options: { suppressPlacesFit?: boolean; skipCamera?: boolean } = {},
+    ) => {
+      const safeAccuracy = Number.isFinite(accuracy) && accuracy > 0 ? accuracy : 25;
+      const [gcjLng, gcjLat] = wgs84ToGcj02Display(wgsLng, wgsLat);
+      userLocationSeqRef.current += 1;
+      setUserWgsCoord({ lng: wgsLng, lat: wgsLat });
+      setUserLocation({
+        lng: gcjLng,
+        lat: gcjLat,
+        accuracy: safeAccuracy,
+        seq: userLocationSeqRef.current,
+        skipCamera: options.skipCamera,
+      });
+      if (options.suppressPlacesFit) {
+        setAutoLocatePhase('resolved');
+      }
+    },
+    [],
+  );
+
+  // Release initial places-fit suppression if the user disables autoLocateOnStart while pending.
   useEffect(() => {
-    if (authState !== 'authenticated' || !prefs.autoLocateOnStart || autoLocatedOnStartRef.current) {
+    if (!prefs.autoLocateOnStart && autoLocatePhase === 'pending') {
+      setAutoLocatePhase('skipped');
+    }
+  }, [prefs.autoLocateOnStart, autoLocatePhase]);
+
+  // Silent geolocation on startup: holds initial fitPlaces BEFORE GPS resolves (up to 4s fallback),
+  // and never hijacks the camera if the user already panned/zoomed the map or selected a place.
+  useEffect(() => {
+    if (
+      authState !== 'authenticated' ||
+      !prefs.autoLocateOnStart ||
+      !onboardingHandled ||
+      onboardingOpen ||
+      autoLocatedOnStartRef.current
+    ) {
       return;
     }
     autoLocatedOnStartRef.current = true;
     let cancelled = false;
+    let timedOut = false;
+    const fallbackTimer = window.setTimeout(() => {
+      timedOut = true;
+      setAutoLocatePhase((prev) => (prev === 'pending' ? 'skipped' : prev));
+    }, 4000);
+
     getPreciseLocation()
-      .then(({ coordinate }) => {
+      .then(({ coordinate, accuracy }) => {
+        window.clearTimeout(fallbackTimer);
         if (cancelled) return;
-        setUserWgsCoord({ lng: coordinate.lng, lat: coordinate.lat });
-        const [gcjLng, gcjLat] = wgs84ToGcj02Display(coordinate.lng, coordinate.lat);
-        mapRef.current?.flyTo(gcjLng, gcjLat, 15);
+        const userMovedAway =
+          timedOut || userInteractedWithMapRef.current || backStateRef.current.surface.kind !== 'none';
+        applyResolvedUserLocation(coordinate.lng, coordinate.lat, accuracy, {
+          suppressPlacesFit: !userMovedAway,
+          skipCamera: userMovedAway,
+        });
+        if (userMovedAway) {
+          setAutoLocatePhase((prev) => (prev === 'pending' ? 'skipped' : prev));
+        }
       })
       .catch(() => {
-        // Silent fallback on startup so denied GPS never interrupts browsing
+        window.clearTimeout(fallbackTimer);
+        if (cancelled) return;
+        // Silent fallback: allow initial places overview fit when GPS is unavailable or denied.
+        setAutoLocatePhase((prev) => (prev === 'pending' ? 'skipped' : prev));
       });
     return () => {
       cancelled = true;
+      window.clearTimeout(fallbackTimer);
     };
-  }, [authState, prefs.autoLocateOnStart]);
+  }, [authState, prefs.autoLocateOnStart, onboardingHandled, onboardingOpen, applyResolvedUserLocation]);
 
   // Toast helper
   const pushToast = useCallback(
@@ -420,6 +501,119 @@ export function App() {
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  useEffect(() => () => manualUpdateAbortRef.current?.abort(), []);
+
+  useEffect(() => {
+    if (authState !== 'authenticated' || !onboardingHandled || onboardingOpen) return;
+    let active = true;
+    let checking = false;
+    const check = async () => {
+      if (checking || document.visibilityState === 'hidden' || navigator.onLine === false) return;
+      checking = true;
+      let count = 0;
+      try {
+        count = await syncDrafts();
+      } catch (error) {
+        if (error instanceof DraftRelayError) {
+          count = error.receivedCount;
+          if (active && error.status === 401) pushToast('私人中转配对已失效，请在导入清单中重新连接');
+        }
+      } finally {
+        checking = false;
+      }
+      if (active && count) {
+        pushToast(`已收到 ${count} 个待确认地点`, {
+          tone: 'ok', actionLabel: '查看', onAction: () => setBatchImportOpen(true),
+        });
+      }
+    };
+    void check();
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('online', check);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('online', check);
+    };
+  }, [authState, onboardingHandled, onboardingOpen, pushToast]);
+
+  // Silent startup update check (1.8s after entering main map, never colliding with onboarding)
+  useEffect(() => {
+    if (
+      authState !== 'authenticated' ||
+      !prefs.autoCheckUpdates ||
+      !onboardingHandled ||
+      onboardingOpen ||
+      autoUpdateCheckedRef.current
+    ) {
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      autoUpdateCheckedRef.current = true;
+      return;
+    }
+
+    let cancelled = false;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      if (cancelled || autoUpdateCheckedRef.current) return;
+      autoUpdateCheckedRef.current = true;
+      void checkForAppUpdate({ mode: 'auto', signal: controller.signal })
+        .then((result) => {
+          if (cancelled || result.status !== 'update-available' || !result.release) return;
+          setAvailableUpdateVersion(result.release.version);
+          if (shouldShowAutoUpdatePrompt(result.release)) {
+            setUpdateRelease(result.release);
+            setUpdateDialogIsAuto(true);
+            setUpdateDialogOpen(true);
+          }
+        })
+        .catch(() => {
+          // Silent failure during startup check so offline/slow network never shows red errors.
+        });
+    }, AUTO_UPDATE_DELAY_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [authState, prefs.autoCheckUpdates, onboardingHandled, onboardingOpen]);
+
+  const handleManualCheckUpdate = useCallback(() => {
+    if (checkingUpdate) return;
+    autoUpdateCheckedRef.current = true;
+    manualUpdateAbortRef.current?.abort();
+    const controller = new AbortController();
+    manualUpdateAbortRef.current = controller;
+    setCheckingUpdate(true);
+    void checkForAppUpdate({ mode: 'manual', signal: controller.signal })
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        if (result.status === 'update-available' && result.release) {
+          setAvailableUpdateVersion(result.release.version);
+          setUpdateRelease(result.release);
+          setUpdateDialogIsAuto(false);
+          setUpdateDialogOpen(true);
+        } else if (result.status === 'up-to-date') {
+          setAvailableUpdateVersion(null);
+          pushToast(result.message ?? '当前已是最新版本', { tone: 'ok' });
+        } else {
+          pushToast(result.message ?? '检查更新失败，请稍后重试', { tone: 'error' });
+        }
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        pushToast('检查更新失败，请检查网络后重试', { tone: 'error' });
+      })
+      .finally(() => {
+        if (manualUpdateAbortRef.current === controller) {
+          manualUpdateAbortRef.current = null;
+          setCheckingUpdate(false);
+        }
+      });
+  }, [checkingUpdate, pushToast]);
 
   useIncomingShare({
     enabled: authState === 'authenticated',
@@ -716,7 +910,7 @@ export function App() {
       wgsLng = loc.coordinate.lng;
       wgsLat = loc.coordinate.lat;
       accuracyMeters = Number.isFinite(loc.accuracy) ? loc.accuracy : null;
-      setUserWgsCoord({ lng: wgsLng, lat: wgsLat });
+      applyResolvedUserLocation(wgsLng, wgsLat, loc.accuracy);
     } catch (err) {
       if (userWgsCoord) {
         wgsLng = userWgsCoord.lng;
@@ -759,7 +953,7 @@ export function App() {
       capturedAt,
       amapUrl,
     };
-  }, [userWgsCoord]);
+  }, [userWgsCoord, applyResolvedUserLocation]);
 
   const handleShareMyLocationImage = useCallback(async () => {
     try {
@@ -803,8 +997,8 @@ export function App() {
 
   const handleMarkMyLocation = useCallback(async () => {
     try {
-      const { coordinate } = await getPreciseLocation();
-      setUserWgsCoord({ lng: coordinate.lng, lat: coordinate.lat });
+      const { coordinate, accuracy } = await getPreciseLocation();
+      applyResolvedUserLocation(coordinate.lng, coordinate.lat, accuracy);
       const [gcjLng, gcjLat] = wgs84ToGcj02Display(coordinate.lng, coordinate.lat);
       setDraftPin({ lng: gcjLng, lat: gcjLat });
       setPickedFormCoord({
@@ -827,7 +1021,7 @@ export function App() {
         isLocationSettingsError(err),
       );
     }
-  }, [pushToast, pushLocationFeedbackToast]);
+  }, [pushToast, pushLocationFeedbackToast, applyResolvedUserLocation]);
 
   const handleSharePlaceSummary = useCallback(
     async (placeId: string, fallbackName: string) => {
@@ -1350,6 +1544,7 @@ export function App() {
   }, []);
 
   const backStateRef = useRef({
+    updateDialogOpen,
     onboardingOpen,
     lightboxIndex,
     keyGuideOpen,
@@ -1368,6 +1563,7 @@ export function App() {
     cancelActiveMapPick,
   });
   backStateRef.current = {
+    updateDialogOpen,
     onboardingOpen,
     lightboxIndex,
     keyGuideOpen,
@@ -1397,6 +1593,12 @@ export function App() {
     if (!isNativeApp()) return;
     const handlePromise = CapApp.addListener('backButton', () => {
       const s = backStateRef.current;
+      if (s.updateDialogOpen) {
+        if (!updateDialogBackHandlerRef.current?.()) {
+          setUpdateDialogOpen(false);
+        }
+        return;
+      }
       if (s.onboardingOpen) {
         finishOnboarding('skipped');
         return;
@@ -1435,6 +1637,10 @@ export function App() {
         return;
       }
       if (s.batchImportOpen) {
+        if (s.pickingActive) {
+          s.cancelActiveMapPick();
+          return;
+        }
         if (!batchImportBackHandlerRef.current?.()) {
           setBatchImportOpen(false);
         }
@@ -1608,7 +1814,7 @@ export function App() {
             ? mobileHomeHeightPx
             : 0;
   const foregroundModalOpen =
-    filterOpen || mobileAddOpen || batchImportOpen || settingsOpen || feedbackOpen || keyGuideOpen ||
+    updateDialogOpen || filterOpen || mobileAddOpen || (batchImportOpen && !pickingOnMap) || settingsOpen || feedbackOpen || keyGuideOpen ||
     routeExport !== null || locationShareCard !== null || lightboxIndex !== null;
   const showSunSheet = sunSheetOpen && !foregroundModalOpen && !isActivelyPicking && !droneHudActive;
   const mobileSunActive = isMobile && showSunSheet;
@@ -1682,7 +1888,7 @@ export function App() {
         if (coord) setUserWgsCoord({ lng: coord.lng, lat: coord.lat });
       });
     }
-  }, [userWgsCoord]);
+  }, [userWgsCoord, applyResolvedUserLocation]);
 
   // Render auth gate or loading state
   if (authState === 'checking') {
@@ -1752,9 +1958,14 @@ export function App() {
         onLayerMenuOpenChange={setMobileMapModeOpen}
         droneHudActive={droneHudActive}
         userWgsCoord={userWgsCoord}
-        onActivateDroneHud={handleActivateDroneHud}
+        userLocation={userLocation}
+        suppressInitialPlacesFit={autoLocatePhase !== 'skipped'}
+        onUserMapInteraction={() => {
+          userInteractedWithMapRef.current = true;
+        }}
         onExitDroneHud={() => setDroneHudActive(false)}
         onSelectPlace={(id) => {
+          userInteractedWithMapRef.current = true;
           if (pickingOnMap) {
             const point =
               filteredPlaces.find((place) => place.id === id) ??
@@ -1783,7 +1994,9 @@ export function App() {
         onCancelPickMode={cancelActiveMapPick}
         onLocateFeedback={pushLocationFeedbackToast}
         onUserLocationChange={(loc) => {
-          setUserWgsCoord({ lng: loc.wgsLng, lat: loc.wgsLat });
+          applyResolvedUserLocation(loc.wgsLng, loc.wgsLat, loc.accuracy, {
+            suppressPlacesFit: true,
+          });
         }}
         onOpenKeyGuide={() => setKeyGuideOpen(true)}
         registerOverlayBackHandler={(handler) => {
@@ -1914,6 +2127,8 @@ export function App() {
             setFeedbackContext('移动端主页');
             setFeedbackOpen(true);
           }}
+          onCheckUpdate={handleManualCheckUpdate}
+          checkingUpdate={checkingUpdate}
           onToast={(msg, tone) => pushToast(msg, { tone: tone ?? 'info' })}
           onActivateDroneHud={handleActivateDroneHud}
           onVisualStateChange={updateMobileHomeVisual}
@@ -1992,52 +2207,54 @@ export function App() {
       )}
 
       {/* Create / Edit Place Form */}
-      {(surface.kind === 'create' || surface.kind === 'edit') && (
-        <PlaceFormSheet
-          key={
-            surface.kind === 'edit'
-              ? `edit-${surface.place.id}`
-              : `create-place-${createPrefill?.providerId || createPrefill?.linkUrl || createPrefill?.name || (createPrefill?.coordinate ? `${createPrefill.coordinate.lng},${createPrefill.coordinate.lat}` : '') || createPrefill?.sourceRawText || 'blank'}`
-          }
-          mode={surface.kind}
-          editingPlace={surface.kind === 'edit' ? surface.place : null}
-          initialPrefill={surface.kind === 'create' ? createPrefill : null}
-          isMobile={isMobile}
-          mapConfig={mapConfig}
-          availableCategories={filterOptions.categories}
-          availableTags={filterOptions.tags}
-          pickedCoordinate={pickedFormCoord}
-          pickMode={pickMode}
-          onStartPickMode={() => setPickMode(true)}
-          onStopPickMode={() => setPickMode(false)}
-          onPreviewPoiCoord={(amapLng, amapLat) => {
-            setDraftPin({ lng: amapLng, lat: amapLat });
-            mapRef.current?.flyTo(amapLng, amapLat, 15.5);
-          }}
-          onInspectExistingPlace={(placeId) => openPlaceDetail(placeId)}
-          onDeletePlace={handleDeletePlace}
-          onSaved={(saved, opts) => void handleFormSaved(saved, opts)}
-          onOpenBatchGuideImport={() => {
-            setPickMode(false);
-            setDraftPin(null);
-            setPickedFormCoord(null);
-            setCreatePrefill(null);
-            setSurface({ kind: 'none' });
-            setBatchImportOpen(true);
-          }}
-          onClose={() => {
-            setPickMode(false);
-            setDraftPin(null);
-            setPickedFormCoord(null);
-            setCreatePrefill(null);
-            if (surface.kind === 'edit') {
-              setSurface({ kind: 'detail', placeId: surface.place.id });
-            } else {
-              setSurface({ kind: 'none' });
+      <AnimatePresence>
+        {(surface.kind === 'create' || surface.kind === 'edit') && (
+          <PlaceFormSheet
+            key={
+              surface.kind === 'edit'
+                ? `edit-${surface.place.id}`
+                : `create-place-${createPrefill?.providerId || createPrefill?.linkUrl || createPrefill?.name || (createPrefill?.coordinate ? `${createPrefill.coordinate.lng},${createPrefill.coordinate.lat}` : '') || createPrefill?.sourceRawText || 'blank'}`
             }
-          }}
-        />
-      )}
+            mode={surface.kind}
+            editingPlace={surface.kind === 'edit' ? surface.place : null}
+            initialPrefill={surface.kind === 'create' ? createPrefill : null}
+            isMobile={isMobile}
+            mapConfig={mapConfig}
+            availableCategories={filterOptions.categories}
+            availableTags={filterOptions.tags}
+            pickedCoordinate={pickedFormCoord}
+            pickMode={pickMode}
+            onStartPickMode={() => setPickMode(true)}
+            onStopPickMode={() => setPickMode(false)}
+            onPreviewPoiCoord={(amapLng, amapLat) => {
+              setDraftPin({ lng: amapLng, lat: amapLat });
+              mapRef.current?.flyTo(amapLng, amapLat, 15.5);
+            }}
+            onInspectExistingPlace={(placeId) => openPlaceDetail(placeId)}
+            onDeletePlace={handleDeletePlace}
+            onSaved={(saved, opts) => void handleFormSaved(saved, opts)}
+            onOpenBatchGuideImport={() => {
+              setPickMode(false);
+              setDraftPin(null);
+              setPickedFormCoord(null);
+              setCreatePrefill(null);
+              setSurface({ kind: 'none' });
+              setBatchImportOpen(true);
+            }}
+            onClose={() => {
+              setPickMode(false);
+              setDraftPin(null);
+              setPickedFormCoord(null);
+              setCreatePrefill(null);
+              if (surface.kind === 'edit') {
+                setSurface({ kind: 'detail', placeId: surface.place.id });
+              } else {
+                setSurface({ kind: 'none' });
+              }
+            }}
+          />
+        )}
+      </AnimatePresence>
 
       {surface.kind === 'basket' && (
         <BasketPanel
@@ -2109,122 +2326,131 @@ export function App() {
           onClose={closeRoutePanel}
         />
       )}
-      {surface.kind === 'library' && (
-        <Suspense fallback={null}>
-          <LazyLibraryPanel
-            section={surface.section}
-            isMobile={isMobile}
-            pickingOnMap={pickingOnMap}
-            allowPoiSearch={Boolean(mapConfig?.placeSearchAvailable)}
-            places={allPlaces}
-            basketIds={basketIds}
-            savedRoutes={savedRoutes}
-            collections={collections}
-            onSectionChange={(section) => setSurface({ kind: 'library', section })}
-            onCollectionsChange={(next) => {
-              setCollections(next);
-              if (activeFilters.collectionId) {
-                if (next.some((item) => item.id === activeFilters.collectionId)) {
-                  void fetchPlaces();
-                } else {
-                  setActiveFilters((current) => ({ ...current, collectionId: null }));
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {surface.kind === 'library' && (
+            <LazyLibraryPanel
+              key={isMobile ? 'library-mobile' : 'library-desktop'}
+              section={surface.section}
+              isMobile={isMobile}
+              pickingOnMap={pickingOnMap}
+              allowPoiSearch={Boolean(mapConfig?.placeSearchAvailable)}
+              places={allPlaces}
+              basketIds={basketIds}
+              savedRoutes={savedRoutes}
+              collections={collections}
+              onSectionChange={(section) => setSurface({ kind: 'library', section })}
+              onCollectionsChange={(next) => {
+                setCollections(next);
+                if (activeFilters.collectionId) {
+                  if (next.some((item) => item.id === activeFilters.collectionId)) {
+                    void fetchPlaces();
+                  } else {
+                    setActiveFilters((current) => ({ ...current, collectionId: null }));
+                  }
                 }
-              }
-            }}
-            onBrowseCollection={browseCollection}
-            onPlanCollection={(collection) => void handlePlanFromCollection(collection)}
-            onAddCollectionToBasket={async (ids) => {
-              for (const id of ids) {
-                await api.addToBasket(id);
-              }
-              setBasket(await api.getBasket());
-            }}
-            onSelectPlace={(id) => openPlaceDetail(id)}
-            onToggleBasket={(id) => void handleToggleBasket(id)}
-            onOpenAddPlace={() => {
-              setFilterOpen(false);
-              setRelocatingPlace(null);
-              setPickedFormCoord(null);
-              setCreatePrefill(null);
-              setDraftPin(null);
-              setSurface({ kind: 'create' });
-            }}
-            onOpenSavedRoute={(routeId) => {
-              setFilterOpen(false);
-              setMobileRouteSnap('half');
-              setSurface({ kind: 'routes', initialView: 'saved', initialRouteId: routeId });
-            }}
-            onStartNewRoute={() => {
-              setFilterOpen(false);
-              setMobileRouteSnap('half');
-              setSurface({ kind: 'routes', initialView: 'edit' });
-            }}
-            onFocusCoordinate={focusCoordinate}
-            onPickOnMap={(onPicked) => startMapPick('点击地图选择常用出发点', onPicked)}
-            onNotify={(msg, tone) => pushToast(msg, { tone: tone ?? 'ok' })}
-            onClose={() => {
-              stopMapPick();
-              setSurface({ kind: 'none' });
-            }}
-          />
-        </Suspense>
-      )}
+              }}
+              onBrowseCollection={browseCollection}
+              onPlanCollection={(collection) => void handlePlanFromCollection(collection)}
+              onAddCollectionToBasket={async (ids) => {
+                for (const id of ids) {
+                  await api.addToBasket(id);
+                }
+                setBasket(await api.getBasket());
+              }}
+              onSelectPlace={(id) => openPlaceDetail(id)}
+              onToggleBasket={(id) => void handleToggleBasket(id)}
+              onOpenAddPlace={() => {
+                setFilterOpen(false);
+                setRelocatingPlace(null);
+                setPickedFormCoord(null);
+                setCreatePrefill(null);
+                setDraftPin(null);
+                setSurface({ kind: 'create' });
+              }}
+              onOpenSavedRoute={(routeId) => {
+                setFilterOpen(false);
+                setMobileRouteSnap('half');
+                setSurface({ kind: 'routes', initialView: 'saved', initialRouteId: routeId });
+              }}
+              onStartNewRoute={() => {
+                setFilterOpen(false);
+                setMobileRouteSnap('half');
+                setSurface({ kind: 'routes', initialView: 'edit' });
+              }}
+              onFocusCoordinate={focusCoordinate}
+              onPickOnMap={(onPicked) => startMapPick('点击地图选择常用出发点', onPicked)}
+              onNotify={(msg, tone) => pushToast(msg, { tone: tone ?? 'ok' })}
+              onClose={() => {
+                stopMapPick();
+                setSurface({ kind: 'none' });
+              }}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
       {/* Settings Modal */}
-      {settingsOpen && (
-        <Suspense fallback={null}>
-          <LazySettingsModal
-            mapConfig={mapConfig}
-            placeCount={allPlaces.length}
-            initialPage={settingsInitialPage}
-            initialOpenLegalDoc={settingsInitialLegalDoc}
-            onRestored={handleRestored}
-            onOpenLibrary={
-              !isMobile
-                ? (section) => {
-                    setSettingsOpen(false);
-                    setFilterOpen(false);
-                    setPickMode(false);
-                    setSurface({ kind: 'library', section });
-                  }
-                : undefined
-            }
-            onGeoJsonImported={async () => {
-              await Promise.all([
-                fetchPlaces(debouncedSearch, activeFilters, { syncAll: true }),
-                api.getPlaceFilters().then(setFilterOptions),
-              ]);
-            }}
-            onResetDemo={
-              isLocalFirstMode()
-                ? async () => {
-                    resetDemoRecentSeedFlag();
-                    await api.resetDemoData();
-                    await handleRestored();
-                  }
-                : undefined
-            }
-            onOpenKeyGuide={() => setKeyGuideOpen(true)}
-            onReplayOnboarding={() => setOnboardingOpen(true)}
-            onOpenFeedback={
-              !isMobile
-                ? () => {
-                    setFeedbackContext('桌面端设置');
-                    setFeedbackOpen(true);
-                  }
-                : undefined
-            }
-            onNotify={(text, tone) => pushToast(text, { tone })}
-            onGlassOverlayActiveChange={setSettingsGlassOverlayActive}
-            onLogout={handleLogout}
-            onClose={() => {
-              setSettingsOpen(false);
-              setSettingsInitialPage('root');
-              setSettingsInitialLegalDoc(null);
-            }}
-          />
-        </Suspense>
-      )}
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {settingsOpen && (
+            <LazySettingsModal
+              key="settings-modal"
+              mapConfig={mapConfig}
+              placeCount={allPlaces.length}
+              initialPage={settingsInitialPage}
+              initialOpenLegalDoc={settingsInitialLegalDoc}
+              onRestored={handleRestored}
+              onOpenLibrary={
+                !isMobile
+                  ? (section) => {
+                      setSettingsOpen(false);
+                      setFilterOpen(false);
+                      setPickMode(false);
+                      setSurface({ kind: 'library', section });
+                    }
+                  : undefined
+              }
+              onGeoJsonImported={async () => {
+                await Promise.all([
+                  fetchPlaces(debouncedSearch, activeFilters, { syncAll: true }),
+                  api.getPlaceFilters().then(setFilterOptions),
+                ]);
+              }}
+              onResetDemo={
+                isLocalFirstMode()
+                  ? async () => {
+                      resetDemoRecentSeedFlag();
+                      await api.resetDemoData();
+                      await handleRestored();
+                    }
+                  : undefined
+              }
+              onOpenKeyGuide={() => setKeyGuideOpen(true)}
+              onReplayOnboarding={() => setOnboardingOpen(true)}
+              onOpenFeedback={
+                !isMobile
+                  ? () => {
+                      setFeedbackContext('桌面端设置');
+                      setFeedbackOpen(true);
+                    }
+                  : undefined
+              }
+              onCheckUpdate={handleManualCheckUpdate}
+              checkingUpdate={checkingUpdate}
+              hasAvailableUpdate={availableUpdateVersion !== null}
+              onNotify={(text, tone) => pushToast(text, { tone })}
+              onGlassOverlayActiveChange={setSettingsGlassOverlayActive}
+              onLogout={handleLogout}
+              onClose={() => {
+                setSettingsOpen(false);
+                setSettingsInitialPage('root');
+                setSettingsInitialLegalDoc(null);
+              }}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
       {/* Mobile Add Place Sheet (图5 — link smart parse + quick entry) */}
       <MobileAddPlaceSheet
@@ -2298,6 +2524,9 @@ export function App() {
         <Suspense fallback={null}>
           <LazyGuideBatchImportSheet
             open={batchImportOpen}
+            pickingOnMap={pickingOnMap}
+            onPickOnMap={(onPicked) => startMapPick('点击地图选择地点位置', onPicked)}
+            onCancelPick={cancelActiveMapPick}
             isMobile={isMobile}
             mapConfig={mapConfig}
             existingPlaces={allPlaces}
@@ -2385,21 +2614,24 @@ export function App() {
       )}
 
       {/* Image Lightbox */}
-      {lightboxIndex !== null && placeDetail && placeDetail.images.length > 0 && (
-        <Suspense fallback={null}>
-          <LazyImageLightbox
-            placeName={placeDetail.name}
-            images={placeDetail.images}
-            index={lightboxIndex}
-            onIndexChange={setLightboxIndex}
-            onClose={() => setLightboxIndex(null)}
-            onDelete={(imageId) => handleDeleteImage(placeDetail.id, imageId)}
-            registerBackHandler={(handler) => {
-              lightboxBackHandlerRef.current = handler;
-            }}
-          />
-        </Suspense>
-      )}
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {lightboxIndex !== null && placeDetail && placeDetail.images.length > 0 && (
+            <LazyImageLightbox
+              key={`image-lightbox-${placeDetail.id}`}
+              placeName={placeDetail.name}
+              images={placeDetail.images}
+              index={lightboxIndex}
+              onIndexChange={setLightboxIndex}
+              onClose={() => setLightboxIndex(null)}
+              onDelete={(imageId) => handleDeleteImage(placeDetail.id, imageId)}
+              registerBackHandler={(handler) => {
+                lightboxBackHandlerRef.current = handler;
+              }}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
 
       {onboardingOpen && (
         <OnboardingTour
@@ -2412,6 +2644,18 @@ export function App() {
           }}
         />
       )}
+
+      {/* Unified In-App Update & Android APK Installer Dialog */}
+      <AppUpdateDialog
+        open={updateDialogOpen}
+        release={updateRelease}
+        isAutoPrompt={updateDialogIsAuto}
+        onClose={() => setUpdateDialogOpen(false)}
+        onNotify={(msg, tone) => pushToast(msg, { tone: tone ?? 'info' })}
+        registerBackHandler={(handler) => {
+          updateDialogBackHandlerRef.current = handler;
+        }}
+      />
 
       {/* Toast notifications (including Undo Delete) */}
       <ToastStack toasts={toasts} onDismiss={dismissToast} />

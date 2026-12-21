@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { type FormEvent, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import { CheckCircle2, ExternalLink, Mail, Send, X } from 'lucide-react';
+import { type FormEvent, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { CheckCircle2, ExternalLink, Send, X } from 'lucide-react';
 import { ApiClientError, api, getFriendlyErrorMessage } from '../api/client';
 import { GITHUB_REPO_URL } from '../api/types';
 import { GLASS_SPRING } from '../utils/glassOptics';
+import { useDismissibleSheet } from './mobile/useDismissibleSheet';
+import '../styles/v14-apple-sheets.css';
 
 interface FeedbackSheetProps {
   open: boolean;
@@ -27,12 +29,20 @@ export function FeedbackSheet({ open, isMobile, contextHint, onClose }: Feedback
   const [trap, setTrap] = useState('');
   const [state, setState] = useState<SubmitState>('idle');
   const [errorText, setErrorText] = useState('');
+  const reduceMotion = useReducedMotion();
+  const sheetRef = useRef<HTMLElement | null>(null);
 
   const resetAndClose = () => {
     setState('idle');
     setErrorText('');
     onClose();
   };
+
+  const dismiss = useDismissibleSheet({
+    enabled: open && isMobile,
+    onClose: resetAndClose,
+    scrollRef: sheetRef,
+  });
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -85,25 +95,51 @@ export function FeedbackSheet({ open, isMobile, contextHint, onClose }: Feedback
     <AnimatePresence>
       {open && (
         <motion.div
-          className={`modal-scrim am-feedback-scrim ${isMobile ? 'bottom' : 'center'}`}
+          className={`modal-scrim am-feedback-scrim ${isMobile ? 'bottom v14-dismissible-scrim' : 'center'}`}
+          style={dismiss.scrimStyle}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.16 }}
+          transition={{ duration: reduceMotion ? 0.01 : 0.16 }}
           onClick={resetAndClose}
         >
           <motion.section
+            ref={sheetRef}
             className={`am-feedback-sheet ${isMobile ? 'mobile' : 'desktop'}`}
+            role="dialog"
+            aria-modal="true"
             aria-label="报告问题"
-            initial={isMobile ? { y: 48, opacity: 0 } : { scale: 0.96, opacity: 0 }}
+            style={dismiss.sheetStyle}
+            transformTemplate={isMobile ? dismiss.sheetTransformTemplate : undefined}
+            initial={
+              reduceMotion
+                ? { opacity: 0 }
+                : isMobile
+                  ? { y: 64, opacity: 0 }
+                  : { scale: 0.96, opacity: 0 }
+            }
             animate={isMobile ? { y: 0, opacity: 1 } : { scale: 1, opacity: 1 }}
-            exit={isMobile ? { y: 40, opacity: 0 } : { scale: 0.96, opacity: 0 }}
+            exit={
+              reduceMotion
+                ? { opacity: 0 }
+                : isMobile
+                  ? { y: 56, opacity: 0 }
+                  : { scale: 0.96, opacity: 0 }
+            }
             transition={GLASS_SPRING}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="am-sheet-modal-head">
+            {isMobile && (
+              <button
+                className="v14-sheet-grabber"
+                aria-label="收起报告问题"
+                {...dismiss.grabberProps}
+              >
+                <span className="am-grabber-bar" aria-hidden="true" />
+              </button>
+            )}
+            <div className="am-sheet-modal-head v14-sheet-drag-header" {...dismiss.headerProps}>
               <div className="am-sheet-modal-title">
-                <Mail size={17} strokeWidth={2} />
                 <h3>报告问题</h3>
               </div>
               <button

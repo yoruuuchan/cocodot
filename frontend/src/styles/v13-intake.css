@@ -533,7 +533,7 @@
 }
 
 /* --- Settings and Amap shared controls --- */
-.settings-modal:is([data-settings-page='about'], [data-settings-page='data'], [data-settings-page='recommend']) {
+.settings-modal:is([data-settings-page='about'], [data-settings-page='data'], [data-settings-page='recommend'], [data-settings-page='advanced'], [data-settings-page='map'], [data-settings-page='ai']) {
   background: var(--am-sheet-solid);
 }
 
@@ -580,7 +580,7 @@
   overflow: hidden;
 }
 
-[data-theme='yoru'] .settings-modal[data-settings-page='data'] {
+[data-theme='yoru'] .settings-modal {
   color-scheme: dark;
 }
 
@@ -793,7 +793,7 @@
   }
 
   .am-key-head .settings-title,
-  .settings-modal:is([data-settings-page='about'], [data-settings-page='data'], [data-settings-page='recommend']) .settings-title {
+  .settings-modal .settings-title {
     font-size: var(--am-type-page);
     font-weight: 700;
   }

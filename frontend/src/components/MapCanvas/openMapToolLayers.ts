@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { addProtocol, type ExpressionSpecification, type GeoJSONSource, type Map as LibreMap } from 'maplibre-gl';
+import {
+  addProtocol,
+  Marker,
+  type ExpressionSpecification,
+  type GeoJSONSource,
+  type Map as LibreMap,
+} from 'maplibre-gl';
 import type { CustomTileSource } from '../../local/overlaySources';
 import {
   SUN_LAYER_STYLES,
@@ -28,6 +34,11 @@ export function createOpenMapToolLayers(
 ) {
   const rasters = new Map<string, { loaderId: string; version: string }>();
   const vectors = new Map<string, VectorMapOverlay>();
+  const sunLabels = new Map<string, Marker>();
+  const clearSunLabels = () => {
+    for (const marker of sunLabels.values()) marker.remove();
+    sunLabels.clear();
+  };
   const removeRaster = (id: string) => {
     const raster = rasters.get(id);
     if (!raster) return;
@@ -139,12 +150,45 @@ export function createOpenMapToolLayers(
     syncSun(overlay: MapSunOverlay | null | undefined) {
       const existing = map.getSource(SUN_SOURCE) as GeoJSONSource | undefined;
       if (!overlay) {
+        clearSunLabels();
         if (!existing) return;
         for (const role of Object.keys(SUN_LAYER_STYLES)) map.removeLayer(SUN_SOURCE + '-' + role);
         map.removeSource(SUN_SOURCE);
         return;
       }
-      const data = { type: 'FeatureCollection' as const, features: sunOverlayFeatures(overlay) };
+      const features = sunOverlayFeatures(overlay);
+      const data = { type: 'FeatureCollection' as const, features };
+      const activeLabelRoles = new Set<string>();
+      for (const feature of features) {
+        const role = feature.properties.role;
+        if (
+          (role === 'sunrise' || role === 'sunset') &&
+          feature.geometry.type === 'LineString' &&
+          feature.geometry.coordinates.length >= 2
+        ) {
+          activeLabelRoles.add(role);
+          const endpoint = feature.geometry.coordinates[feature.geometry.coordinates.length - 1];
+          const existingMarker = sunLabels.get(role);
+          if (existingMarker) {
+            existingMarker.setLngLat(endpoint as [number, number]);
+          } else {
+            const el = document.createElement('div');
+            el.className = `map-sun-ray-label ${role}`;
+            el.innerHTML = `<span class="map-sun-ray-dot"></span><span>${role === 'sunrise' ? '日出' : '日落'}</span>`;
+            const marker = new Marker({ element: el, anchor: 'center' })
+              .setLngLat(endpoint as [number, number])
+              .addTo(map);
+            sunLabels.set(role, marker);
+          }
+        }
+      }
+      for (const [role, marker] of sunLabels) {
+        if (!activeLabelRoles.has(role)) {
+          marker.remove();
+          sunLabels.delete(role);
+        }
+      }
+
       if (existing) {
         void existing.setData(data);
         return;
@@ -182,6 +226,7 @@ export function createOpenMapToolLayers(
 
     dispose() {
       for (const { loaderId } of rasters.values()) tileLoaders.delete(loaderId);
+      clearSunLabels();
       rasters.clear();
       vectors.clear();
     },

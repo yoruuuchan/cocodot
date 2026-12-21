@@ -3599,14 +3599,15 @@ const MOTION_IDLE_MS = 180
 const MOTION_SETTLE_RELEASE_MS = 48
 const MOTION_MOVING_RETRY_MS = 60
 const MOTION_MAX_MOVING_RETRIES = 10
-const MOVING_SHEET_SELECTOR = '.am-home-sheet.is-moving, .am-detail-sheet.is-moving, .am-route-sheet.is-moving'
+const MOVING_SHEET_SELECTOR =
+  '.am-home-sheet.is-moving, .am-detail-sheet.is-moving, .am-route-sheet.is-moving, .map-sun-sheet.is-moving, .map-sun-sheet[data-moving="true"]'
 /**
  * Surfaces where a vertical drag can move a bottom sheet. Interactive controls inside them
  * (`button, input, a`) are excluded so tapping the search input or filter button never flashes
  * the sheet into its matte motion state.
  */
 const SHEET_DRAG_SURFACE_SELECTOR =
-  '.am-sheet-header-drag, .am-grabber-bar, .am-search-pill, .am-detail-header-bar, .am-route-header-bar'
+  '.am-sheet-header-drag, .am-grabber-bar, .am-search-pill, .am-detail-header-bar, .am-route-header-bar, .map-sun-top, .map-sun-grabber'
 const SHEET_DRAG_INTERACTIVE_SELECTOR = 'button, input, a'
 const DRAG_THRESHOLD_PX = 4
 

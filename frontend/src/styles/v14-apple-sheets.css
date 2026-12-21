@@ -1,0 +1,860 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* ============================================================
+   CocoDot v1.4 — Track A: Apple iOS 26 Sheets, NavigationStack,
+   AppleDisclosure, AppleEmptyState, Liquid Glass Top Pill Toast,
+   iOS Photos Lightbox, Bottom Action Sheet & GlassMenu Motion.
+   Honors akari (light), yoru (dark), [data-glass-enabled='false'],
+   and prefers-reduced-motion: reduce.
+   ============================================================ */
+
+/* ==================== 1. Dismissible Sheet Grabber & Scrim ==================== */
+.v14-dismissible-scrim {
+  background: rgba(10, 15, 28, calc(0.36 * var(--v14-scrim-alpha, 1))) !important;
+}
+
+[data-theme='yoru'] .v14-dismissible-scrim {
+  background: rgba(0, 0, 0, calc(0.56 * var(--v14-scrim-alpha, 1))) !important;
+}
+
+.v14-sheet-grabber {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 22px;
+  padding: 8px 0 4px;
+  margin: 0;
+  border: none;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+  flex-shrink: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.v14-sheet-grabber:active {
+  cursor: grabbing;
+}
+
+.v14-sheet-grabber:focus-visible {
+  outline: 2px solid var(--am-blue, #2f6ef7);
+  outline-offset: -4px;
+  border-radius: 12px;
+}
+
+.v14-sheet-grabber .am-grabber-bar {
+  width: 36px;
+  height: 5px;
+  margin: 0;
+  border-radius: 999px;
+  background: rgba(60, 60, 67, 0.3);
+  transition: transform 140ms ease, background 140ms ease;
+}
+
+[data-theme='yoru'] .v14-sheet-grabber .am-grabber-bar {
+  background: rgba(235, 235, 245, 0.34);
+}
+
+.v14-sheet-grabber:active .am-grabber-bar {
+  transform: scaleX(1.12);
+}
+
+.v14-sheet-drag-header {
+  touch-action: pan-x;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Override legacy CSS keyframe animations where Motion drives spring entry/exit */
+.settings-modal.v14-apple-sheet {
+  animation: none !important;
+  will-change: transform;
+}
+
+.v14-sheet-grabber-mobile-only {
+  display: none;
+}
+
+@media (max-width: 859px) {
+  .v14-sheet-grabber-mobile-only {
+    display: flex;
+  }
+
+  .settings-modal.v14-apple-sheet .settings-head {
+    padding-top: 6px;
+  }
+}
+
+/* ==================== 2. Settings NavigationStack & Collapsing Large Title ==================== */
+.settings-head.v14-settings-nav-head {
+  position: relative;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 10px 16px 10px;
+  border-bottom: 1px solid transparent;
+  transition: border-color 180ms ease;
+  flex-shrink: 0;
+}
+
+.settings-head.v14-settings-nav-head[data-scrolled='true'],
+.settings-head.v14-settings-nav-head[data-subpage='true'] {
+  border-bottom-color: var(--am-divider, var(--line-1));
+}
+
+.v14-settings-head-left {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-width: 40px;
+}
+
+.v14-settings-head-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  text-align: center;
+}
+
+.v14-settings-head-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 40px;
+}
+
+.settings-modal .settings-title.v14-settings-inline-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.28;
+  letter-spacing: -0.015em;
+  color: var(--ink-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.settings-head.v14-settings-nav-head[data-subpage='false'] .v14-settings-inline-title {
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+}
+
+.settings-head.v14-settings-nav-head[data-subpage='false'][data-scrolled='true'] .v14-settings-inline-title {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+/* Root page left-aligned large title that smoothly collapses into the inline bar on scroll */
+.v14-settings-large-title-slot {
+  position: absolute;
+  left: 18px;
+  right: 64px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  transition: opacity 170ms ease, transform 190ms var(--ease-crisp, ease);
+  transform-origin: left center;
+}
+
+.v14-settings-large-title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+  color: var(--ink-1);
+}
+
+.settings-head.v14-settings-nav-head[data-scrolled='true'] .v14-settings-large-title-slot {
+  opacity: 0;
+  transform: translateY(-64%) scale(0.86);
+}
+
+.v14-nav-stage {
+  position: relative;
+  width: 100%;
+  min-height: 100%;
+  overflow-x: clip;
+}
+
+.v14-nav-page {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  will-change: transform, opacity;
+}
+
+.v14-add-nav-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.v14-add-nav-page {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  will-change: transform, opacity;
+}
+
+/* ==================== 3. AppleDisclosure ==================== */
+.v14-disclosure {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.v14-disclosure-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-1);
+  text-align: left;
+  font-family: var(--font-ui);
+  box-sizing: border-box;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background var(--dur-fast, 140ms) ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .v14-disclosure-trigger:hover {
+    background: var(--am-input-bg);
+  }
+}
+
+.v14-disclosure-trigger:active {
+  background: var(--am-input-bg);
+}
+
+.v14-disclosure-trigger:focus-visible {
+  outline: 2px solid var(--am-blue, #2f6ef7);
+  outline-offset: -2px;
+}
+
+.v14-disclosure-chev {
+  transition: transform 220ms var(--ease-crisp, cubic-bezier(0.22, 1, 0.36, 1));
+  flex-shrink: 0;
+}
+
+.v14-disclosure-chev.is-open {
+  transform: rotate(90deg);
+}
+
+.v14-disclosure-panel {
+  overflow: hidden;
+}
+
+.v14-disclosure-inner {
+  min-width: 0;
+}
+
+/* ==================== 4. AppleEmptyState (ContentUnavailableView) ==================== */
+.v14-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 32px 20px;
+  gap: 8px;
+}
+
+.v14-empty-state.is-compact {
+  padding: 24px 16px;
+  gap: 6px;
+}
+
+.v14-empty-ico {
+  width: 48px;
+  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-3);
+  opacity: 0.62;
+  margin-bottom: 4px;
+}
+
+[data-theme='yoru'] .v14-empty-ico {
+  color: var(--ink-3);
+  opacity: 0.7;
+}
+
+.v14-empty-title {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 600;
+  line-height: 1.32;
+  letter-spacing: -0.012em;
+  color: var(--ink-1);
+}
+
+.v14-empty-desc {
+  margin: 0;
+  max-width: 280px;
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.48;
+  color: var(--ink-3);
+}
+
+.v14-empty-action {
+  margin-top: 10px;
+}
+
+.v14-empty-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 999px;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 120ms ease, background 140ms ease, opacity 140ms ease;
+}
+
+.v14-empty-btn:active {
+  transform: scale(0.96);
+}
+
+.v14-empty-btn.is-pill {
+  background: var(--am-ios-pill-bg, rgba(47, 110, 247, 0.12));
+  color: var(--am-ios-blue, #2f6ef7);
+}
+
+.v14-empty-btn.is-primary {
+  background: var(--am-ios-blue, #2f6ef7);
+  color: #ffffff;
+}
+
+.v14-empty-btn.is-secondary {
+  background: var(--am-input-bg);
+  color: var(--ink-1);
+}
+
+/* ==================== 5. Apple Circular Checkmark Row (LibraryPanel) ==================== */
+.v14-apple-check-row {
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-family: var(--font-ui);
+  color: inherit;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 120ms ease;
+}
+
+.v14-apple-check-row:active:not(:disabled) {
+  background: var(--am-input-bg);
+}
+
+.v14-apple-check-circle {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.75px solid var(--line-strong, rgba(14, 21, 37, 0.24));
+  background: transparent;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition:
+    background-color 160ms var(--ease-crisp, ease),
+    border-color 160ms var(--ease-crisp, ease),
+    transform 160ms var(--ease-spring, ease);
+}
+
+[data-theme='yoru'] .v14-apple-check-circle {
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.v14-apple-check-circle.is-checked {
+  background: var(--am-ios-blue, #2f6ef7);
+  border-color: var(--am-ios-blue, #2f6ef7);
+  transform: scale(1.04);
+}
+
+/* ==================== 6. POI Search Apple Shimmer Skeleton ==================== */
+.v14-poi-skeleton-list {
+  padding: 4px 0;
+  overflow: hidden;
+}
+
+.v14-poi-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+}
+
+.v14-poi-skeleton-row + .v14-poi-skeleton-row {
+  border-top: 1px solid var(--am-divider, var(--line-1));
+}
+
+.v14-poi-skeleton-list .v14-skel-circle,
+.v14-poi-skeleton-list .v14-skel-line {
+  position: relative;
+  overflow: hidden;
+  background: rgba(120, 120, 128, 0.14);
+}
+
+[data-theme='yoru'] .v14-poi-skeleton-list .v14-skel-circle,
+[data-theme='yoru'] .v14-poi-skeleton-list .v14-skel-line {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.v14-poi-skeleton-list .v14-skel-circle::after,
+.v14-poi-skeleton-list .v14-skel-line::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.5) 50%,
+    transparent 100%
+  );
+  animation: v14-shimmer 1.35s ease-in-out infinite;
+}
+
+[data-theme='yoru'] .v14-poi-skeleton-list .v14-skel-circle::after,
+[data-theme='yoru'] .v14-poi-skeleton-list .v14-skel-line::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.14) 50%,
+    transparent 100%
+  );
+}
+
+.v14-poi-skeleton-list .v14-skel-circle {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.v14-poi-skeleton-list .v14-skel-lines {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.v14-poi-skeleton-list .v14-skel-line {
+  height: 12px;
+  border-radius: 6px;
+}
+
+.v14-poi-skeleton-list .v14-skel-line.is-title {
+  width: 58%;
+  height: 14px;
+}
+
+.v14-poi-skeleton-list .v14-skel-line.is-sub {
+  width: 82%;
+  height: 11px;
+}
+
+@keyframes v14-shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+/* ==================== 7. iOS Top Liquid Glass Pill Toast ==================== */
+.toast-stack.v14-toast-stack {
+  top: max(12px, calc(env(safe-area-inset-top, 0px) + 8px));
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  gap: 8px;
+  z-index: 260;
+}
+
+.toast-item.v14-toast-pill {
+  border-radius: 999px;
+  padding: 10px 16px;
+  gap: 9px;
+  min-height: 40px;
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.56) 0%, rgba(255, 255, 255, 0.22) 100%),
+    rgba(248, 250, 255, 0.78);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  backdrop-filter: blur(20px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 12px 30px -10px rgba(15, 23, 42, 0.24),
+    0 2px 6px rgba(15, 23, 42, 0.08);
+  touch-action: pan-x;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+
+.toast-item.v14-toast-pill.has-action {
+  padding: 7px 10px 7px 14px;
+}
+
+[data-theme='yoru'] .toast-item.v14-toast-pill {
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.03) 100%),
+    rgba(28, 28, 32, 0.84);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 14px 34px -10px rgba(0, 0, 0, 0.62);
+}
+
+[data-glass-enabled='false'] .toast-item.v14-toast-pill {
+  background: var(--am-card-bg) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border-color: var(--am-card-border) !important;
+}
+
+.v14-toast-icon {
+  flex-shrink: 0;
+}
+
+.v14-toast-icon.is-ok {
+  color: #34c759;
+}
+
+[data-theme='yoru'] .v14-toast-icon.is-ok {
+  color: #30d158;
+}
+
+.v14-toast-icon.is-info {
+  color: var(--am-ios-blue, #007aff);
+}
+
+.v14-toast-icon.is-error {
+  color: #ff3b30;
+}
+
+[data-theme='yoru'] .v14-toast-icon.is-error {
+  color: #ff453a;
+}
+
+.toast-item.v14-toast-pill .toast-text {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink-1);
+}
+
+.toast-item.v14-toast-pill .toast-action {
+  padding: 5px 11px;
+  background: var(--am-ios-blue, #2f6ef7);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+/* ==================== 8. iOS Photos Lightbox ==================== */
+.lightbox-backdrop.v14-lightbox {
+  background: rgba(8, 8, 10, var(--v14-lb-bg-alpha, 0.96));
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+}
+
+.lightbox-topbar.v14-lb-topbar {
+  position: relative;
+  z-index: 3;
+  transition: opacity 200ms ease, transform 220ms var(--ease-crisp, ease);
+}
+
+.lightbox-topbar.v14-lb-topbar.is-hidden {
+  opacity: 0;
+  transform: translateY(-16px);
+  pointer-events: none;
+}
+
+.lightbox-btn.v14-lb-glass-btn {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 50%;
+  background: rgba(36, 36, 40, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 18px rgba(0, 0, 0, 0.34);
+  transition: transform 120ms ease, background 140ms ease;
+}
+
+.lightbox-btn.v14-lb-glass-btn:active {
+  transform: scale(0.92);
+}
+
+[data-glass-enabled='false'] .lightbox-btn.v14-lb-glass-btn {
+  background: rgba(30, 30, 34, 0.94);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.lightbox-stage.v14-lb-stage {
+  overflow: hidden;
+  touch-action: none;
+}
+
+.v14-lb-canvas {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  will-change: transform;
+}
+
+.v14-lb-canvas .lightbox-img {
+  user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: none;
+}
+
+.v14-lb-dots {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 6px 16px max(18px, calc(env(safe-area-inset-bottom, 0px) + 12px));
+  transition: opacity 200ms ease, transform 220ms var(--ease-crisp, ease);
+}
+
+.v14-lb-dots.is-hidden {
+  opacity: 0;
+  transform: translateY(14px);
+  pointer-events: none;
+}
+
+.v14-lb-dot {
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.36);
+  cursor: pointer;
+  transition: transform 180ms ease, background-color 180ms ease;
+}
+
+.v14-lb-dot.is-active {
+  background: #ffffff;
+  transform: scale(1.25);
+}
+
+/* ==================== 9. GlassConfirmDialog iOS Action Sheet ==================== */
+.am-glass-dialog-scrim.is-action-sheet {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 12px 10px max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px));
+}
+
+.am-glass-action-sheet {
+  width: min(420px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  outline: none;
+}
+
+.v14-action-sheet-group,
+.v14-action-sheet-cancel-card {
+  position: relative;
+  isolation: isolate;
+  border-radius: 22px;
+  overflow: hidden;
+  background:
+    linear-gradient(165deg, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0.12) 100%),
+    rgba(248, 250, 255, 0.92);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(24px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 18px 42px -14px rgba(15, 23, 42, 0.32);
+}
+
+[data-theme='yoru'] .v14-action-sheet-group,
+[data-theme='yoru'] .v14-action-sheet-cancel-card {
+  background:
+    linear-gradient(165deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 100%),
+    rgba(36, 36, 40, 0.94);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.18), 0 22px 48px -14px rgba(0, 0, 0, 0.68);
+}
+
+[data-glass-enabled='false'] .v14-action-sheet-group,
+[data-glass-enabled='false'] .v14-action-sheet-cancel-card {
+  background: var(--am-card-bg) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border-color: var(--am-card-border) !important;
+}
+
+.v14-action-sheet-header {
+  padding: 15px 18px 14px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.v14-action-sheet-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink-1);
+}
+
+.v14-action-sheet-desc {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.v14-action-sheet-divider {
+  height: 0;
+  border-top: 1px solid var(--am-divider, var(--line-1));
+}
+
+.v14-action-sheet-btn {
+  width: 100%;
+  min-height: 54px;
+  padding: 12px 18px;
+  border: none;
+  background: transparent;
+  font-family: var(--font-ui);
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.25;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 120ms ease, opacity 120ms ease;
+}
+
+.v14-action-sheet-btn:active:not(:disabled) {
+  background: var(--am-input-bg);
+}
+
+.v14-action-sheet-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.v14-action-sheet-btn.danger {
+  color: #ff3b30;
+  font-weight: 600;
+}
+
+[data-theme='yoru'] .v14-action-sheet-btn.danger {
+  color: #ff453a;
+}
+
+.v14-action-sheet-btn.primary {
+  color: var(--am-ios-blue, #007aff);
+  font-weight: 600;
+}
+
+.v14-action-sheet-btn.cancel {
+  color: var(--am-ios-blue, #007aff);
+  font-weight: 600;
+}
+
+/* ==================== 10. GlassMenu Anchored Spring Scale & Item Stagger ==================== */
+.glass-menu.v14-glass-menu {
+  transform-origin: top right;
+}
+
+.glass-menu.v14-glass-menu[data-opens-up] {
+  transform-origin: bottom right;
+}
+
+.glass-menu.v14-glass-menu:not([data-reduced-motion='true']) > :not([data-glass-layer]) {
+  animation: v14-menu-item-in 210ms var(--ease-crisp, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.glass-menu.v14-glass-menu:not([data-reduced-motion='true']) > :not([data-glass-layer]):nth-child(2) { animation-delay: 18ms; }
+.glass-menu.v14-glass-menu:not([data-reduced-motion='true']) > :not([data-glass-layer]):nth-child(3) { animation-delay: 36ms; }
+.glass-menu.v14-glass-menu:not([data-reduced-motion='true']) > :not([data-glass-layer]):nth-child(4) { animation-delay: 54ms; }
+.glass-menu.v14-glass-menu:not([data-reduced-motion='true']) > :not([data-glass-layer]):nth-child(5) { animation-delay: 72ms; }
+.glass-menu.v14-glass-menu:not([data-reduced-motion='true']) > :not([data-glass-layer]):nth-child(6) { animation-delay: 90ms; }
+.glass-menu.v14-glass-menu:not([data-reduced-motion='true']) > :not([data-glass-layer]):nth-child(7) { animation-delay: 108ms; }
+
+@keyframes v14-menu-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ==================== 11. Reduced Motion Global Guard ==================== */
+@media (prefers-reduced-motion: reduce) {
+  .v14-poi-skeleton-list .v14-skel-circle::after,
+  .v14-poi-skeleton-list .v14-skel-line::after {
+    animation: none;
+    display: none;
+  }
+
+  .v14-disclosure-chev,
+  .v14-apple-check-circle,
+  .settings-modal .settings-title.v14-settings-inline-title,
+  .v14-settings-large-title-slot,
+  .lightbox-topbar.v14-lb-topbar,
+  .v14-lb-dots,
+  .v14-lb-dot {
+    transition: none;
+  }
+
+  .glass-menu.v14-glass-menu > :not([data-glass-layer]) {
+    animation: none;
+  }
+}

@@ -1,0 +1,740 @@
+/* ============================================================
+   CocoDot v1.4 — Track C: Apple Maps Home Sheet & Place Detail
+   Scoped strictly to SwipeablePlaceRow, MobileHomeSheet, and
+   PlaceDetailPanel. Compatible with akari, yoru, glass-off,
+   prefers-reduced-transparency, and prefers-reduced-motion.
+   ============================================================ */
+
+/* ==================== 1. SwipeablePlaceRow (iOS Left-Swipe Actions) ==================== */
+.v14-swipe-row {
+  position: relative;
+  overflow: visible;
+}
+
+.v14-swipe-row.is-engaged {
+  overflow: hidden;
+}
+
+.am-home-sheet .am-card > .v14-swipe-row:first-child {
+  border-top-left-radius: 20px;
+  border-top-right-radius: 20px;
+}
+
+.am-home-sheet .am-card > .v14-swipe-row:last-child {
+  border-bottom-left-radius: 20px;
+  border-bottom-right-radius: 20px;
+}
+
+.am-card:not(.am-home-sheet .am-card) > .v14-swipe-row:first-child {
+  border-top-left-radius: 20px;
+  border-top-right-radius: 20px;
+}
+
+.am-card:not(.am-home-sheet .am-card) > .v14-swipe-row:last-child {
+  border-bottom-left-radius: 20px;
+  border-bottom-right-radius: 20px;
+}
+
+.am-grouped-list > .v14-swipe-row + .v14-swipe-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 70px;
+  right: 16px;
+  height: 0;
+  border-top: 1px solid var(--am-divider);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.v14-swipe-foreground {
+  position: relative;
+  z-index: 2;
+  touch-action: pan-y;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.v14-swipe-row.is-engaged .v14-swipe-foreground {
+  background: var(--am-card-bg);
+}
+
+.v14-swipe-row.is-dragging .v14-swipe-foreground {
+  transition: none;
+}
+
+.v14-swipe-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 7px 8px 7px 6px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+.v14-swipe-row.is-engaged .v14-swipe-actions {
+  visibility: visible;
+  opacity: clamp(0, var(--v14-swipe-progress, 0) * 1.45, 1);
+}
+
+.v14-swipe-row.is-open .v14-swipe-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.v14-swipe-action-btn {
+  flex: 1 0 64px;
+  width: 64px;
+  min-width: 64px;
+  border: none;
+  border-radius: 14px;
+  padding: 6px 4px;
+  color: #ffffff;
+  font-family: var(--font-ui);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transform: scale(calc(0.88 + 0.12 * var(--v14-swipe-progress, 0)));
+  transition: transform var(--dur-tap) var(--ease-out), filter var(--dur-fast) ease;
+}
+
+.v14-swipe-action-btn:active {
+  transform: scale(0.93);
+  filter: brightness(0.92);
+}
+
+.v14-swipe-action-btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.9);
+}
+
+.v14-swipe-action-btn.tone-orange {
+  background: #f59e0b;
+}
+
+.v14-swipe-action-btn.tone-blue {
+  background: var(--am-blue, #2f6ef7);
+}
+
+.v14-swipe-action-btn.tone-red {
+  background: #ef4444;
+}
+
+[data-theme='yoru'] .v14-swipe-action-btn.tone-orange {
+  background: #f59e0b;
+}
+
+[data-theme='yoru'] .v14-swipe-action-btn.tone-red {
+  background: #ff453a;
+}
+
+.v14-swipe-action-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.v14-swipe-action-label {
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+/* ==================== 2. Home Sheet: Subview Push/Pop & Large Title Collapse ==================== */
+.am-home-sheet .am-sheet-scroll {
+  overflow-x: clip;
+}
+
+.v14-subview-stage {
+  min-height: 100%;
+  will-change: transform, opacity;
+}
+
+/* Large title inside subview scroll body */
+.v14-subview-large-title {
+  margin: -2px 0 4px;
+  padding: 0 2px;
+  transform-origin: left center;
+  opacity: clamp(0, 1 - var(--v14-subview-collapse, 0) * 1.18, 1);
+  transform: translate3d(0, calc(-8px * var(--v14-subview-collapse, 0)), 0)
+    scale(calc(1 - 0.06 * var(--v14-subview-collapse, 0)));
+  will-change: transform, opacity;
+}
+
+.v14-subview-large-title-text {
+  margin: 0;
+  font-size: 28px;
+  font-weight: var(--weight-bold);
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  color: var(--ink-1);
+}
+
+/* Compact header title fades in smoothly as large title scrolls away */
+.am-subview-header.v14-has-large-title h2 {
+  font-size: 17px;
+  font-weight: var(--weight-semibold);
+  line-height: 1.25;
+  opacity: clamp(0, (var(--v14-subview-collapse, 0) - 0.42) / 0.58, 1);
+  transform: translate3d(
+    0,
+    calc(6px * (1 - clamp(0, (var(--v14-subview-collapse, 0) - 0.42) / 0.58, 1))),
+    0
+  );
+  transition: opacity 80ms linear;
+}
+
+/* Empty subview body keeps large title pinned at top and centers unavailable card below */
+.v14-subview-empty-stage {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 16px 0 8px;
+}
+
+/* ==================== 3. Home Sheet: Unified Dew Glass Settings Circle ==================== */
+.am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn {
+  position: relative;
+  isolation: isolate;
+  width: 44px;
+  height: 44px;
+  clip-path: none;
+  overflow: visible;
+  color: var(--ink-1);
+}
+
+.v14-settings-glass-surface {
+  position: absolute;
+  inset: var(--am-search-inset-y, 0px);
+  z-index: -1;
+  border-radius: 50%;
+  pointer-events: none;
+  background: var(--lg-surface), var(--am-circle-btn-bg);
+  -webkit-backdrop-filter: blur(8px) saturate(135%) contrast(1.06);
+  backdrop-filter: blur(8px) saturate(135%) contrast(1.06);
+  border: 1px solid var(--am-search-glass-border);
+  box-shadow:
+    var(--am-glass-pill-rim),
+    0 6px 18px -6px rgba(15, 23, 42, 0.16),
+    0 1px 3px rgba(15, 23, 42, 0.06);
+  transition: background var(--dur-fast) ease, box-shadow var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+
+/* Collapsed floating pill: keep the gear circle airy crystal glass matching the adjacent prism search bar */
+.am-home-sheet.is-collapsed .v14-settings-glass-surface {
+  background: var(--lg-surface), rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.52);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 4px 14px -6px rgba(15, 23, 42, 0.14);
+}
+
+[data-theme='yoru'] .am-home-sheet.is-collapsed .v14-settings-glass-surface {
+  background: var(--lg-surface), rgba(32, 34, 42, 0.34);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 6px 16px -6px rgba(0, 0, 0, 0.44);
+}
+
+[data-theme='yoru'] .v14-settings-glass-surface {
+  box-shadow:
+    var(--am-glass-pill-rim),
+    0 8px 22px -6px rgba(0, 0, 0, 0.5),
+    0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
+.app-shell:has(> .map-stage[data-map-layer='satellite'])
+  .am-home-sheet.is-collapsed
+  .v14-settings-glass-surface {
+  background: rgba(248, 250, 254, 0.78);
+}
+
+[data-theme='yoru']
+  .app-shell:has(> .map-stage[data-map-layer='satellite'])
+  .am-home-sheet.is-collapsed
+  .v14-settings-glass-surface {
+  background: rgba(22, 24, 30, 0.76);
+}
+
+.am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn svg {
+  width: 20px;
+  height: 20px;
+  scale: calc(1 - (2 / 20) * var(--am-header-trim, 0));
+}
+
+.am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn:hover svg {
+  transform: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn:hover svg {
+    transform: rotate(22deg);
+  }
+}
+
+.am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn:active {
+  opacity: 1;
+  transform: scale(0.92);
+}
+
+.am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn:active .v14-settings-glass-surface {
+  background: var(--am-input-bg-focus);
+}
+
+.am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn:focus-visible {
+  outline: none;
+}
+
+.am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn:focus-visible .v14-settings-glass-surface {
+  box-shadow: var(--am-glass-pill-rim), 0 0 0 2.5px var(--am-blue);
+}
+
+[data-glass-enabled='false'] .v14-settings-glass-surface {
+  background: var(--am-card-bg) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: 1px solid var(--am-card-border) !important;
+  box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.14), 0 1px 2px rgba(15, 23, 42, 0.06) !important;
+}
+
+[data-glass-motion='true'] .v14-settings-glass-surface {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* ==================== 4. Home Sheet: Streamlined Bottom Actions ==================== */
+.v14-bottom-report-pill {
+  height: 48px;
+  border-radius: 999px;
+  background: var(--am-card-bg);
+  color: var(--ink-1);
+  border: 1px solid var(--am-card-border);
+  box-shadow: var(--am-card-shadow);
+  font-size: var(--am-type-title);
+  font-weight: var(--weight-medium);
+}
+
+.v14-bottom-report-pill > svg:first-child {
+  color: var(--ink-2);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .v14-bottom-report-pill:hover {
+    background: var(--am-input-bg);
+  }
+}
+
+.v14-bottom-report-pill:active {
+  transform: scale(0.985);
+  background: var(--am-input-bg-focus);
+}
+
+/* ==================== 5. Apple ContentUnavailableView Empty State Cards ==================== */
+.am-card.v14-empty-state {
+  padding: 28px 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.am-card.v14-empty-state.is-compact {
+  padding: 20px 18px;
+  gap: 6px;
+}
+
+.v14-empty-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--am-input-bg);
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+  flex-shrink: 0;
+}
+
+.am-card.v14-empty-state.is-compact .v14-empty-icon {
+  width: 40px;
+  height: 40px;
+  margin-bottom: 2px;
+}
+
+.am-card.v14-empty-state .v14-empty-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: var(--weight-semibold);
+  line-height: 1.3;
+  letter-spacing: var(--tracking-tight);
+  color: var(--ink-1);
+}
+
+.am-card.v14-empty-state .v14-empty-desc {
+  margin: 0;
+  max-width: 268px;
+  font-size: 13px;
+  font-weight: var(--weight-regular);
+  line-height: 1.48;
+  color: var(--ink-3);
+}
+
+.v14-empty-actions {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.v14-empty-cta {
+  height: 36px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 999px;
+  background: var(--am-ios-pill-bg);
+  color: var(--am-ios-blue);
+  font-family: var(--font-ui);
+  font-size: var(--am-type-body);
+  font-weight: var(--weight-semibold);
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform var(--dur-tap) var(--ease-out), background var(--dur-fast) ease;
+}
+
+.v14-empty-cta:active {
+  transform: scale(0.96);
+  background: var(--am-ios-pill-bg-active);
+}
+
+.v14-empty-cta:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--am-blue);
+}
+
+.v14-empty-cta.is-secondary {
+  background: var(--am-input-bg);
+  color: var(--ink-2);
+  font-weight: var(--weight-medium);
+}
+
+.v14-empty-cta.is-secondary:active {
+  background: var(--am-input-bg-focus);
+}
+
+/* ==================== 6. PlaceDetailPanel: Fixed 3-Button Action Bar & In-Place Menu ==================== */
+.v14-basket-menu-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.v14-basket-menu-wrap > .am-place-secondary-cta {
+  width: 100%;
+  flex: 1 1 auto;
+}
+
+.v14-basket-popover {
+  top: calc(100% + 8px);
+  right: 0;
+  left: auto;
+  min-width: 168px;
+  z-index: var(--z-popover, 45);
+  transform-origin: calc(100% - 20px) top;
+}
+
+.v14-basket-popover[data-opens-up] {
+  top: auto;
+  bottom: calc(100% + 8px);
+  transform-origin: calc(100% - 20px) bottom;
+}
+
+.v14-basket-cta-chevron {
+  flex-shrink: 0;
+  opacity: 0.78;
+  transition: transform 180ms var(--ease-out);
+}
+
+.v14-basket-cta-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+/* ==================== 7. PlaceDetailPanel: Apple-Style Shimmer Skeleton ==================== */
+.v14-detail-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 2px 0 8px;
+}
+
+.v14-detail-skeleton.is-desktop {
+  padding: 4px 0 12px;
+}
+
+.v14-skel-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 12px 2px;
+}
+
+.v14-skel-pills {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.v14-skel-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.v14-skel-photos {
+  display: flex;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.v14-skel-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.v14-skel-card {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.v14-skel-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.v14-skel-row + .v14-skel-row {
+  padding-top: 14px;
+  border-top: 1px solid var(--am-divider);
+}
+
+.v14-skel-block {
+  position: relative;
+  overflow: hidden;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.068);
+  flex-shrink: 0;
+}
+
+[data-theme='yoru'] .v14-skel-block {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.v14-skel-block::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translate3d(-100%, 0, 0);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.58) 50%,
+    transparent 100%
+  );
+  animation: v14-shimmer-sweep 1.55s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  pointer-events: none;
+}
+
+[data-theme='yoru'] .v14-skel-block::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.12) 50%,
+    transparent 100%
+  );
+}
+
+.v14-skel-title {
+  width: 62%;
+  height: 26px;
+  border-radius: 10px;
+}
+
+.v14-skel-subtitle {
+  width: 78%;
+  height: 14px;
+  border-radius: 7px;
+}
+
+.v14-skel-pill {
+  height: 30px;
+  border-radius: 999px;
+}
+
+.v14-skel-pill.w-lg {
+  width: 102px;
+}
+
+.v14-skel-pill.w-sm {
+  width: 78px;
+}
+
+.v14-skel-cta-primary {
+  flex: 1.08;
+  height: 44px;
+  border-radius: 999px;
+}
+
+.v14-skel-cta-secondary {
+  flex: 1;
+  height: 44px;
+  border-radius: 999px;
+}
+
+.v14-skel-cta-circle {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+
+.v14-skel-photo-tile {
+  width: 210px;
+  height: 152px;
+  border-radius: 18px;
+}
+
+.v14-skel-photo-tile.is-peek {
+  width: 132px;
+}
+
+.v14-skel-sec-title {
+  width: 72px;
+  height: 16px;
+  border-radius: 6px;
+  margin-left: 2px;
+}
+
+.v14-skel-label {
+  width: 58px;
+  height: 12px;
+  border-radius: 6px;
+}
+
+.v14-detail-skeleton .v14-skel-line {
+  width: 88%;
+  height: 15px;
+  border-radius: 7px;
+}
+
+.v14-detail-skeleton .v14-skel-line.is-short {
+  width: 56%;
+}
+
+.v14-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@keyframes v14-shimmer-sweep {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+@keyframes v14-skel-quiet-pulse {
+  0%, 100% {
+    opacity: 0.62;
+  }
+  50% {
+    opacity: 0.94;
+  }
+}
+
+/* ==================== Reduced Transparency & Reduced Motion ==================== */
+@media (prefers-reduced-transparency: reduce) {
+  .v14-settings-glass-surface {
+    background: var(--am-card-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border: 1px solid var(--am-card-border);
+    box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.14);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v14-swipe-foreground,
+  .v14-swipe-actions,
+  .v14-swipe-action-btn,
+  .v14-subview-large-title,
+  .am-subview-header.v14-has-large-title h2,
+  .v14-basket-cta-chevron,
+  .v14-empty-cta,
+  .v14-bottom-report-pill {
+    transition: none;
+  }
+
+  .v14-subview-large-title {
+    transform: none;
+  }
+
+  .am-subview-header.v14-has-large-title h2 {
+    transform: none;
+  }
+
+  .am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn:hover svg,
+  .am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn:active svg {
+    transform: none;
+  }
+
+  .v14-skel-block::after {
+    display: none;
+    animation: none;
+  }
+
+  .v14-skel-block {
+    animation: v14-skel-quiet-pulse 2.4s ease-in-out infinite;
+  }
+}

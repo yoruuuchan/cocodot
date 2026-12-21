@@ -52,6 +52,7 @@ export function createAmapToolLayers(
   const vectors = new Map<string, { source: VectorMapOverlay; shapes: any[] }>();
   const rasters = new Map<string, { layer: any; version: string; controller: AbortController }>();
   const sunShapes = new Map<string, any>();
+  const sunLabels = new Map<string, any>();
   const removeRaster = (id: string) => {
     const mounted = rasters.get(id);
     if (!mounted) return;
@@ -143,6 +144,7 @@ export function createAmapToolLayers(
           sunShapes.delete(role);
         }
       }
+      const activeLabelRoles = new Set<string>();
       for (const { geometry, properties: { role } } of features) {
         const [projected] = projectOverlayGeometry(geometry);
         const shape = sunShapes.get(role);
@@ -150,22 +152,58 @@ export function createAmapToolLayers(
           if (projected.type === 'Point') shape.setCenter(projected.coordinates);
           else if (projected.type === 'Polygon') shape.setPath(polygonPath(projected.coordinates));
           else shape.setPath(projected.coordinates);
-          continue;
+        } else {
+          const { color, opacity, width } = SUN_LAYER_STYLES[role];
+          const created = createShape(AMap, projected, {
+            color, opacity, weight: width, zIndex: 54,
+            shadow: role === 'shadow', sector: role === 'sector',
+          });
+          map.add(created);
+          sunShapes.set(role, created);
         }
-        const { color, opacity, width } = SUN_LAYER_STYLES[role];
-        const created = createShape(AMap, projected, {
-          color, opacity, weight: width, zIndex: 54,
-          shadow: role === 'shadow', sector: role === 'sector',
-        });
-        map.add(created);
-        sunShapes.set(role, created);
+
+        if ((role === 'sunrise' || role === 'sunset') && projected.type === 'LineString' && projected.coordinates.length >= 2) {
+          activeLabelRoles.add(role);
+          const endpoint = projected.coordinates[projected.coordinates.length - 1];
+          const existingLabel = sunLabels.get(role);
+          if (existingLabel) {
+            existingLabel.setPosition(endpoint);
+          } else {
+            const labelText = role === 'sunrise' ? '日出' : '日落';
+            const marker = new AMap.Marker({
+              position: endpoint,
+              offset: new AMap.Pixel(-24, -12),
+              zIndex: 58,
+              bubble: true,
+              clickable: false,
+              content: `<div class="map-sun-ray-label ${role}"><span class="map-sun-ray-dot"></span><span>${labelText}</span></div>`,
+            });
+            map.add(marker);
+            sunLabels.set(role, marker);
+          }
+        }
+      }
+
+      for (const [role, marker] of sunLabels) {
+        if (!activeLabelRoles.has(role)) {
+          map.remove(marker);
+          sunLabels.delete(role);
+        }
       }
     },
 
     dispose() {
       for (const id of rasters.keys()) removeRaster(id);
+      for (const marker of sunLabels.values()) {
+        try {
+          map.remove(marker);
+        } catch {
+          // Ignore teardown errors.
+        }
+      }
       vectors.clear();
       sunShapes.clear();
+      sunLabels.clear();
     },
   };
 }

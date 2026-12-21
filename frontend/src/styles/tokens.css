@@ -8,8 +8,8 @@
   --font-ui: "Geist", "MiSans", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
   --font-mono: "Geist Mono", "Noto Sans SC", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  /* Compact console-grade type scale (nothing smaller than 11px on screen) */
-  --text-xs: 11px;
+  /* Compact console-grade type scale (readable floor 12px on screen) */
+  --text-xs: 12px;
   --text-sm: 12px;
   --text-base: 13px;
   --text-md: 14px;
@@ -28,11 +28,11 @@
   --tracking-wide: 0.04em;
   --tracking-caps: 0.08em;
 
-  --weight-caption: 425;
-  --weight-regular: 475;
-  --weight-medium: 550;
-  --weight-semibold: 625;
-  --weight-bold: 650;
+  --weight-caption: 400;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
 
   /* Spacing (4px base) */
   --space-1: 4px;
@@ -119,6 +119,17 @@
   --rim-veil:
     inset 0 1px 0 var(--rim-bright),
     inset 0 -1px 0 var(--rim-bottom);
+
+  /* Apple dark-mode elevation top micro-rim & soft border tokens */
+  --am-dark-top-rim: inset 0 0.5px 0 rgba(255, 255, 255, 0.11);
+  --am-dark-top-rim-strong: inset 0 0.5px 0 rgba(255, 255, 255, 0.18);
+  --am-dark-elevation-border: rgba(255, 255, 255, 0.09);
+  --am-dark-modal-border: rgba(255, 255, 255, 0.13);
+}
+
+/* Tabular numeral utility for coordinates, distances, clocks, counters, and progress */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* ============================================================
@@ -320,6 +331,11 @@
   --line-1: rgba(255, 255, 255, 0.06);
   --line-2: rgba(255, 255, 255, 0.1);
   --line-strong: rgba(255, 255, 255, 0.18);
+
+  --am-dark-top-rim: inset 0 0.5px 0 rgba(255, 255, 255, 0.11);
+  --am-dark-top-rim-strong: inset 0 0.5px 0 rgba(255, 255, 255, 0.18);
+  --am-dark-elevation-border: rgba(255, 255, 255, 0.09);
+  --am-dark-modal-border: rgba(255, 255, 255, 0.13);
 
   --primary-50: #1a2245;
   --primary-100: #1f2a55;

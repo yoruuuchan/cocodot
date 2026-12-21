@@ -50,6 +50,25 @@ export function sunClockText(minute: number): string {
   return twoDigits(Math.floor(minute / 60)) + ':' + twoDigits(minute % 60);
 }
 
+const COMPASS_SECTORS = ['正北', '东北', '正东', '东南', '正南', '西南', '正西', '西北'] as const;
+
+export function formatAzimuthCompass(azimuthDeg: number | null): string {
+  if (typeof azimuthDeg !== 'number' || !Number.isFinite(azimuthDeg)) return '无';
+  const norm = ((azimuthDeg % 360) + 360) % 360;
+  const idx = Math.round(norm / 45) % 8;
+  return `${COMPASS_SECTORS[idx]} ${Math.round(norm)}°`;
+}
+
+export function formatShortChineseDate(dayLabel: string): string {
+  const parts = dayLabel.split('-').map((n) => Number.parseInt(n, 10));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return dayLabel;
+  const [year, month, day] = parts;
+  const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const dt = new Date(year, month - 1, day);
+  const wd = weekdays[dt.getDay()] ?? '';
+  return `${year}年${month}月${day}日 ${wd}`.trim();
+}
+
 export function sunZoneText(day: SunCalendarDay): string {
   const sign = day.utcOffsetMinutes < 0 ? '−' : '+';
   return 'UTC' + sign + sunClockText(Math.abs(day.utcOffsetMinutes));

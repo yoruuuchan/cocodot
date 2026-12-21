@@ -10,6 +10,7 @@ import {
   useState,
   type ChangeEvent,
   type CSSProperties,
+  type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Share } from '@capacitor/share';
@@ -23,23 +24,38 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronsUpDown,
+  Code2,
+  Compass,
   Copy,
   Database,
   Download,
+  Droplets,
   ExternalLink,
   Eye,
   EyeOff,
   FolderOpen,
+  Globe,
+  HardDrive,
+  Info,
   KeyRound,
+  LocateFixed,
   LogOut,
   Map as MapIcon,
   MessageSquareWarning,
+  Navigation,
+  Palette,
   QrCode,
   RefreshCw,
   RotateCcw,
+  Route,
   ScrollText,
+  Search,
   Share2,
+  ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
+  SunMoon,
+  Vibrate,
   X,
 } from 'lucide-react';
 import {
@@ -52,7 +68,6 @@ import {
 import {
   APP_NAME,
   APP_VERSION,
-  GITHUB_RELEASES_API,
   GITHUB_REPO_URL,
   type BackupSummary,
   type GeoJsonImportResult,
@@ -113,17 +128,29 @@ import {
 import { generateQrCode } from '../utils/qrCode';
 import { NAV_APP_LABELS } from '../utils/routes';
 import { canNativeShareText, copyTextToClipboard, shareOrDownloadBlob } from '../utils/sharing';
-import { GlassConfirmDialog } from './glass/GlassConfirmDialog';
 import { LiquidGlassLayer } from './glass/LiquidGlassLayer';
 import { LiquidGlassSegmented } from './glass/LiquidGlassSegmented';
 import { LiquidGlassSwitch, type LiquidGlassSwitchHandle } from './glass/LiquidGlassSwitch';
+import { AppleDisclosure } from './AppleDisclosure';
 import { LegalMarkdown, type BuiltInLegalDocumentFile } from './LegalMarkdown';
 import type { LibrarySection } from './LibraryPanel';
+import { useDismissibleSheet, useIsMobileViewport } from './mobile/useDismissibleSheet';
 import '../styles/v12-settings-share.css';
 import '../styles/v13-intake.css';
 import '../styles/v13-citywalk.css';
+import '../styles/v14-apple-sheets.css';
 
-export type SettingsPage = 'root' | 'data' | 'map' | 'ai' | 'about' | 'recommend';
+export type SettingsPage = 'root' | 'data' | 'map' | 'advanced' | 'ai' | 'about' | 'recommend';
+
+type SettingsIconTone = 'blue' | 'indigo' | 'orange' | 'green' | 'teal' | 'purple' | 'slate' | 'red';
+
+function SettingsRowIcon({ tone, children }: { tone: SettingsIconTone; children: ReactNode }) {
+  return (
+    <span className={`settings-ios-ico tone-${tone}`} aria-hidden="true">
+      {children}
+    </span>
+  );
+}
 
 interface SettingsModalProps {
   mapConfig: MapConfig | null;
@@ -137,6 +164,9 @@ interface SettingsModalProps {
   onOpenKeyGuide?: () => void;
   onReplayOnboarding: () => void;
   onOpenFeedback?: () => void;
+  onCheckUpdate?: () => void;
+  checkingUpdate?: boolean;
+  hasAvailableUpdate?: boolean;
   onNotify?: (text: string, tone?: 'ok' | 'info' | 'error') => void;
   onGlassOverlayActiveChange?: (active: boolean) => void;
   onLogout: () => Promise<void>;
@@ -147,7 +177,8 @@ const PAGE_TITLES: Record<SettingsPage, string> = {
   root: '设置',
   data: '数据与备份',
   map: '地图与服务',
-  ai: 'AI 助手（可选）',
+  advanced: '高级',
+  ai: 'AI 助手接口',
   about: '关于与开源许可',
   recommend: '推荐 CocoDot',
 };
@@ -186,8 +217,6 @@ const LEGAL_DOCUMENTS: ReadonlyArray<{ file: BuiltInLegalDocumentFile; title: st
   { file: 'PRIVACY.md', title: '隐私政策' },
 ];
 const RELEASES_URL = `${GITHUB_REPO_URL}/releases`;
-
-const NUMERIC_IDENTIFIER = /^\d+$/;
 
 export function formatDistributionFlavorLabel(flavor: DistributionFlavor): string {
   if (flavor === 'foss') return 'FOSS 纯净开源版';
@@ -427,35 +456,6 @@ export function formatStorageUsage(usageBytes: number): string {
   return `已用 ${(mb / 1024).toFixed(1).replace(/\.0$/, '')} GB`;
 }
 
-function parseVersion(version: string) {
-  const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([\da-z-]+(?:\.[\da-z-]+)*))?(?:\+[\da-z-]+(?:\.[\da-z-]+)*)?$/i.exec(version);
-  const prerelease = match?.[4]?.split('.') ?? [];
-  if (!match || prerelease.some((id) => /^0\d+$/.test(id))) throw new Error('Invalid release version');
-  return { core: match.slice(1, 4).map(BigInt), prerelease };
-}
-
-function compareVersions(left: string, right: string): number {
-  const a = parseVersion(left);
-  const b = parseVersion(right);
-  for (let i = 0; i < a.core.length; i += 1) {
-    if (a.core[i] !== b.core[i]) return a.core[i] > b.core[i] ? 1 : -1;
-  }
-  if (a.prerelease.length === 0 || b.prerelease.length === 0) {
-    return Number(a.prerelease.length === 0) - Number(b.prerelease.length === 0);
-  }
-  for (let i = 0; i < Math.min(a.prerelease.length, b.prerelease.length); i += 1) {
-    const aId = a.prerelease[i];
-    const bId = b.prerelease[i];
-    if (aId === bId) continue;
-    const aNumeric = NUMERIC_IDENTIFIER.test(aId);
-    const bNumeric = NUMERIC_IDENTIFIER.test(bId);
-    if (aNumeric && bNumeric) return BigInt(aId) > BigInt(bId) ? 1 : -1;
-    if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
-    return aId > bId ? 1 : -1;
-  }
-  return a.prerelease.length - b.prerelease.length;
-}
-
 function NavAppDropdown({
   value,
   options,
@@ -674,32 +674,32 @@ function LegalDocument({
   subtitle?: string;
   open: boolean;
   onToggle: (nextOpen: boolean) => void;
-  detailsRef: (node: HTMLDetailsElement | null) => void;
+  detailsRef: (node: HTMLDivElement | null) => void;
   onOpenExternalUrl: (url: string) => void;
   onOpenBuiltInDocument: (file: BuiltInLegalDocumentFile) => void;
 }) {
+  const isPrivacy = file === 'PRIVACY.md';
   return (
-    <details
-      ref={detailsRef}
+    <AppleDisclosure
+      containerRef={detailsRef}
       className="v12-legal-document"
+      triggerClassName="settings-ios-row settings-ios-action"
+      icon={
+        <SettingsRowIcon tone={isPrivacy ? 'green' : 'slate'}>
+          {isPrivacy ? <ShieldCheck size={16} strokeWidth={1.9} /> : <ScrollText size={16} strokeWidth={1.9} />}
+        </SettingsRowIcon>
+      }
+      title={title}
+      subtitle={subtitle}
       open={open}
-      onToggle={(event) => onToggle(event.currentTarget.open)}
+      onToggle={onToggle}
     >
-      <summary className="settings-nav-row">
-        <span className="route-grow">
-          <span className="backup-row-title">{title}</span>
-          {subtitle && <span className="v12-legal-subtitle backup-row-sub">{subtitle}</span>}
-        </span>
-        <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" aria-hidden="true" />
-      </summary>
-      {open && (
-        <LegalText
-          file={file}
-          onOpenExternalUrl={onOpenExternalUrl}
-          onOpenBuiltInDocument={onOpenBuiltInDocument}
-        />
-      )}
-    </details>
+      <LegalText
+        file={file}
+        onOpenExternalUrl={onOpenExternalUrl}
+        onOpenBuiltInDocument={onOpenBuiltInDocument}
+      />
+    </AppleDisclosure>
   );
 }
 
@@ -917,23 +917,27 @@ function SettingsRecommend({
 }
 
 function SettingsAbout({
+  appIcon,
   initialOpenLegalDoc,
+  checkingUpdate = false,
+  hasAvailableUpdate = false,
+  onCheckUpdate,
   onNotify,
-  onDialogActiveChange,
 }: {
+  appIcon: AppIconId;
   initialOpenLegalDoc?: BuiltInLegalDocumentFile | null;
+  checkingUpdate?: boolean;
+  hasAvailableUpdate?: boolean;
+  onCheckUpdate?: () => void;
   onNotify: SettingsModalProps['onNotify'];
-  onDialogActiveChange?: (active: boolean) => void;
 }) {
-  const updateRequest = useRef<AbortController | null>(null);
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [releaseTag, setReleaseTag] = useState<string | null>(null);
   const [flavor, setFlavor] = useState<DistributionFlavor | null>(null);
   const [openDocs, setOpenDocs] = useState<Partial<Record<BuiltInLegalDocumentFile, boolean>>>(() =>
     initialOpenLegalDoc ? { [initialOpenLegalDoc]: true } : {},
   );
-  const docRefs = useRef<Partial<Record<BuiltInLegalDocumentFile, HTMLDetailsElement | null>>>({});
+  const docRefs = useRef<Partial<Record<BuiltInLegalDocumentFile, HTMLDivElement | null>>>({});
   const downloadPageUrl = useMemo(() => resolveDownloadPageUrl(), []);
+  const iconSrc = APP_ICON_OPTIONS.find(({ id }) => id === appIcon)?.previewSrc ?? APP_ICON_OPTIONS[0].previewSrc;
 
   useEffect(() => {
     if (!initialOpenLegalDoc) return;
@@ -943,12 +947,6 @@ function SettingsAbout({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [initialOpenLegalDoc]);
-
-  useEffect(() => () => updateRequest.current?.abort(), []);
-  useLayoutEffect(() => {
-    onDialogActiveChange?.(releaseTag !== null);
-  }, [releaseTag, onDialogActiveChange]);
-  useEffect(() => () => onDialogActiveChange?.(false), [onDialogActiveChange]);
 
   useEffect(() => {
     let alive = true;
@@ -971,37 +969,6 @@ function SettingsAbout({
     });
   }, []);
 
-  const checkForUpdate = async () => {
-    if (updateRequest.current) return;
-    const controller = new AbortController();
-    updateRequest.current = controller;
-    setCheckingUpdate(true);
-    try {
-      const response = await fetch(GITHUB_RELEASES_API, {
-        headers: { Accept: 'application/vnd.github+json' },
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) return;
-      if (response.status === 404) {
-        onNotify?.(`GitHub 暂无可用的发布版本，当前为 v${APP_VERSION}`, 'info');
-        return;
-      }
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const { tag_name: tag } = await response.json();
-      if (controller.signal.aborted) return;
-      if (typeof tag !== 'string') throw new Error('Missing release tag');
-      if (compareVersions(tag, APP_VERSION) > 0) setReleaseTag(tag);
-      else onNotify?.(`当前已是最新版本 v${APP_VERSION}`, 'ok');
-    } catch {
-      if (!controller.signal.aborted) onNotify?.(`检查更新失败，当前为 v${APP_VERSION}`, 'error');
-    } finally {
-      if (!controller.signal.aborted) {
-        updateRequest.current = null;
-        setCheckingUpdate(false);
-      }
-    }
-  };
-
   const openLink = async (url: string) => {
     try {
       await openExternalUrl(url);
@@ -1015,49 +982,77 @@ function SettingsAbout({
   return (
     <>
       <section className="settings-block">
-        <div className="v12-about-version">
-          <strong>{APP_NAME}</strong>
-          <span className="ya-mono">v{APP_VERSION}</span>
-          {flavor && (
-            <span className="v13-flavor-badge">{formatDistributionFlavorLabel(flavor)}</span>
-          )}
+        <div className="v12-about-hero">
+          <img src={iconSrc} alt="" width={46} height={46} className="v12-about-hero-icon" />
+          <div className="v12-about-version">
+            <strong>{APP_NAME}</strong>
+            <div className="v12-about-version-meta">
+              <span className="ya-mono">v{APP_VERSION}</span>
+              {flavor && (
+                <span className="v13-flavor-badge">{formatDistributionFlavorLabel(flavor)}</span>
+              )}
+            </div>
+          </div>
         </div>
-        <div className="am-card settings-nav-list v12-about-list">
+        <div className="am-card settings-group-card">
           <button
             type="button"
-            className="settings-nav-row"
+            className="settings-ios-row settings-ios-action"
             onClick={() => void openLink(downloadPageUrl)}
           >
-            <div className="route-grow">
-              <div className="backup-row-title">下载页与更新说明</div>
-              <div className="backup-row-sub">获取安卓安装包、查看版本区别与安装方式</div>
+            <SettingsRowIcon tone="blue">
+              <Download size={16} strokeWidth={1.9} />
+            </SettingsRowIcon>
+            <div className="settings-ios-main">
+              <div className="settings-ios-title">下载页与更新说明</div>
+              <div className="settings-ios-sub">获取安卓安装包、查看版本区别与安装方式</div>
             </div>
-            <ExternalLink size={15} strokeWidth={1.75} className="route-row-chev" />
+            <ExternalLink size={15} strokeWidth={1.85} className="settings-ios-chev" aria-hidden="true" />
           </button>
-          <div className="settings-nav-divider" />
-          <button type="button" className="settings-nav-row" onClick={() => void openLink(GITHUB_REPO_URL)}>
-            <span className="backup-row-title route-grow">源码仓库</span>
-            <ExternalLink size={15} strokeWidth={1.75} className="route-row-chev" />
-          </button>
-          <div className="settings-nav-divider" />
+          <div className="settings-ios-divider" />
           <button
             type="button"
-            className="settings-nav-row"
-            disabled={checkingUpdate}
-            onClick={() => void checkForUpdate()}
+            className="settings-ios-row settings-ios-action"
+            onClick={() => void openLink(GITHUB_REPO_URL)}
           >
-            <span className="backup-row-title route-grow">{checkingUpdate ? '检查更新中…' : '检查更新'}</span>
-            <RefreshCw size={15} strokeWidth={1.75} className="route-row-chev" />
+            <SettingsRowIcon tone="slate">
+              <Code2 size={16} strokeWidth={1.9} />
+            </SettingsRowIcon>
+            <div className="settings-ios-main">
+              <div className="settings-ios-title">源码仓库</div>
+            </div>
+            <ExternalLink size={15} strokeWidth={1.85} className="settings-ios-chev" aria-hidden="true" />
+          </button>
+          <div className="settings-ios-divider" />
+          <button
+            type="button"
+            className="settings-ios-row settings-ios-action"
+            disabled={checkingUpdate}
+            onClick={() => onCheckUpdate?.()}
+          >
+            <SettingsRowIcon tone="orange">
+              <RefreshCw size={16} strokeWidth={1.9} className={checkingUpdate ? 'v13-spin' : undefined} />
+            </SettingsRowIcon>
+            <div className="settings-ios-main">
+              <div className="settings-ios-title">检查更新</div>
+            </div>
+            {hasAvailableUpdate && !checkingUpdate && (
+              <span className="settings-update-dot" aria-label="有新版本可用" />
+            )}
+            <span className="settings-ios-val">
+              {checkingUpdate ? '检查中…' : hasAvailableUpdate ? '有新版本' : `v${APP_VERSION}`}
+            </span>
+            <ChevronRight size={15} strokeWidth={1.9} className="settings-ios-chev" aria-hidden="true" />
           </button>
         </div>
       </section>
 
       <section className="settings-block">
         <h3 className="settings-block-title">许可与隐私</h3>
-        <div className="am-card settings-nav-list v12-about-list">
+        <div className="am-card settings-group-card">
           {LEGAL_DOCUMENTS.map((doc, index) => (
             <Fragment key={doc.file}>
-              {index > 0 && <div className="settings-nav-divider" />}
+              {index > 0 && <div className="settings-ios-divider" />}
               <LegalDocument
                 file={doc.file}
                 title={doc.title}
@@ -1076,21 +1071,6 @@ function SettingsAbout({
           ))}
         </div>
       </section>
-
-      <GlassConfirmDialog
-        open={releaseTag !== null}
-        title={releaseTag ? `发现新版本 ${releaseTag}` : '发现新版本'}
-        description={`当前版本 v${APP_VERSION}。前往 GitHub 发布页查看版本说明和下载。`}
-        tone="primary"
-        confirmLabel="前往发布页"
-        cancelLabel="稍后"
-        onCancel={() => setReleaseTag(null)}
-        onConfirm={async () => {
-          if (releaseTag && await openLink(`${RELEASES_URL}/tag/${encodeURIComponent(releaseTag)}`)) {
-            setReleaseTag(null);
-          }
-        }}
-      />
     </>
   );
 }
@@ -1405,6 +1385,9 @@ export function SettingsModal({
   onOpenKeyGuide,
   onReplayOnboarding,
   onOpenFeedback,
+  onCheckUpdate,
+  checkingUpdate = false,
+  hasAvailableUpdate = false,
   onNotify,
   onGlassOverlayActiveChange,
   onLogout,
@@ -1416,10 +1399,40 @@ export function SettingsModal({
   const showHapticsToggle = glassHaptics.isSupported();
   const showAppIconSwitcher = supportsAppIconSwitch();
   const { prefs, updatePreferences } = useAppPreferences();
-  const [page, setPage] = useState<SettingsPage>(initialPage);
+  const reduceMotion = useReducedMotion();
+  const isMobileViewport = useIsMobileViewport();
+  const [navState, setNavState] = useState<{ stack: SettingsPage[]; direction: 1 | -1 }>(() => ({
+    stack:
+      initialPage === 'root'
+        ? ['root']
+        : initialPage === 'ai'
+          ? ['root', 'advanced', 'ai']
+          : ['root', initialPage],
+    direction: 1,
+  }));
+  const pageStack = navState.stack;
+  const navDirection = navState.direction;
+  const page = pageStack[pageStack.length - 1] ?? 'root';
+  const pushPage = useCallback((next: SettingsPage) => {
+    glassHaptics.selection();
+    setNavState((prev) =>
+      prev.stack[prev.stack.length - 1] === next
+        ? prev
+        : { stack: [...prev.stack, next], direction: 1 },
+    );
+  }, []);
+  const goBack = useCallback(() => {
+    glassHaptics.selection();
+    setNavState((prev) =>
+      prev.stack.length > 1
+        ? { stack: prev.stack.slice(0, -1), direction: -1 }
+        : { stack: ['root'], direction: -1 },
+    );
+  }, []);
+  const parentPage = pageStack.length > 1 ? pageStack[pageStack.length - 2] : null;
+  const [isScrolled, setIsScrolled] = useState(false);
   const [aiConfigured, setAiConfigured] = useState(() => hasLocalAiConfig());
   const [navMenuOverlayActive, setNavMenuOverlayActive] = useState(false);
-  const [aboutDialogOverlayActive, setAboutDialogOverlayActive] = useState(false);
   const titleId = useId();
   const [appIcon, setAppIcon] = useState<AppIconId>(() => loadStoredAppIcon());
   const [switchingIcon, setSwitchingIcon] = useState(false);
@@ -1428,6 +1441,11 @@ export function SettingsModal({
   const navAppLabelId = useId();
   const hapticsSwitchRef = useRef<LiquidGlassSwitchHandle | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const dismiss = useDismissibleSheet({
+    enabled: isMobileViewport,
+    onClose,
+    scrollRef,
+  });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const geoJsonInputRef = useRef<HTMLInputElement | null>(null);
   const kmlGpxInputRef = useRef<HTMLInputElement | null>(null);
@@ -1525,10 +1543,10 @@ export function SettingsModal({
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
+    setIsScrolled(false);
   }, [page]);
 
-  const hasGlassOverlay =
-    (page === 'root' && navMenuOverlayActive) || (page === 'about' && aboutDialogOverlayActive);
+  const hasGlassOverlay = page === 'root' && navMenuOverlayActive;
 
   useLayoutEffect(() => {
     onGlassOverlayActiveChange?.(hasGlassOverlay);
@@ -1785,86 +1803,137 @@ export function SettingsModal({
     ? formatBackupReminderCopy(backupReminder)
     : null;
 
+  const isSubpage = page !== 'root';
+  const navVariants = {
+    enter: (direction: 1 | -1) =>
+      reduceMotion
+        ? { opacity: 0, x: 0 }
+        : { x: direction > 0 ? '24%' : '-14%', opacity: 0 },
+    center: { x: 0, opacity: 1 },
+    exit: (direction: 1 | -1) =>
+      reduceMotion
+        ? { opacity: 0, x: 0 }
+        : { x: direction > 0 ? '-12%' : '26%', opacity: 0 },
+  };
+  const navTransition = reduceMotion
+    ? { duration: 0.01 }
+    : {
+        x: { type: 'spring' as const, stiffness: 420, damping: 36, mass: 0.9 },
+        opacity: { duration: 0.16 },
+      };
+
   return (
-    <div className="modal-scrim center" onClick={onClose}>
-      <div
-        className="settings-modal ya-surface"
+    <motion.div
+      className="modal-scrim center v14-dismissible-scrim"
+      style={dismiss.scrimStyle}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: reduceMotion ? 0.01 : 0.16 }}
+      onClick={onClose}
+    >
+      <motion.div
+        className="settings-modal ya-surface v14-apple-sheet"
         data-settings-page={page}
+        style={dismiss.sheetStyle}
+        transformTemplate={isMobileViewport ? dismiss.sheetTransformTemplate : undefined}
+        initial={
+          reduceMotion
+            ? { opacity: 0 }
+            : isMobileViewport
+              ? { y: 64, opacity: 0 }
+              : { scale: 0.96, opacity: 0 }
+        }
+        animate={isMobileViewport ? { y: 0, opacity: 1 } : { scale: 1, opacity: 1 }}
+        exit={
+          reduceMotion
+            ? { opacity: 0 }
+            : isMobileViewport
+              ? { y: 56, opacity: 0 }
+              : { scale: 0.96, opacity: 0 }
+        }
+        transition={GLASS_SPRING}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
       >
-        <div className="settings-head">
-          <div className="settings-head-left">
-            {page !== 'root' && (
+        <button
+          className="v14-sheet-grabber v14-sheet-grabber-mobile-only"
+          aria-label="收起设置"
+          {...dismiss.grabberProps}
+        >
+          <span className="am-grabber-bar" aria-hidden="true" />
+        </button>
+
+        <div
+          className="settings-head v14-settings-nav-head v14-sheet-drag-header"
+          data-scrolled={isScrolled ? 'true' : 'false'}
+          data-subpage={isSubpage ? 'true' : 'false'}
+          {...dismiss.headerProps}
+        >
+          <div className="v14-settings-head-left">
+            {isSubpage && (
               <button
                 type="button"
-                className="ya-icon-btn settings-back-btn"
-                onClick={() => setPage('root')}
-                aria-label="返回设置主页"
+                className="am-circle-close settings-back-btn"
+                onClick={goBack}
+                aria-label={parentPage ? `返回${PAGE_TITLES[parentPage]}` : '返回设置主页'}
               >
-                <ChevronLeft size={18} strokeWidth={2.1} />
+                <ChevronLeft size={19} strokeWidth={2.2} />
               </button>
             )}
-            <h2 id={titleId} className="settings-title">{PAGE_TITLES[page]}</h2>
           </div>
-          <button type="button" className="ya-icon-btn" onClick={onClose} aria-label="关闭设置">
-            <X size={18} strokeWidth={1.75} />
-          </button>
+          <div className="v14-settings-head-center">
+            <h2 id={titleId} className="settings-title v14-settings-inline-title">
+              {PAGE_TITLES[page]}
+            </h2>
+          </div>
+          <div className="v14-settings-head-right">
+            <button type="button" className="am-circle-close" onClick={onClose} aria-label="关闭设置">
+              <X size={18} strokeWidth={2.2} />
+            </button>
+          </div>
+          {!isSubpage && (
+            <div className="v14-settings-large-title-slot" aria-hidden="true">
+              <span className="v14-settings-large-title">{PAGE_TITLES.root}</span>
+            </div>
+          )}
         </div>
 
-        <div ref={scrollRef} className="settings-scroll">
+        <div
+          ref={scrollRef}
+          className="settings-scroll"
+          onScroll={(event) => {
+            const nextScrolled = event.currentTarget.scrollTop > 22;
+            setIsScrolled((prev) => (prev === nextScrolled ? prev : nextScrolled));
+          }}
+        >
+          <div className="v14-nav-stage">
+            <AnimatePresence mode="popLayout" initial={false} custom={navDirection}>
+              <motion.div
+                key={page}
+                className="v14-nav-page"
+                custom={navDirection}
+                variants={navVariants}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                transition={navTransition}
+              >
           {page === 'root' && (
             <>
-              {/* 1. Appearance & Material */}
+              {/* 1. Appearance & Experience */}
               <section className="settings-block">
-                <div className="settings-block-title">外观与材质</div>
-                <div className="backup-well ya-sunken">
-                  <div className="settings-pref-row">
-                    <div className="backup-row-title" id="settings-glass-label">
-                      液态玻璃
+                <div className="settings-block-title">外观与体验</div>
+                <div className="am-card settings-group-card">
+                  <div className="settings-ios-row">
+                    <SettingsRowIcon tone="indigo">
+                      <SunMoon size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title">外观</div>
                     </div>
-                    <LiquidGlassSwitch
-                      checked={prefs.glassEnabled}
-                      onChange={(next) => updatePreferences({ glassEnabled: next })}
-                      size="mobile"
-                      svgRefraction={false}
-                      ariaLabelledBy="settings-glass-label"
-                    />
-                  </div>
-
-                  <div className="backup-divider" />
-
-                  {showHapticsToggle && (
-                    <>
-                      <div
-                        className="settings-pref-row"
-                        onPointerDown={(e) => {
-                          if (e.button === 0) hapticsSwitchRef.current?.previewPress();
-                        }}
-                        onPointerCancel={() => hapticsSwitchRef.current?.previewRelease()}
-                        onPointerLeave={() => hapticsSwitchRef.current?.previewRelease()}
-                        onClick={() => hapticsSwitchRef.current?.triggerToggle()}
-                        style={{ cursor: 'pointer' }}
-                      >
-                        <div id={hapticsTitleId} className="backup-row-title">触感反馈</div>
-                        <LiquidGlassSwitch
-                          ref={hapticsSwitchRef}
-                          checked={hapticsEnabled}
-                          disableHaptics
-                          size="mobile"
-                          svgRefraction={false}
-                          ariaLabelledBy={hapticsTitleId}
-                          onChange={(next) => glassHaptics.setEnabled(next)}
-                        />
-                      </div>
-                      <div className="backup-divider" />
-                    </>
-                  )}
-
-                  <div className="settings-pref-row">
-                    <div className="backup-row-title">外观</div>
                     <LiquidGlassSegmented<ThemePreference>
                       className="compact"
                       ariaLabel="外观主题"
@@ -1879,13 +1948,68 @@ export function SettingsModal({
                     />
                   </div>
 
+                  <div className="settings-ios-divider" />
+
+                  <div className="settings-ios-row">
+                    <SettingsRowIcon tone="blue">
+                      <Droplets size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title" id="settings-glass-label">
+                        液态玻璃
+                      </div>
+                    </div>
+                    <LiquidGlassSwitch
+                      checked={prefs.glassEnabled}
+                      onChange={(next) => updatePreferences({ glassEnabled: next })}
+                      size="mobile"
+                      svgRefraction={false}
+                      ariaLabelledBy="settings-glass-label"
+                    />
+                  </div>
+
+                  {showHapticsToggle && (
+                    <>
+                      <div className="settings-ios-divider" />
+                      <div
+                        className="settings-ios-row settings-ios-action"
+                        onPointerDown={(e) => {
+                          if (e.button === 0) hapticsSwitchRef.current?.previewPress();
+                        }}
+                        onPointerCancel={() => hapticsSwitchRef.current?.previewRelease()}
+                        onPointerLeave={() => hapticsSwitchRef.current?.previewRelease()}
+                        onClick={() => hapticsSwitchRef.current?.triggerToggle()}
+                      >
+                        <SettingsRowIcon tone="orange">
+                          <Vibrate size={16} strokeWidth={1.9} />
+                        </SettingsRowIcon>
+                        <div className="settings-ios-main">
+                          <div id={hapticsTitleId} className="settings-ios-title">触感反馈</div>
+                        </div>
+                        <LiquidGlassSwitch
+                          ref={hapticsSwitchRef}
+                          checked={hapticsEnabled}
+                          disableHaptics
+                          size="mobile"
+                          svgRefraction={false}
+                          ariaLabelledBy={hapticsTitleId}
+                          onChange={(next) => glassHaptics.setEnabled(next)}
+                        />
+                      </div>
+                    </>
+                  )}
+
                   {showAppIconSwitcher && (
                     <>
-                      <div className="backup-divider" />
-
-                      <div className="settings-pref-row settings-icon-row">
-                        <div className="backup-row-title" id="settings-app-icon-label">
-                          应用图标
+                      <div className="settings-ios-divider" />
+                      <div className="settings-ios-row settings-icon-row">
+                        <SettingsRowIcon tone="indigo">
+                          <Palette size={16} strokeWidth={1.9} />
+                        </SettingsRowIcon>
+                        <div className="settings-ios-main">
+                          <div className="settings-ios-title" id="settings-app-icon-label">
+                            应用图标
+                          </div>
                         </div>
                         <div
                           className="settings-icon-picker"
@@ -1908,8 +2032,8 @@ export function SettingsModal({
                                   <img
                                     src={option.previewSrc}
                                     alt={option.label}
-                                    width={52}
-                                    height={52}
+                                    width={48}
+                                    height={48}
                                     draggable={false}
                                   />
                                   {selected && (
@@ -1929,12 +2053,17 @@ export function SettingsModal({
                 </div>
               </section>
 
-              {/* 2. Map & Travel Preferences */}
+              {/* 2. Map & Travel */}
               <section className="settings-block">
                 <div className="settings-block-title">地图与出行</div>
-                <div className="backup-well ya-sunken">
-                  <div className="settings-pref-row">
-                    <div className="backup-row-title">出行方式</div>
+                <div className="am-card settings-group-card">
+                  <div className="settings-ios-row">
+                    <SettingsRowIcon tone="green">
+                      <Route size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title">默认出行方式</div>
+                    </div>
                     <LiquidGlassSegmented<RouteMode>
                       className="compact"
                       ariaLabel="默认出行方式"
@@ -1949,10 +2078,238 @@ export function SettingsModal({
                     />
                   </div>
 
-                  <div className="backup-divider" />
+                  <div className="settings-ios-divider" />
 
-                  <div className="settings-pref-row">
-                    <div className="backup-row-title">坐标格式</div>
+                  <div className="settings-ios-row v12-settings-nav-app">
+                    <SettingsRowIcon tone="blue">
+                      <Navigation size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title" id={navAppLabelId}>默认导航应用</div>
+                      {unavailableNavApps && (
+                        <div className="settings-ios-sub">{unavailableNavApps}跳转暂不可用</div>
+                      )}
+                    </div>
+                    <NavAppDropdown
+                      value={selectedNavApp}
+                      options={navAppOptions}
+                      labelId={navAppLabelId}
+                      onChange={(next) => updatePreferences({ navApp: next })}
+                      onOverlayActiveChange={setNavMenuOverlayActive}
+                    />
+                  </div>
+
+                  <div className="settings-ios-divider" />
+
+                  <div className="settings-ios-row">
+                    <SettingsRowIcon tone="green">
+                      <LocateFixed size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title" id="settings-autolocate-label">
+                        启动自动定位
+                      </div>
+                    </div>
+                    <LiquidGlassSwitch
+                      checked={prefs.autoLocateOnStart}
+                      onChange={(next) => updatePreferences({ autoLocateOnStart: next })}
+                      size="mobile"
+                      svgRefraction={false}
+                      ariaLabelledBy="settings-autolocate-label"
+                    />
+                  </div>
+
+                  {onOpenLibrary && (
+                    <>
+                      <div className="settings-ios-divider" />
+                      <button
+                        type="button"
+                        className="settings-ios-row settings-ios-action"
+                        onClick={() => onOpenLibrary('collections')}
+                      >
+                        <SettingsRowIcon tone="orange">
+                          <FolderOpen size={16} strokeWidth={1.9} />
+                        </SettingsRowIcon>
+                        <div className="settings-ios-main">
+                          <div className="settings-ios-title">合集与常用出发点</div>
+                        </div>
+                        <ChevronRight size={15} strokeWidth={1.9} className="settings-ios-chev" aria-hidden="true" />
+                      </button>
+                    </>
+                  )}
+
+                  <div className="settings-ios-divider" />
+
+                  <button
+                    type="button"
+                    className="settings-ios-row settings-ios-action"
+                    onClick={() => pushPage('map')}
+                  >
+                    <SettingsRowIcon tone="blue">
+                      <MapIcon size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title">地图服务与高德 Key</div>
+                    </div>
+                    <span className="settings-ios-val">{mapEngineShort}</span>
+                    <ChevronRight size={15} strokeWidth={1.9} className="settings-ios-chev" aria-hidden="true" />
+                  </button>
+                </div>
+              </section>
+
+              {/* 3. Data & Advanced */}
+              <section className="settings-block">
+                <div className="settings-block-title">数据与高级</div>
+                <div className="am-card settings-group-card">
+                  <button
+                    type="button"
+                    className="settings-ios-row settings-ios-action"
+                    onClick={() => pushPage('data')}
+                  >
+                    <SettingsRowIcon tone="teal">
+                      <Database size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title">数据与备份</div>
+                    </div>
+                    {showBackupReminder && (
+                      <span className="v13-reminder-pill">建议备份</span>
+                    )}
+                    <ChevronRight size={15} strokeWidth={1.9} className="settings-ios-chev" aria-hidden="true" />
+                  </button>
+
+                  <div className="settings-ios-divider" />
+
+                  <button
+                    type="button"
+                    className="settings-ios-row settings-ios-action"
+                    onClick={() => pushPage('advanced')}
+                  >
+                    <SettingsRowIcon tone="slate">
+                      <SlidersHorizontal size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title">高级</div>
+                    </div>
+                    <ChevronRight size={15} strokeWidth={1.9} className="settings-ios-chev" aria-hidden="true" />
+                  </button>
+                </div>
+              </section>
+
+              {/* 4. Support & About */}
+              <section className="settings-block">
+                <div className="settings-block-title">{localFirst ? '支持与关于' : '支持、关于与账号'}</div>
+                <div className="am-card settings-group-card">
+                  <button
+                    type="button"
+                    className="settings-ios-row settings-ios-action"
+                    onClick={() => {
+                      onClose();
+                      onReplayOnboarding();
+                    }}
+                  >
+                    <SettingsRowIcon tone="teal">
+                      <BookOpen size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title">重看使用指引</div>
+                    </div>
+                    <ChevronRight size={15} strokeWidth={1.9} className="settings-ios-chev" aria-hidden="true" />
+                  </button>
+
+                  <div className="settings-ios-divider" />
+
+                  <button
+                    type="button"
+                    className="settings-ios-row settings-ios-action"
+                    onClick={() => pushPage('recommend')}
+                  >
+                    <SettingsRowIcon tone="blue">
+                      <QrCode size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title">推荐 CocoDot</div>
+                    </div>
+                    <ChevronRight size={15} strokeWidth={1.9} className="settings-ios-chev" aria-hidden="true" />
+                  </button>
+
+                  {onOpenFeedback && (
+                    <>
+                      <div className="settings-ios-divider" />
+                      <button
+                        type="button"
+                        className="settings-ios-row settings-ios-action"
+                        onClick={() => {
+                          onClose();
+                          onOpenFeedback();
+                        }}
+                      >
+                        <SettingsRowIcon tone="orange">
+                          <MessageSquareWarning size={16} strokeWidth={1.9} />
+                        </SettingsRowIcon>
+                        <div className="settings-ios-main">
+                          <div className="settings-ios-title">报告问题</div>
+                        </div>
+                        <ChevronRight size={15} strokeWidth={1.9} className="settings-ios-chev" aria-hidden="true" />
+                      </button>
+                    </>
+                  )}
+
+                  <div className="settings-ios-divider" />
+
+                  <button
+                    type="button"
+                    className="settings-ios-row settings-ios-action"
+                    onClick={() => pushPage('about')}
+                  >
+                    <SettingsRowIcon tone="slate">
+                      <Info size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title">关于与开源许可</div>
+                    </div>
+                    {hasAvailableUpdate && (
+                      <span className="settings-update-dot" aria-label="有新版本可用" />
+                    )}
+                    <span className="settings-ios-val ya-mono">v{APP_VERSION}</span>
+                    <ChevronRight size={15} strokeWidth={1.9} className="settings-ios-chev" aria-hidden="true" />
+                  </button>
+
+                  {!localFirst && (
+                    <>
+                      <div className="settings-ios-divider" />
+                      <button
+                        type="button"
+                        className="settings-ios-row settings-ios-action danger"
+                        onClick={() => void onLogout()}
+                      >
+                        <SettingsRowIcon tone="red">
+                          <LogOut size={16} strokeWidth={1.9} />
+                        </SettingsRowIcon>
+                        <div className="settings-ios-main">
+                          <div className="settings-ios-title">退出登录</div>
+                        </div>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </section>
+            </>
+          )}
+
+          {page === 'advanced' && (
+            <>
+              <section className="settings-block">
+                <div className="settings-block-title">坐标与工具</div>
+                <div className="am-card settings-group-card">
+                  <div className="settings-ios-row settings-ios-row-wrap">
+                    <SettingsRowIcon tone="indigo">
+                      <Compass size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title">坐标格式</div>
+                      <div className="settings-ios-sub">国内地图默认用 GCJ-02，一般无需修改</div>
+                    </div>
                     <LiquidGlassSegmented<CoordFormatPreference>
                       className="compact"
                       ariaLabel="默认坐标格式"
@@ -1966,211 +2323,145 @@ export function SettingsModal({
                     />
                   </div>
 
-                  <div className="backup-divider" />
+                  <div className="settings-ios-divider" />
 
-                  <div className="settings-pref-row v12-settings-nav-app">
-                    <div className="backup-row-title" id={navAppLabelId}>导航应用</div>
-                    <NavAppDropdown
-                      value={selectedNavApp}
-                      options={navAppOptions}
-                      labelId={navAppLabelId}
-                      onChange={(next) => updatePreferences({ navApp: next })}
-                      onOverlayActiveChange={setNavMenuOverlayActive}
-                    />
-                    {unavailableNavApps && (
-                      <p className="backup-row-sub v12-settings-nav-note">
-                        {unavailableNavApps}跳转暂不可用
-                      </p>
-                    )}
-                  </div>
+                  <button
+                    type="button"
+                    className="settings-ios-row settings-ios-action"
+                    onClick={() => pushPage('ai')}
+                  >
+                    <SettingsRowIcon tone="purple">
+                      <Sparkles size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title">AI 助手接口</div>
+                      <div className="settings-ios-sub">配置个人 OpenAI 兼容模型（可选）</div>
+                    </div>
+                    <span className="settings-ios-val">{aiConfigured ? '已配置' : '未配置'}</span>
+                    <ChevronRight size={15} strokeWidth={1.9} className="settings-ios-chev" aria-hidden="true" />
+                  </button>
 
-                  <div className="backup-divider" />
+                  <div className="settings-ios-divider" />
 
-                  <div className="settings-pref-row">
-                    <div className="backup-row-title" id="settings-autolocate-label">
-                      启动自动定位
+                  <div className="settings-ios-row">
+                    <SettingsRowIcon tone="blue">
+                      <RefreshCw size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title" id="settings-autoupdate-label">
+                        启动时自动检查更新
+                      </div>
+                      <div className="settings-ios-sub">打开应用时静默检查新版本</div>
                     </div>
                     <LiquidGlassSwitch
-                      checked={prefs.autoLocateOnStart}
-                      onChange={(next) => updatePreferences({ autoLocateOnStart: next })}
+                      checked={prefs.autoCheckUpdates}
+                      onChange={(next) => updatePreferences({ autoCheckUpdates: next })}
                       size="mobile"
                       svgRefraction={false}
-                      ariaLabelledBy="settings-autolocate-label"
+                      ariaLabelledBy="settings-autoupdate-label"
                     />
                   </div>
                 </div>
               </section>
 
-              {/* 3. Categorized Drill-down Navigation */}
-              <section className="settings-block">
-                <div className="settings-block-title">服务与数据</div>
-                <div className="backup-well ya-sunken settings-nav-list">
-                  {onOpenLibrary && (
-                    <>
-                      <button
-                        type="button"
-                        className="settings-nav-row"
-                        onClick={() => onOpenLibrary('collections')}
-                      >
-                        <span className="settings-nav-ico">
-                          <FolderOpen size={16} strokeWidth={1.85} />
-                        </span>
-                        <div className="route-grow">
-                          <div className="backup-row-title">合集与常用出发点</div>
+              {localFirst && (
+                <section className="settings-block">
+                  <div className="settings-block-title">本机存储与维护</div>
+                  <div className="am-card settings-group-card">
+                    <div className="settings-ios-row">
+                      <SettingsRowIcon tone="green">
+                        <ShieldCheck size={16} strokeWidth={1.9} />
+                      </SettingsRowIcon>
+                      <div className="settings-ios-main">
+                        <div className="settings-ios-title">防清理保护</div>
+                        <div className="settings-ios-sub">
+                          {!storageStatus
+                            ? '正在检查…'
+                            : storageStatus.persisted
+                              ? '已开启，系统不会轻易回收本机资料'
+                              : '系统默认（建议定期导出备份）'}
                         </div>
-                        <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" />
-                      </button>
-
-                      <div className="settings-nav-divider" />
-                    </>
-                  )}
-
-                  <button
-                    type="button"
-                    className="settings-nav-row"
-                    onClick={() => setPage('map')}
-                  >
-                    <span className="settings-nav-ico">
-                      <MapIcon size={16} strokeWidth={1.85} />
-                    </span>
-                    <div className="route-grow">
-                      <div className="backup-row-title">地图与服务</div>
+                      </div>
+                      {storageStatus?.supported && !storageStatus.persisted && (
+                        <button
+                          type="button"
+                          className="ya-btn v13-settings-secondary settings-ios-mini-btn"
+                          disabled={requestingPersist}
+                          onClick={() => void handleRequestPersist()}
+                        >
+                          {requestingPersist ? '申请中…' : '开启保护'}
+                        </button>
+                      )}
                     </div>
-                    <span className="settings-nav-val">{mapEngineShort}</span>
-                    <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" />
-                  </button>
 
-                  <div className="settings-nav-divider" />
-
-                  <button
-                    type="button"
-                    className="settings-nav-row"
-                    onClick={() => setPage('ai')}
-                  >
-                    <span className="settings-nav-ico">
-                      <Sparkles size={16} strokeWidth={1.85} />
-                    </span>
-                    <div className="route-grow">
-                      <div className="backup-row-title">AI 助手（可选）</div>
-                    </div>
-                    <span className="settings-nav-val">{aiConfigured ? '已配置' : '未配置'}</span>
-                    <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" />
-                  </button>
-
-                  <div className="settings-nav-divider" />
-
-                  <button
-                    type="button"
-                    className="settings-nav-row"
-                    onClick={() => setPage('data')}
-                  >
-                    <span className="settings-nav-ico">
-                      <Database size={16} strokeWidth={1.85} />
-                    </span>
-                    <div className="route-grow">
-                      <div className="backup-row-title">数据与备份</div>
-                    </div>
-                    {showBackupReminder && (
-                      <span className="v13-reminder-pill">建议备份</span>
+                    {storageStatus?.usageBytes != null && (
+                      <>
+                        <div className="settings-ios-divider" />
+                        <div className="settings-ios-row">
+                          <SettingsRowIcon tone="slate">
+                            <HardDrive size={16} strokeWidth={1.9} />
+                          </SettingsRowIcon>
+                          <div className="settings-ios-main">
+                            <div className="settings-ios-title">本机占用</div>
+                          </div>
+                          <span className="settings-ios-val ya-mono">
+                            {formatStorageUsage(storageStatus.usageBytes)}
+                          </span>
+                        </div>
+                      </>
                     )}
-                    <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" />
-                  </button>
 
-                  <div className="settings-nav-divider" />
+                    <div className="settings-ios-divider" />
 
-                  <button type="button" className="settings-nav-row" onClick={() => setPage('about')}>
-                    <span className="settings-nav-ico">
-                      <ScrollText size={16} strokeWidth={1.85} />
-                    </span>
-                    <span className="backup-row-title route-grow">关于与开源许可</span>
-                    <span className="settings-nav-val ya-mono">v{APP_VERSION}</span>
-                    <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" />
-                  </button>
-                </div>
-              </section>
-
-              {/* Support & Account */}
-              <section className="settings-block">
-                <div className="settings-block-title">{localFirst ? '支持' : '支持与账号'}</div>
-                <div className="backup-well ya-sunken settings-nav-list">
-                  <button
-                    type="button"
-                    className="settings-nav-row"
-                    onClick={() => {
-                      onClose();
-                      onReplayOnboarding();
-                    }}
-                  >
-                    <span className="settings-nav-ico">
-                      <BookOpen size={16} strokeWidth={1.85} />
-                    </span>
-                    <div className="route-grow">
-                      <div className="backup-row-title">重看使用指引</div>
+                    <div className="settings-ios-row">
+                      <SettingsRowIcon tone="teal">
+                        <Archive size={16} strokeWidth={1.9} />
+                      </SettingsRowIcon>
+                      <div className="settings-ios-main">
+                        <div className="settings-ios-title">上次备份</div>
+                      </div>
+                      <span className="settings-ios-val">
+                        {formatLastBackup(backupReminder?.daysSinceExport ?? null)}
+                      </span>
                     </div>
-                    <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" />
-                  </button>
-                  <div className="settings-nav-divider" />
-                  <button
-                    type="button"
-                    className="settings-nav-row"
-                    onClick={() => setPage('recommend')}
-                  >
-                    <span className="settings-nav-ico">
-                      <QrCode size={16} strokeWidth={1.85} />
-                    </span>
-                    <div className="route-grow">
-                      <div className="backup-row-title">推荐 CocoDot</div>
-                    </div>
-                    <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" />
-                  </button>
-                  {onOpenFeedback && (
-                    <>
-                      <div className="settings-nav-divider" />
-                      <button
-                        type="button"
-                        className="settings-nav-row"
-                        onClick={() => {
-                          onClose();
-                          onOpenFeedback();
-                        }}
-                      >
-                        <span className="settings-nav-ico">
-                          <MessageSquareWarning size={16} strokeWidth={1.85} />
-                        </span>
-                        <div className="route-grow">
-                          <div className="backup-row-title">报告问题</div>
-                        </div>
-                        <ChevronRight size={15} strokeWidth={1.75} className="route-row-chev" />
-                      </button>
-                    </>
-                  )}
-                  {!localFirst && (
-                    <>
-                      <div className="settings-nav-divider" />
-                      <button
-                        type="button"
-                        className="settings-nav-row danger"
-                        onClick={() => void onLogout()}
-                      >
-                        <span className="settings-nav-ico danger">
-                          <LogOut size={16} strokeWidth={1.85} />
-                        </span>
-                        <div className="route-grow">
-                          <div className="backup-row-title">退出登录</div>
-                        </div>
-                      </button>
-                    </>
-                  )}
-                </div>
-              </section>
+
+                    {onResetDemo && (
+                      <>
+                        <div className="settings-ios-divider" />
+                        <button
+                          type="button"
+                          className="settings-ios-row settings-ios-action"
+                          disabled={resettingDemo || restoring}
+                          onClick={() => void handleResetDemo()}
+                        >
+                          <SettingsRowIcon tone="orange">
+                            <RotateCcw size={16} strokeWidth={1.9} />
+                          </SettingsRowIcon>
+                          <div className="settings-ios-main">
+                            <div className="settings-ios-title">
+                              {resettingDemo
+                                ? '处理中…'
+                                : runtimeMode === 'web_demo' ? '重置演示数据' : '导入示例地点'}
+                            </div>
+                          </div>
+                          <ChevronRight size={15} strokeWidth={1.9} className="settings-ios-chev" aria-hidden="true" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </section>
+              )}
             </>
           )}
 
           {page === 'about' && (
             <SettingsAbout
+              appIcon={appIcon}
               initialOpenLegalDoc={initialOpenLegalDoc}
+              checkingUpdate={checkingUpdate}
+              hasAvailableUpdate={hasAvailableUpdate}
+              onCheckUpdate={onCheckUpdate}
               onNotify={onNotify}
-              onDialogActiveChange={setAboutDialogOverlayActive}
             />
           )}
 
@@ -2186,18 +2477,21 @@ export function SettingsModal({
           {page === 'data' && (
             <>
               <section className="settings-block v13-data-block">
-                <h3 className="v13-data-heading">完整备份与恢复</h3>
-                <div className="am-card v13-settings-card">
+                <h3 className="settings-block-title">完整备份与恢复</h3>
+                <div className="am-card settings-group-card">
                   {showBackupReminder && reminderCopy && (
-                    <div className="v13-data-row v13-backup-reminder" role="status">
-                      <Archive size={17} strokeWidth={1.85} aria-hidden="true" />
-                      <div>
-                        <strong>{reminderCopy.title}</strong>
-                        <p>{reminderCopy.body}</p>
+                    <>
+                      <div className="settings-ios-block v13-backup-reminder" role="status">
+                        <Archive size={17} strokeWidth={1.85} aria-hidden="true" />
+                        <div>
+                          <strong>{reminderCopy.title}</strong>
+                          <p>{reminderCopy.body}</p>
+                        </div>
                       </div>
-                    </div>
+                      <div className="settings-ios-divider full-inset" />
+                    </>
                   )}
-                  <div className="v13-data-row v13-data-group">
+                  <div className="settings-ios-block v13-data-group">
                     <p className="v13-data-note">
                       把你收藏的所有地点、照片、合集和路线打成一个压缩包（ZIP），换手机或重装前存一份就放心了。
                     </p>
@@ -2211,94 +2505,108 @@ export function SettingsModal({
                       <span>{exportingZip ? '打包中…' : '导出完整备份'}</span>
                     </button>
                   </div>
-                  <div className="v13-data-row v13-restore-row">
-                    <button
-                      type="button"
-                      className="settings-nav-row"
-                      disabled={validating || restoring}
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      <span className="settings-nav-ico">
-                        <RotateCcw size={16} strokeWidth={1.85} aria-hidden="true" />
-                      </span>
-                      <span className="route-grow backup-row-title">{validating ? '正在检查备份…' : '从备份恢复'}</span>
-                      <ChevronRight size={15} className="route-row-chev" aria-hidden="true" />
-                    </button>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept=".zip,application/zip"
-                      aria-label="选择备份文件"
-                      hidden
-                      onChange={handleFileChange}
-                    />
-                  </div>
-                  {backupError && (
-                    <div className="v13-data-row backup-feedback error" role="alert">
-                      <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
-                      <span>{backupError}</span>
+                  <div className="settings-ios-divider full-inset" />
+                  <button
+                    type="button"
+                    className="settings-ios-row settings-ios-action"
+                    disabled={validating || restoring}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <SettingsRowIcon tone="blue">
+                      <RotateCcw size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title">{validating ? '正在检查备份…' : '从备份恢复'}</div>
                     </div>
+                    <ChevronRight size={15} strokeWidth={1.9} className="settings-ios-chev" aria-hidden="true" />
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".zip,application/zip"
+                    aria-label="选择备份文件"
+                    hidden
+                    onChange={handleFileChange}
+                  />
+                  {backupError && (
+                    <>
+                      <div className="settings-ios-divider full-inset" />
+                      <div className="settings-ios-block backup-feedback error" role="alert">
+                        <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" />
+                        <span>{backupError}</span>
+                      </div>
+                    </>
                   )}
                   {restoreSuccess && (
-                    <div className="v13-data-row backup-feedback ok" role="status">
-                      <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
-                      <span>{restoreSuccess}</span>
-                    </div>
+                    <>
+                      <div className="settings-ios-divider full-inset" />
+                      <div className="settings-ios-block backup-feedback ok" role="status">
+                        <CheckCircle2 size={14} strokeWidth={2} aria-hidden="true" />
+                        <span>{restoreSuccess}</span>
+                      </div>
+                    </>
                   )}
                   {validation && selectedFile && (
-                    <div className="v13-data-row v13-data-group v13-backup-preview">
-                      <strong className="backup-row-title">备份文件已通过检查</strong>
-                      <p className="v13-data-note">{selectedFile.name} · {formatTimestamp(validation.createdAt)}</p>
-                      <div className="backup-stats">
-                        <span>地点 {validation.places}</span>
-                        <span>照片 {validation.images}</span>
-                        <span>待规划 {validation.basketItems}</span>
-                        <span>路线 {validation.savedRoutes}</span>
-                        <span>合集 {validation.collections}</span>
-                        <span>常用出发点 {validation.departurePoints}</span>
+                    <>
+                      <div className="settings-ios-divider full-inset" />
+                      <div className="settings-ios-block v13-data-group v13-backup-preview">
+                        <strong className="settings-ios-title">备份文件已通过检查</strong>
+                        <p className="v13-data-note">{selectedFile.name} · {formatTimestamp(validation.createdAt)}</p>
+                        <div className="backup-stats">
+                          <span>地点 {validation.places}</span>
+                          <span>照片 {validation.images}</span>
+                          <span>待规划 {validation.basketItems}</span>
+                          <span>路线 {validation.savedRoutes}</span>
+                          <span>合集 {validation.collections}</span>
+                          <span>常用出发点 {validation.departurePoints}</span>
+                        </div>
+                        <div className="v13-data-switch-row">
+                          <span id="settings-confirm-overwrite-label" className="v13-data-switch-label">
+                            我确认用这份备份替换当前资料库
+                          </span>
+                          <LiquidGlassSwitch
+                            checked={confirmOverwrite}
+                            onChange={(next) => setConfirmOverwrite(next)}
+                            size="mobile"
+                            svgRefraction={false}
+                            ariaLabelledBy="settings-confirm-overwrite-label"
+                          />
+                        </div>
+                        <div className="backup-preview-actions">
+                          <button
+                            type="button"
+                            className="ya-btn ya-btn-ghost ya-btn-sm"
+                            disabled={restoring}
+                            onClick={() => {
+                              setValidation(null);
+                              setSelectedFile(null);
+                              setConfirmOverwrite(false);
+                            }}
+                          >
+                            取消
+                          </button>
+                          <button
+                            type="button"
+                            className="ya-btn ya-btn-danger ya-btn-sm"
+                            disabled={!confirmOverwrite || restoring || importing || importingKmlGpx}
+                            onClick={() => void handleRestore()}
+                          >
+                            {restoring ? '恢复中…' : '确认覆盖恢复'}
+                          </button>
+                        </div>
                       </div>
-                      <label className="backup-confirm-check">
-                        <input
-                          type="checkbox"
-                          checked={confirmOverwrite}
-                          onChange={(event) => setConfirmOverwrite(event.target.checked)}
-                        />
-                        <span>我确认用这份备份替换当前资料库。</span>
-                      </label>
-                      <div className="backup-preview-actions">
-                        <button
-                          type="button"
-                          className="ya-btn ya-btn-ghost ya-btn-sm"
-                          disabled={restoring}
-                          onClick={() => {
-                            setValidation(null);
-                            setSelectedFile(null);
-                            setConfirmOverwrite(false);
-                          }}
-                        >
-                          取消
-                        </button>
-                        <button
-                          type="button"
-                          className="ya-btn ya-btn-danger ya-btn-sm"
-                          disabled={!confirmOverwrite || restoring || importing || importingKmlGpx}
-                          onClick={() => void handleRestore()}
-                        >
-                          {restoring ? '恢复中…' : '确认覆盖恢复'}
-                        </button>
-                      </div>
-                    </div>
+                    </>
                   )}
                 </div>
               </section>
 
               <section className="settings-block v13-data-block">
-                <h3 className="v13-data-heading">从其他地图导入或导出</h3>
-                <div className="am-card v13-settings-card">
-                  <div className="v13-data-row v13-data-group">
+                <h3 className="settings-block-title">从其他地图导入或导出</h3>
+                <div className="am-card settings-group-card">
+                  <div className="settings-ios-block v13-data-group">
                     <div>
-                      <h4 className="backup-row-title">奥维 / 两步路 / Google 地图（KML / GPX）</h4>
-                      <p className="backup-row-sub">把其他地图 App 里存过的标点一键迁进来，或导出带走。</p>
+                      <h4 className="settings-ios-title">奥维 / 两步路 / Google 地图（KML / GPX）</h4>
+                      <p className="settings-ios-sub">把其他地图 App 里存过的标点一键迁进来，或导出带走。</p>
                     </div>
                     <div className="v13-data-actions">
                       <button
@@ -2334,24 +2642,29 @@ export function SettingsModal({
                         onChange={(event) => void handleKmlGpxImport(event)}
                       />
                     </div>
-                    <label className="v13-geo-centroid-opt">
-                      <input
-                        type="checkbox"
+                    <div className="v13-data-switch-row">
+                      <span id="settings-include-centroids-label" className="v13-data-switch-label">
+                        同时把轨迹或区域的中心点记为地点
+                      </span>
+                      <LiquidGlassSwitch
                         checked={includeCentroids}
-                        onChange={(event) => setIncludeCentroids(event.target.checked)}
+                        onChange={(next) => setIncludeCentroids(next)}
+                        size="mobile"
+                        svgRefraction={false}
+                        ariaLabelledBy="settings-include-centroids-label"
                       />
-                      <span>同时把轨迹或区域的中心点记为地点</span>
-                    </label>
+                    </div>
                     {kmlGpxFeedback && (
                       <div role="status" className={`backup-feedback ${kmlGpxFeedback.error ? 'error' : 'ok'}`}>
                         {kmlGpxFeedback.message}
                       </div>
                     )}
                   </div>
-                  <div className="v13-data-row v13-data-group">
+                  <div className="settings-ios-divider full-inset" />
+                  <div className="settings-ios-block v13-data-group">
                     <div>
-                      <h4 className="backup-row-title">通用地理文件（GeoJSON）</h4>
-                      <p className="backup-row-sub">适合网页端或地图工具交换数据。</p>
+                      <h4 className="settings-ios-title">通用地理文件（GeoJSON）</h4>
+                      <p className="settings-ios-sub">适合网页端或地图工具交换数据。</p>
                     </div>
                     <div className="v13-data-actions">
                       <button
@@ -2387,65 +2700,6 @@ export function SettingsModal({
                   </div>
                 </div>
               </section>
-
-              {localFirst && (
-                <section className="settings-block v13-data-block">
-                  <h3 className="v13-data-heading">本机存储状态</h3>
-                  <div className="am-card v13-settings-card">
-                    <dl className="v13-storage-status-list">
-                      <div className="v13-data-row v13-storage-kv">
-                        <dt>防清理保护</dt>
-                        <dd>
-                          <span>
-                            {!storageStatus
-                              ? '正在检查…'
-                              : storageStatus.persisted
-                                ? '已开启'
-                                : '系统默认（建议定期导出备份）'}
-                          </span>
-                          {storageStatus?.supported && !storageStatus.persisted && (
-                            <button
-                              type="button"
-                              className="ya-btn v13-settings-secondary"
-                              disabled={requestingPersist}
-                              onClick={() => void handleRequestPersist()}
-                            >
-                              {requestingPersist ? '申请中…' : '尝试开启保护'}
-                            </button>
-                          )}
-                        </dd>
-                      </div>
-                      {storageStatus?.usageBytes != null && (
-                        <div className="v13-data-row v13-storage-kv">
-                          <dt>本机占用</dt>
-                          <dd>{formatStorageUsage(storageStatus.usageBytes)}</dd>
-                        </div>
-                      )}
-                      <div className="v13-data-row v13-storage-kv">
-                        <dt>上次备份</dt>
-                        <dd>{formatLastBackup(backupReminder?.daysSinceExport ?? null)}</dd>
-                      </div>
-                    </dl>
-                    {onResetDemo && (
-                      <div className="v13-data-row v13-restore-row">
-                        <button
-                          type="button"
-                          className="settings-nav-row"
-                          disabled={resettingDemo || restoring}
-                          onClick={() => void handleResetDemo()}
-                        >
-                          <span className="backup-row-title route-grow">
-                            {resettingDemo
-                              ? '处理中…'
-                              : runtimeMode === 'web_demo' ? '重置演示数据' : '导入示例地点'}
-                          </span>
-                          <ChevronRight size={15} className="route-row-chev" aria-hidden="true" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </section>
-              )}
             </>
           )}
 
@@ -2453,10 +2707,15 @@ export function SettingsModal({
             <>
               <section className="settings-block">
                 <div className="settings-block-title">服务状态</div>
-                <div className="status-well ya-sunken">
-                  <div className="status-kv">
-                    <span>数据存储</span>
-                    <span className="status-flag">
+                <div className="am-card settings-group-card">
+                  <div className="settings-ios-row">
+                    <SettingsRowIcon tone="teal">
+                      <Database size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title">数据存储</div>
+                    </div>
+                    <span className="status-flag settings-ios-val">
                       <span className="ya-dot success" />
                       <span>
                         {runtimeMode === 'native_local'
@@ -2467,16 +2726,32 @@ export function SettingsModal({
                       </span>
                     </span>
                   </div>
-                  <div className="status-kv">
-                    <span>当前底图</span>
-                    <span className="status-flag">
+
+                  <div className="settings-ios-divider" />
+
+                  <div className="settings-ios-row">
+                    <SettingsRowIcon tone="blue">
+                      <Globe size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title">当前底图</div>
+                    </div>
+                    <span className="status-flag settings-ios-val">
                       <span className={`ya-dot ${mapConfig?.sdk ? 'success' : 'frost'}`} />
                       <span>{mapConfig?.sdk ? '高德地图' : '默认地图'}</span>
                     </span>
                   </div>
-                  <div className="status-kv">
-                    <span>搜地点与算路</span>
-                    <span className="status-flag">
+
+                  <div className="settings-ios-divider" />
+
+                  <div className="settings-ios-row">
+                    <SettingsRowIcon tone="green">
+                      <Search size={16} strokeWidth={1.9} />
+                    </SettingsRowIcon>
+                    <div className="settings-ios-main">
+                      <div className="settings-ios-title">搜地点与算路</div>
+                    </div>
+                    <span className="status-flag settings-ios-val">
                       <span
                         className={`ya-dot ${
                           mapConfig?.placeSearchAvailable ? 'success' : 'warning'
@@ -2490,28 +2765,38 @@ export function SettingsModal({
 
               {onOpenKeyGuide && (
                 <section className="settings-block">
-                  <div className="backup-well ya-sunken">
-                    <div className="backup-row">
-                      <div className="backup-row-title">高德地图 Key</div>
-                      <button
-                        type="button"
-                        className="ya-btn ya-btn-secondary ya-btn-sm"
-                        onClick={() => {
-                          onClose();
-                          onOpenKeyGuide();
-                        }}
-                      >
-                        <KeyRound size={14} strokeWidth={1.85} />
-                        <span>{mapConfig?.sdk ? '配置' : '去接入'}</span>
-                      </button>
-                    </div>
+                  <div className="settings-block-title">高德地图服务</div>
+                  <div className="am-card settings-group-card">
+                    <button
+                      type="button"
+                      className="settings-ios-row settings-ios-action"
+                      onClick={() => {
+                        onClose();
+                        onOpenKeyGuide();
+                      }}
+                    >
+                      <SettingsRowIcon tone="orange">
+                        <KeyRound size={16} strokeWidth={1.9} />
+                      </SettingsRowIcon>
+                      <div className="settings-ios-main">
+                        <div className="settings-ios-title">高德地图 Key</div>
+                        <div className="settings-ios-sub">
+                          {mapConfig?.sdk ? '已配置，点击修改或查看指引' : '接入后支持卫星影像、实时路况与精确算路'}
+                        </div>
+                      </div>
+                      <span className="settings-ios-val">{mapConfig?.sdk ? '已接入' : '去接入'}</span>
+                      <ChevronRight size={15} strokeWidth={1.9} className="settings-ios-chev" aria-hidden="true" />
+                    </button>
                   </div>
                 </section>
               )}
             </>
           )}
+              </motion.div>
+            </AnimatePresence>
+          </div>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

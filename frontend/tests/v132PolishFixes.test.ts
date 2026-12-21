@@ -167,8 +167,8 @@ describe('v1.3.2 polish #3 · onboarding steps and README match v1.3.1+ features
   });
 });
 
-describe('v1.3.2 polish #4 · 3D 俯瞰取景 entry wired across App, MapStage and MapModeSheet', () => {
-  it('exposes 3D 俯瞰取景 in both mobile MapModeSheet and desktop map-layer-popover while keeping version-tap trigger', () => {
+describe('v1.3.2 polish #4 · 3D 俯瞰取景 stays hidden as the 10-tap version Easter egg', () => {
+  it('keeps 3D 俯瞰取景 out of both mobile MapModeSheet and desktop map-layer-popover while keeping version-tap trigger intact', () => {
     const mapModeSource = readFileSync(
       new URL('../src/components/MapCanvas/MapModeSheet.tsx', import.meta.url),
       'utf8',
@@ -183,16 +183,16 @@ describe('v1.3.2 polish #4 · 3D 俯瞰取景 entry wired across App, MapStage a
       'utf8',
     );
 
-    expect(mapModeSource).toContain('3D 俯瞰取景');
-    expect(mapModeSource).toContain('高空视角预演机位与纵深，随时可退出');
-    expect(mapModeSource).toContain('onActivateDroneHud');
+    expect(mapModeSource).not.toContain('3D 俯瞰取景');
+    expect(mapModeSource).not.toContain('onActivateDroneHud');
 
-    expect(mapStageSource).toContain('3D 俯瞰取景');
-    expect(mapStageSource).toContain('requestFpvGyroPermission()');
-    expect(mapStageSource).toContain('onActivateDroneHud={onActivateDroneHud ? activateDroneHud : undefined}');
+    expect(mapStageSource).not.toContain('3D 俯瞰取景');
+    expect(mapStageSource).not.toContain('onActivateDroneHud');
 
     expect(appSource).toContain('onActivateDroneHud={handleActivateDroneHud}');
     expect(homeSource).toContain('if (tracker.count === 10)');
+    expect(homeSource).toContain('preloadEarthDiveBundle()');
+    expect(homeSource).toContain('requestFpvGyroPermission()');
   });
 });
 

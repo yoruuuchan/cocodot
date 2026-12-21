@@ -41,6 +41,7 @@ const AI_REQUEST_TIMEOUT_MS = 18_000;
 export interface GuidePlaceCandidate {
   id: string;
   name: string;
+  cityHint?: string | null;
   addressHint: string | null;
   category: string | null;
   tags: string[];
@@ -899,11 +900,18 @@ export async function parseMultiPlaceGuide(
 
 // ==================== 2. AMap Coordinate Calibration ====================
 
-function isExactPoiNameMatch(candidateName: string, poiName: string): boolean {
-  const a = normalizePlaceNameKey(candidateName);
-  const b = normalizePlaceNameKey(poiName);
-  if (!a || !b) return false;
-  return a === b || b.includes(a) || a.includes(b);
+function rankGuideMatch(candidate: GuidePlaceCandidate, city: string | undefined, poi: McpPoiCandidate) {
+  const a = normalizePlaceNameKey(candidate.name);
+  const b = normalizePlaceNameKey(poi.name);
+  const sameName = !!a && !!b && (a === b || (a.length >= 2 && b.startsWith(a)));
+  const cityMatches = !city || !poi.city || city.replace(/市$/, '') === poi.city.replace(/市$/, '');
+  const hint = normalizePlaceNameKey(candidate.addressHint ?? '');
+  const address = normalizePlaceNameKey([poi.city, poi.district, poi.address].filter(Boolean).join(''));
+  const addressMatches = !hint || address.includes(hint);
+  return {
+    score: Number(cityMatches) * 8 + Number(addressMatches) * 4 + Number(sameName) * 2 + Number(a === b),
+    plausible: cityMatches && addressMatches && sameName,
+  };
 }
 
 /**
@@ -917,10 +925,9 @@ export async function resolveGuideCandidates(
 ): Promise<ResolveGuideCandidatesResult> {
   const traces: McpToolTrace[] = [];
   const resolved: ResolvedGuideCandidate[] = [];
-  const cityHint = options.cityHint?.trim() || undefined;
-
   for (const candidate of candidates) {
     options.signal?.throwIfAborted();
+    const cityHint = candidate.cityHint?.trim() || options.cityHint?.trim() || undefined;
     const query = candidate.name.trim();
     if (!query) {
       resolved.push({
@@ -1014,13 +1021,13 @@ export async function resolveGuideCandidates(
       continue;
     }
 
-    const sorted = [...matches].sort((a, b) => {
-      const scoreA = isExactPoiNameMatch(candidate.name, a.name) ? 1 : 0;
-      const scoreB = isExactPoiNameMatch(candidate.name, b.name) ? 1 : 0;
-      return scoreB - scoreA;
-    });
+    const ranked = matches.map((poi) => ({ poi, ...rankGuideMatch(candidate, cityHint, poi) }))
+      .sort((a, b) => b.score - a.score);
+    const sorted = ranked.map(({ poi }) => poi);
     const top = sorted[0];
-    const confident = sorted.length === 1 || isExactPoiNameMatch(candidate.name, top.name);
+    // A photo spot can be across the river from the building in its name.
+    const needsPin = /机位|拍摄点|摄影点/.test([candidate.name, candidate.category, ...candidate.tags].join(' '));
+    const confident = !needsPin && ranked[0].plausible && !ranked[1]?.plausible;
 
     resolved.push({
       candidate,
