@@ -1,6 +1,6 @@
 # 构建 CocoDot
 
-从对应版本的源码直接构建（当前发行版本 `v1.3.2` / `versionCode 6`）。
+从对应版本的源码直接构建（当前发行版本 `v1.4.0` / `versionCode 7`）。
 
 环境要求：
 - Web 前端：Node.js 24+ 和 npm

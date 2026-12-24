@@ -54,14 +54,14 @@ CocoDot 是一个本地优先的开源地点收藏和行程工具，有网页版
 
 > 浏览器定位需要在 HTTPS 或 `localhost` 下运行。精度在 100 米以内时，地图会显示当前位置和误差圈；精度不够时直接在地图上手动点选。你也可以通过浏览器的「添加到主屏幕」把它装成 PWA，离线打开时会给重连入口。
 
-### Android 安装包（`v1.3.2` / `versionCode 6`）
+### Android 安装包（`v1.4.0` / `versionCode 7`）
 
 去 [官方下载页](https://urbex.yoru-and-akari.dev/download/) 或 [GitHub Releases](https://github.com/yoruuuchan/cocodot/releases) 下载 APK。每个版本都附带 `SHA256SUMS.txt`，装之前可以核对哈希。
 
 | 安装包 | 体积 | 定位实现 | 含专有 GMS | 开源许可 | 适合谁 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `CocoDot-v1.3.2-android-gms.apk`（`gms` 标准版） | `13.23 MiB` | Google Play Services 融合定位 | 包含 `play-services-location` 等客户端库 | `AGPL-3.0-only` + [AGPL §7 额外许可](ADDITIONAL_PERMISSION.md) | 常规带谷歌服务的 Android 手机（日常推荐） |
-| `CocoDot-v1.3.2-android-foss.apk`（`foss` 纯净开源版） | `11.83 MiB` | AOSP 原生 `LocationManager` | 零 GMS（DEX `com/google/android/gms/` 命中 `0`） | 全包纯 `AGPL-3.0-only` 自由分发和再构建 | 无谷歌框架设备、纯净开源与隐私偏好用户 |
+| `CocoDot-v1.4.0-android-gms.apk`（`gms` 标准版） | `13.29 MiB` | Google Play Services 融合定位 | 包含 `play-services-location` 等客户端库 | `AGPL-3.0-only` + [AGPL §7 额外许可](ADDITIONAL_PERMISSION.md) | 常规带谷歌服务的 Android 手机（日常推荐） |
+| `CocoDot-v1.4.0-android-foss.apk`（`foss` 纯净开源版） | `11.89 MiB` | AOSP 原生 `LocationManager` | 零 GMS（DEX `com/google/android/gms/` 命中 `0`） | 全包纯 `AGPL-3.0-only` 自由分发和再构建 | 无谷歌框架设备、纯净开源与隐私偏好用户 |
 
 > 两个版本共用应用 ID `dev.yoruandakari.urbexroute` 和同一把签名证书，可以直接覆盖升级。跨版本升级或互换版本前，建议先去「设置 → 数据与备份」导出一份完整 ZIP 备份。
 
@@ -96,6 +96,7 @@ CocoDot 是一个本地优先的开源地点收藏和行程工具，有网页版
 - **桌面「地点库」和空库引导**：电脑端提供独立「地点库」面板，方便集中浏览、搜索、筛选和管理地点。地点库为空时会给出上手引导入口，首次进入也有四步交互式聚光导览，之后随时能在设置里重看。
 - **粘贴链接识别与 Android 系统分享**：在桌面添加地点时直接粘贴链接，或在手机任意 App 点「分享」把链接、文本或照片送进 CocoDot。外部链接默认只在本地解析，只有你明确点了「联网识别」才会发起抓取，不会静默外发。
 - **整篇攻略批量拆店**：在添加地点里打开「整篇攻略批量拆店」，粘一整篇探店长文或 Citywalk 清单进去。先点「拆解店铺」提取候选店名，再点「高德校对位置」核对坐标和行政区，最后点「一键批量存入地点库」。
+- **外部地点清单与可选私人中转**：在「添加地点 → 整篇攻略批量拆店 · 地点清单」中支持导入 JSON 清单文件、直接粘贴清单，或配对自托管的独立私人中转服务（见 [私人中转手册](backend/RELAY.md)），让外部 AI 助手在手机离线时投递地点草稿。打开应用自动收到「待确认」列表，逐条校对位置、地图落针或查重合并后再入库；草稿和中转凭证仅留本机，不随正式备份导出。
 - **外部 AI 落图桥和可选 AI 助手**：内置「复制外部 AI 提示词」按钮，可以把 ChatGPT、豆包等工具写出的行程清单直接接进来落图。如果你在「设置 → AI 助手（可选）」里填了自己的 OpenAI 兼容接口（支持一键调 `/models`「拉取模型」快捷点选模型，凭据只存在当前设备本地、不随备份导出），还能勾选「用 AI 精细拆解」处理复杂长文。
 - **照片 EXIF 识位和经纬度秒认**：选图时自动读出 EXIF GPS 坐标和拍摄日期；照片没带定位信息也会保留为参考图，并给温和提示。纯文本坐标支持十进制度、度分、度分秒即时识别，能一键切 WGS-84 / GCJ-02 或对调经纬度。
 - **单手速记、去重合并和状态筛选**：出门随手一按就能落点；附近撞到重复点位可以一键「合并补充」，保留原来的备注和参考图不覆盖。地点支持按城市、行政区、距离（按当前定位或地图选点）、最近更新、场景标签和合集筛选，并带已去过、禁行、暂缓、置顶微标。
@@ -133,7 +134,7 @@ CocoDot 是一个本地优先的开源地点收藏和行程工具，有网页版
 
 给建筑摄影、蹲日落和航拍行前核查准备的工具箱，全部贴着地图展开，不挡操作视口。
 
-- **Coco 光影罗盘（纯离线天文引擎）**：不联网，也不调任何第三方付费接口。按精确太阳天文公式算出任意地点和日期的日出、日落、蓝调时刻、黄金时刻、太阳高度角和真北方位角，地图上实时画太阳入射射线、阴影延伸线和日照扇区。手机端沿用三档液态玻璃抽屉：收起只看关键时间和方位不挡射线，半开拖时间滑杆，全展看六项光照时刻。
+- **Coco 光影罗盘（纯离线天文引擎）**：不联网，也不调任何第三方付费接口。按精确太阳天文公式算出任意地点和日期的日出、日落、蓝调时刻、黄金时刻、太阳高度角和真北方位角，地图上实时画太阳入射射线、阴影延伸线和日照扇区。内置苹果风日历与春分/夏至/秋分/冬至快捷日期，时间滑杆自动磁吸日出、黄金时刻、正午与日落，手机端沿用三档液态玻璃抽屉并支持把光线射线常驻地图。
 - **3D 俯瞰取景彩蛋 HUD**：在手机端首页底栏连点版本号 10 次可触发高空俯冲彩蛋，切到深炭色 `amap://styles/dark` 3D 建筑和倾斜视角，出发前就能看清机位朝向、视线遮挡和街区纵深。
 - **中立合规空域参考叠层**：两套底图都支持本地导入 GeoJSON / KML 矢量参考层，也支持自带认证的 HTTPS XYZ 瓦片层。认证凭证独立隔离存在当前设备本地，**不会**随分享配置或 ZIP 备份外泄。内置美国 FAA UASFM、欧洲 ED-269（支持自定义成员国 NAA 端点和离线导入）以及 OpenAIP BYO-Key 参考层；中国大陆场景提供 WGS-84 坐标一键复制，以及 UOM / DJI GEO 官方核验入口。
 
@@ -170,7 +171,7 @@ CocoDot 是一个本地优先的开源地点收藏和行程工具，有网页版
 
 - **本地优先存储**：网页版和 Android 本地模式把地点、照片、路线、进度和设置存在当前设备的 IndexedDB 里，不用注册账号。想要多设备私有同步时，可以接仓库里自带的 FastAPI + SQLite 自托管后端。
 - **开放格式双向迁移**：支持 WGS-84 的 GeoJSON 导入导出（单文件上限 16 MiB、20,000 个点），支持 KML / GPX 双向导入导出（导入自动过滤 `<NetworkLink>` 并汇报去重和越界统计），以及打包地点、照片、软删除记录、路线、打卡进度、合集和常用出发点的完整 ZIP 备份（导入前会先校验）。
-- **离线数据保护**：界面提示本机持久存储状态，附带温和的 14 天备份提醒，并同步提供零 GMS 的 `foss` 纯净开源 Android 包。
+- **离线数据保护与更新提醒**：界面提示本机持久存储状态，附带温和的 14 天备份提醒，同步提供零 GMS 的 `foss` 纯净开源 Android 包；应用支持在首页底栏和设置页检查新版本（Android 端可应用内下载对应风味安装包、校验 SHA-256 并交由系统安装器原地升级，可在「设置 → 高级」关闭自动检查）。
 
 ## 技术细节和实测数据
 
@@ -258,7 +259,7 @@ pip install ".[heif]"
 
 ### 测试、代码检查和契约生成
 
-当前 `v1.3.2` 自动化测试共 **387 项**（前端 Vitest **262 项** + 后端 Pytest **125 项**），配齐了 Ruff 规范检查、TypeScript 类型检查和 CI 合规门禁：
+当前 `v1.4.0` 自动化测试共 **539 项**（前端 Vitest **398 项** + 后端 Pytest **141 项**），配齐了 Ruff 规范检查、TypeScript 类型检查和 CI 合规门禁：
 
 ```powershell
 # 后端测试、Lint 与 OpenAPI 原始契约生成
@@ -292,8 +293,8 @@ npm run build --prefix frontend
 
 - **主许可**：CocoDot 原创源码采用 GNU Affero General Public License v3.0 only（`AGPL-3.0-only`）。官方发行版的对应源码和构建脚本随版本提供；如果你通过网络向他人提供修改版服务，须按 AGPL §13 向该实例用户提供正在运行的修改版对应源码。
 - **Android 双版本许可披露**：
-  - `foss` 纯净开源版（`CocoDot-v1.3.2-android-foss.apk`，`11.83 MiB`）：不含任何专有 GMS 组件（DEX `com/google/android/gms/` 命中 `0`），全包按 `AGPL-3.0-only` 自由分发和再构建。
-  - `gms` 标准版（便利构建，`CocoDot-v1.3.2-android-gms.apk`，`13.23 MiB`）：包含专有 Google Play Services 客户端库（不受 AGPL-3.0 覆盖）。本项目在 [ADDITIONAL_PERMISSION.md](ADDITIONAL_PERMISSION.md) 里按 AGPL §7 授予与 GMS 链接及分发的额外许可，下游接收者可依 AGPL §7 自行移除该额外许可。
+  - `foss` 纯净开源版（`CocoDot-v1.4.0-android-foss.apk`，`11.89 MiB`）：不含任何专有 GMS 组件（DEX `com/google/android/gms/` 命中 `0`），全包按 `AGPL-3.0-only` 自由分发和再构建。
+  - `gms` 标准版（便利构建，`CocoDot-v1.4.0-android-gms.apk`，`13.29 MiB`）：包含专有 Google Play Services 客户端库（不受 AGPL-3.0 覆盖）。本项目在 [ADDITIONAL_PERMISSION.md](ADDITIONAL_PERMISSION.md) 里按 AGPL §7 授予与 GMS 链接及分发的额外许可，下游接收者可依 AGPL §7 自行移除该额外许可。
 - **法务和合规文档**：
   [GNU AGPL v3.0](LICENSE) · [GMS 额外许可](ADDITIONAL_PERMISSION.md) · [第三方声明](THIRD_PARTY_NOTICES.md) · [资产许可](ASSET_LICENSE.md) · [商标与项目标识](TRADEMARKS.md) · [隐私说明](PRIVACY.md) · [参与贡献](CONTRIBUTING.md)
 - **AI 辅助开发说明**：开发过程使用了 AI 编码助手（包括 OpenAI Codex 和 Google Antigravity）。所有引用和移植的第三方源码都在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 里完整保留了原作者出处和许可条款。

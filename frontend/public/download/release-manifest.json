@@ -1,16 +1,17 @@
 {
   "schemaVersion": 1,
   "appName": "CocoDot",
-  "version": "1.3.2",
-  "versionCode": 6,
-  "tag": "v1.3.2",
-  "releasedAt": "2026-12-18",
+  "version": "1.4.0",
+  "versionCode": 7,
+  "tag": "v1.4.0",
+  "releasedAt": "2026-12-24",
   "minAndroid": "Android 8.0 及以上",
   "license": "AGPL-3.0-only",
-  "summary": "收藏地点和照片，用高德 MCP 看天气顺路排程，离线看光影，规划下一趟 Citywalk。",
+  "summary": "支持接收外部整理好的地点清单并逐条校对入库，新增应用内自动检查更新，光影罗盘与移动端操作体验全面升级。",
+  "releaseNotes": "- 新增「待确认地点」收件箱：支持导入文件、粘贴清单或连接私人中转，把 AI 或外部整理的地点收进手机，逐条校对位置、查重合并后再存入地点库\n- 新增应用内更新提醒与升级：启动自动查新版，首页底栏和设置页也能随时手动检查，安卓端可直接下载安装包、自动校验后拉起安装\n- 光影罗盘与地图工具升级：支持日历选日期与春分/夏至/秋分/冬至一键切换，时间滑杆自动磁吸日出、日落与黄金时刻；旋转或倾斜地图时自动出现指北针一键回正；空域参考改版为国内核验优先\n- 移动端手势更顺手：所有弹窗抽屉均支持下拉关闭，地点列表支持左滑快捷置顶、加入待规划或删除，详情页操作栏更稳定并加入加载占位效果\n- 视觉与日常体验打磨：启动默认自动定位并智能避让底部抽屉，重构设置页分组与高级选项，优化浅深双主题下的玻璃质感、空状态与提示条反馈",
   "repoUrl": "https://github.com/yoruuuchan/cocodot",
   "releasesUrl": "https://github.com/yoruuuchan/cocodot/releases",
-  "releasePageUrl": "https://github.com/yoruuuchan/cocodot/releases/tag/v1.3.2",
+  "releasePageUrl": "https://github.com/yoruuuchan/cocodot/releases/tag/v1.4.0",
   "additionalPermissionUrl": "https://github.com/yoruuuchan/cocodot/blob/main/ADDITIONAL_PERMISSION.md",
   "variants": [
     {
@@ -21,12 +22,12 @@
       "available": true,
       "recommended": true,
       "description": "适合常规安卓手机。借助谷歌定位服务，可更快找到你的位置。",
-      "fileName": "CocoDot-v1.3.2-android-gms.apk",
-      "sizeText": "约 13.2 MB",
-      "downloadUrl": "https://github.com/yoruuuchan/cocodot/releases/download/v1.3.2/CocoDot-v1.3.2-android-gms.apk",
+      "fileName": "CocoDot-v1.4.0-android-gms.apk",
+      "sizeText": "约 13.3 MB",
+      "downloadUrl": "https://github.com/yoruuuchan/cocodot/releases/download/v1.4.0/CocoDot-v1.4.0-android-gms.apk",
       "directDownload": true,
       "ctaLabel": "下载安装包",
-      "sha256": "cb27446d83dccf567e57ae8cd89c2989cdd3325351de12d5f957e5ea42048a45",
+      "sha256": "b368eca0b892ab4b4c4d5ed3bec302810d2b97b103d719774a583eaf48944349",
       "sha256Note": "也可在 GitHub 发布页查看此安装包的校验值。"
     },
     {
@@ -37,12 +38,12 @@
       "available": true,
       "recommended": false,
       "description": "适合没有谷歌框架的安卓手机，直接使用手机自带的定位功能。",
-      "fileName": "CocoDot-v1.3.2-android-foss.apk",
-      "sizeText": "约 11.8 MB",
-      "downloadUrl": "https://github.com/yoruuuchan/cocodot/releases/download/v1.3.2/CocoDot-v1.3.2-android-foss.apk",
+      "fileName": "CocoDot-v1.4.0-android-foss.apk",
+      "sizeText": "约 11.9 MB",
+      "downloadUrl": "https://github.com/yoruuuchan/cocodot/releases/download/v1.4.0/CocoDot-v1.4.0-android-foss.apk",
       "directDownload": true,
       "ctaLabel": "下载安装包",
-      "sha256": "4e66890a708d0fc59773cab4007546af9ddfe81b91950886f1cd7ae82f752311",
+      "sha256": "6e75cddf6f26100c8628a8c3a717c8423ad047603dc0db07097b4bdb7297e75c",
       "sha256Note": "也可在 GitHub 发布页查看此安装包的校验值。"
     }
   ]

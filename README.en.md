@@ -54,14 +54,14 @@ To switch on AMap basemaps, road-snapped routing, and AMap MCP weather or nearby
 
 > Browser geolocation requires HTTPS or `localhost`. When accuracy is within 100 m, the map draws your position and accuracy circle; otherwise pick a point manually on the map. You can also install CocoDot to your home screen as a PWA, with an offline reconnect screen when opened without a network.
 
-### Android APKs (`v1.3.2` / `versionCode 6`)
+### Android APKs (`v1.4.0` / `versionCode 7`)
 
 Download prebuilt APKs from the [Download Page](https://urbex.yoru-and-akari.dev/download/) or [GitHub Releases](https://github.com/yoruuuchan/cocodot/releases). Each release includes `SHA256SUMS.txt` so you can verify hashes before installing.
 
 | APK & Flavor | Size | Location Provider | Proprietary GMS | License Scope | Best For |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `CocoDot-v1.3.2-android-gms.apk` (`gms` Standard) | `13.23 MiB` | Google Play Services fused location | Includes `play-services-location` client libraries | `AGPL-3.0-only` + [AGPL §7 additional permission](ADDITIONAL_PERMISSION.md) | Everyday Android devices with Google Play Services (recommended default) |
-| `CocoDot-v1.3.2-android-foss.apk` (`foss` Pure Open Source) | `11.83 MiB` | AOSP native `LocationManager` | Zero GMS (`0` `com/google/android/gms/` DEX entries) | Pure `AGPL-3.0-only` across the entire APK | De-Googled devices, pure open-source and privacy-focused setups |
+| `CocoDot-v1.4.0-android-gms.apk` (`gms` Standard) | `13.29 MiB` | Google Play Services fused location | Includes `play-services-location` client libraries | `AGPL-3.0-only` + [AGPL §7 additional permission](ADDITIONAL_PERMISSION.md) | Everyday Android devices with Google Play Services (recommended default) |
+| `CocoDot-v1.4.0-android-foss.apk` (`foss` Pure Open Source) | `11.89 MiB` | AOSP native `LocationManager` | Zero GMS (`0` `com/google/android/gms/` DEX entries) | Pure `AGPL-3.0-only` across the entire APK | De-Googled devices, pure open-source and privacy-focused setups |
 
 > Both flavors share the application ID `dev.yoruandakari.urbexroute` and the same signing certificate, so you can upgrade in place without uninstalling. Export a full ZIP backup in Settings → Data & Backup before upgrading or switching flavors.
 
@@ -96,6 +96,7 @@ Turn scattered posts, chat snippets, photos, and AI-written itineraries into map
 - **Desktop Place Library and empty-state guide**: Desktop includes a dedicated Place Library (`地点库`) panel for browsing, searching, filtering, and managing spots alongside the map. When your library is empty, a quick-start prompt helps you add your first spots, and new users also get a four-step spotlight tour that can be replayed anytime in Settings.
 - **Link intake and Android System Share**: Paste a link while adding a spot on desktop, or share links, text, and photos from any Android app directly into CocoDot. Shared and pasted links are parsed locally first. Nothing is fetched over the network until you explicitly tap Fetch Online (`联网识别`).
 - **Batch Guide Splitting (`整篇攻略批量拆店`)**: Paste a full Citywalk post or multi-shop guide into Add Place. Tap Extract Spots (`拆解店铺`) to pull candidate venues locally, run Verify Locations via AMap (`高德校对位置`) to check coordinates and districts, then tap Save All to Places (`一键批量存入地点库`).
+- **External place lists & optional private relay**: Under Add Place → Batch Guide Splitting / Place Lists, import JSON list files, paste structured lists, or pair with the standalone self-hosted private relay (see [Private Relay Guide](backend/RELAY.md)) so external AI assistants can deliver draft spots while your phone is offline. Drafts land in a Pending Review inbox for per-item verification, manual map pinning, and duplicate merging before entering your main library; drafts and relay tokens stay local and are excluded from backups.
 - **External AI prompt bridge and optional AI Assistant**: Tap Copy External AI Prompt (`复制外部 AI 提示词`) to bring itineraries drafted in ChatGPT or Doubao straight onto the map. If you add your own OpenAI-compatible endpoint under Settings → AI Assistant (Optional) (`AI 助手（可选）`), you can use Fetch Models (`拉取模型`) via `/models` to pick a model and toggle Refine with AI (`用 AI 精细拆解`) for messy posts. Credentials stay on-device and are excluded from backups.
 - **Photo EXIF geotagging and instant coordinate parsing**: Pick a photo to read EXIF GPS coordinates and capture date automatically; photos without GPS stay attached as reference images with a gentle note. Paste raw coordinates in DD, DM, or DMS formats with instant WGS-84 / GCJ-02 switching and lat/lng swap.
 - **One-handed quick capture, deduplication, and filters**: Drop a pin on the move with one thumb. If a nearby duplicate exists, merge notes and reference photos in one tap without overwriting history. Filter by city, district, distance (from GPS or a picked point), recency, scene tags, and collections, and mark places as visited, restricted, deferred, or pinned.
@@ -133,7 +134,7 @@ Route planning puts weather checks, nearby discovery, travel times, road-snapped
 
 Field tools for architectural photography, sunset timing, and pre-flight airspace checks all dock alongside the map so the viewport stays usable.
 
-- **Coco Sun Compass (offline astronomy engine)**: Zero network calls and zero paid APIs. It computes sunrise, sunset, blue hour, golden hour, solar altitude, and true-north azimuth for any spot and date, drawing live incident sun rays, shadow lines, and the daylight sector on the map. Mobile uses the three-detent liquid-glass sheet: collapsed keeps the rays clear, half opens the dial and time scrubber, and expanded shows all six solar phases.
+- **Coco Sun Compass (offline astronomy engine)**: Zero network calls and zero paid APIs. It computes sunrise, sunset, blue hour, golden hour, solar altitude, and true-north azimuth for any spot and date, drawing live incident sun rays, shadow lines, and the daylight sector on the map. Includes an inline calendar with equinox/solstice shortcuts, magnetic time-slider snap points for sunrise/golden hour/solar noon/sunset, and a toggle to pin solar rays onto the map while keeping the three-detent mobile liquid-glass sheet.
 - **3D Aerial Framing Easter egg HUD**: Tap the version number 10 times in the mobile home footer to trigger the orbital dive Easter egg into AMap's `amap://styles/dark` 3D buildings and tilted view to check camera heading, building occlusion, and street depth before heading out.
 - **Neutral airspace reference layers**: Both basemap engines support local GeoJSON / KML vector imports and authenticated HTTPS XYZ tile layers. Access credentials stay isolated on-device and are **never included in shared configs or ZIP backups**. Built-in presets cover US FAA UASFM, European ED-269 (with custom member-state NAA endpoints and offline import), and OpenAIP BYO-Key layers; mainland China workflows include one-tap WGS-84 copy and links to official UOM / DJI GEO verification portals.
 
@@ -170,7 +171,7 @@ Share trips publicly without publishing exact pin coordinates by default.
 
 - **Local-first storage**: Web and Android store places, photos, routes, check-in progress, and settings locally in IndexedDB with no account required. Run the optional FastAPI + SQLite backend if you want private sync across devices.
 - **Open import and export**: Import and export WGS-84 GeoJSON (up to 16 MiB and 20,000 points per file) and bidirectional KML / GPX (which strips `<NetworkLink>` entries and reports duplicate and out-of-bounds counts). Full ZIP backups bundle places, photos, soft-deleted records, routes, check-in progress, collections, and saved starting points with validation before restore.
-- **Offline protection**: The app shows persistent-storage status, gives a gentle 14-day backup reminder, and ships the GMS-free `foss` Android build.
+- **Offline protection & in-app updates**: The app shows persistent-storage status, gives a gentle 14-day backup reminder, and ships the GMS-free `foss` Android build. It also checks the public release manifest for new versions (with manual triggers in the home footer and Settings, an opt-out toggle in Settings → Advanced, and in-app SHA-256 verified APK download + system installer handoff on Android).
 
 ## Technical details and real-device numbers
 
@@ -258,7 +259,7 @@ pip install ".[heif]"
 
 ### Tests, linting, and API contract generation
 
-The `v1.3.2` automated test suite has **387 tests** (**262** frontend Vitest + **125** backend Pytest), alongside Ruff checks, TypeScript typechecking, and CI compliance gates:
+The `v1.4.0` automated test suite has **539 tests** (**398** frontend Vitest + **141** backend Pytest), alongside Ruff checks, TypeScript typechecking, and CI compliance gates:
 
 ```powershell
 # Backend tests, lint/format check, and OpenAPI schema generation
@@ -291,9 +292,9 @@ Generated artifacts: [OpenAPI 3.1](contracts/openapi.json) · [TypeScript Types]
 ## License and credits
 
 - **Core license**: Original CocoDot source code is licensed under GNU Affero General Public License v3.0 only (`AGPL-3.0-only`). Corresponding Source and build scripts accompany every official release. If you run a modified version over a network, AGPL §13 requires making the Corresponding Source of that running version available to its users.
-- **Android dual-flavor disclosure (`v1.3.2` / `versionCode 6`)**:
-  - `foss` (Pure Open Source, `CocoDot-v1.3.2-android-foss.apk`, `11.83 MiB`): Contains zero proprietary GMS components (`0` `com/google/android/gms/` DEX entries) and can be distributed and rebuilt purely under `AGPL-3.0-only`.
-  - `gms` (Standard Convenience Build, `CocoDot-v1.3.2-android-gms.apk`, `13.23 MiB`): Links proprietary Google Play Services client libraries (not covered by AGPL-3.0). Original copyright holders grant a removable AGPL §7 additional permission in [ADDITIONAL_PERMISSION.md](ADDITIONAL_PERMISSION.md) to link and convey the combination; downstream recipients may remove this additional permission under AGPL §7.
+- **Android dual-flavor disclosure (`v1.4.0` / `versionCode 7`)**:
+  - `foss` (Pure Open Source, `CocoDot-v1.4.0-android-foss.apk`, `11.89 MiB`): Contains zero proprietary GMS components (`0` `com/google/android/gms/` DEX entries) and can be distributed and rebuilt purely under `AGPL-3.0-only`.
+  - `gms` (Standard Convenience Build, `CocoDot-v1.4.0-android-gms.apk`, `13.29 MiB`): Links proprietary Google Play Services client libraries (not covered by AGPL-3.0). Original copyright holders grant a removable AGPL §7 additional permission in [ADDITIONAL_PERMISSION.md](ADDITIONAL_PERMISSION.md) to link and convey the combination; downstream recipients may remove this additional permission under AGPL §7.
 - **Legal and compliance documents**:
   [GNU AGPL v3.0](LICENSE) · [GMS Additional Permission](ADDITIONAL_PERMISSION.md) · [Third-Party Notices](THIRD_PARTY_NOTICES.md) · [Asset License](ASSET_LICENSE.md) · [Trademarks](TRADEMARKS.md) · [Privacy Notice](PRIVACY.md) · [Contributing](CONTRIBUTING.md)
 - **AI-assisted development disclosure**: AI coding assistants (including OpenAI Codex and Google Antigravity) were used during development. All referenced and adapted third-party code keeps its upstream attributions and licenses in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
