@@ -768,6 +768,29 @@
   text-overflow: ellipsis;
 }
 
+.map-sun-recenter-btn {
+  display: inline;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: var(--am-blue);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.map-sun-recenter-btn:active {
+  opacity: 0.65;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .map-sun-recenter-btn:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+
 .map-sun-body {
   position: relative;
   z-index: 1;

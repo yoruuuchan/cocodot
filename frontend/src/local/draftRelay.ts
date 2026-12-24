@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { CapacitorHttp } from '@capacitor/core';
+import { isNativeApp } from './amapKeys';
 import {
   DraftValidationError,
   parseDraftHttpUrl,
@@ -80,6 +82,92 @@ function requestFailureMessage(phase: RelayPhase, status?: number): string {
   return '暂时无法领取，请检查中转地址与网络后重试。';
 }
 
+function normalizeRequestHeaders(headers?: HeadersInit): Record<string, string> {
+  const out: Record<string, string> = { 'Cache-Control': 'no-store' };
+  if (!headers) return out;
+  if (headers instanceof Headers) {
+    headers.forEach((value, key) => {
+      out[key] = value;
+    });
+  } else if (Array.isArray(headers)) {
+    for (const [key, value] of headers) out[key] = value;
+  } else {
+    Object.assign(out, headers);
+  }
+  return out;
+}
+
+async function requestRelayNative(
+  url: string,
+  phase: RelayPhase,
+  init: RequestInit,
+  signal: AbortSignal | undefined,
+  receivedCount: number,
+): Promise<unknown> {
+  if (signal?.aborted) {
+    throw new DraftRelayError(requestFailureMessage(phase), phase, undefined, receivedCount);
+  }
+
+  let data: unknown;
+  if (typeof init.body === 'string' && init.body.length > 0) {
+    try {
+      data = JSON.parse(init.body);
+    } catch {
+      data = init.body;
+    }
+  }
+
+  let abortListener: (() => void) | undefined;
+  let response: { status: number; data: unknown };
+  try {
+    const nativePromise = CapacitorHttp.request({
+      url,
+      method: init.method ?? 'GET',
+      headers: normalizeRequestHeaders(init.headers),
+      ...(data !== undefined ? { data } : {}),
+      disableRedirects: true,
+      connectTimeout: 15_000,
+      readTimeout: REQUEST_TIMEOUT_MS,
+    });
+    if (signal) {
+      response = await Promise.race([
+        nativePromise,
+        new Promise<never>((_resolve, reject) => {
+          abortListener = () => reject(new DOMException('Aborted', 'AbortError'));
+          signal.addEventListener('abort', abortListener, { once: true });
+        }),
+      ]);
+    } else {
+      response = await nativePromise;
+    }
+  } catch (err) {
+    console.warn('[CocoDot relay] native request failed', phase, err instanceof Error ? err.name : 'unknown');
+    throw new DraftRelayError(requestFailureMessage(phase), phase, undefined, receivedCount);
+  } finally {
+    if (signal && abortListener) signal.removeEventListener('abort', abortListener);
+  }
+
+  const expectedStatus = phase === 'ack' ? 204 : 200;
+  if (response.status !== expectedStatus) {
+    console.warn('[CocoDot relay] native unexpected status', phase, response.status);
+    throw new DraftRelayError(
+      requestFailureMessage(phase, response.status), phase, response.status, receivedCount,
+    );
+  }
+  if (phase === 'ack') return;
+  if (typeof response.data === 'string') {
+    try {
+      return JSON.parse(response.data);
+    } catch {
+      throw new DraftRelayError('中转返回的内容无法读取，请稍后再试。', phase, undefined, receivedCount);
+    }
+  }
+  if (response.data === undefined || response.data === null) {
+    throw new DraftRelayError('中转返回的内容无法读取，请稍后再试。', phase, undefined, receivedCount);
+  }
+  return response.data;
+}
+
 async function requestRelay(
   url: string,
   phase: RelayPhase,
@@ -87,6 +175,10 @@ async function requestRelay(
   signal: AbortSignal | undefined,
   receivedCount = 0,
 ): Promise<unknown> {
+  if (isNativeApp()) {
+    return requestRelayNative(url, phase, init, signal, receivedCount);
+  }
+
   const controller = new AbortController();
   const abort = () => controller.abort();
   if (signal?.aborted) abort();

@@ -17,6 +17,7 @@ import { AirspaceReferenceSheet } from '../src/components/MapCanvas/AirspaceRefe
 import { MapModeSheet, MapModeThumbnail } from '../src/components/MapCanvas/MapModeSheet';
 import {
   resolveLocateFollowingState,
+  resolveVisibleMapCenterWgs84,
   shouldShowMapCompass,
 } from '../src/components/MapCanvas/MapStage';
 import { buildSunSnapPoints, SunCompassSheet } from '../src/components/MapCanvas/SunCompassSheet';
@@ -370,5 +371,72 @@ describe('MapStage locate-following state and auto-appearing compass capsule', (
     expect(stageSrc).toContain('v14-compass-btn');
     expect(stageSrc).toContain('handleResetNorth');
     expect(stageSrc).toContain('handleUserMapInteraction');
+  });
+
+  it('positions Sun Compass at the unobstructed visible center and keeps it locked during map drags', () => {
+    const center = { lng: 106.565, lat: 29.555 };
+
+    // Zero insets leaves the center unchanged
+    expect(
+      resolveVisibleMapCenterWgs84(center, 14, { isMobile: true, rightInsetPx: 0, bottomInsetPx: 0 }),
+    ).toEqual(center);
+
+    // Mobile half-sheet shifts anchor NORTH into the unobstructed upper map above the drawer
+    const mobileUpper = resolveVisibleMapCenterWgs84(
+      center,
+      14,
+      { isMobile: true, rightInsetPx: 0, bottomInsetPx: 440, topInsetPx: 52 },
+      0,
+      256,
+    );
+    expect(mobileUpper.lat).toBeGreaterThan(center.lat);
+    expect(mobileUpper.lng).toBeCloseTo(center.lng, 6);
+
+    // MapLibre 512px tile scale shifts half as far in degrees at the same numeric zoom
+    const mobileUpperOpen = resolveVisibleMapCenterWgs84(
+      center,
+      14,
+      { isMobile: true, rightInsetPx: 0, bottomInsetPx: 440, topInsetPx: 52 },
+      0,
+      512,
+    );
+    expect(mobileUpperOpen.lat - center.lat).toBeCloseTo((mobileUpper.lat - center.lat) / 2, 5);
+
+    // Desktop right drawer shifts anchor WEST left of the side panel
+    const desktopLeft = resolveVisibleMapCenterWgs84(
+      center,
+      14,
+      { isMobile: false, rightInsetPx: 380, bottomInsetPx: 0 },
+      0,
+      256,
+    );
+    expect(desktopLeft.lng).toBeLessThan(center.lng);
+    expect(desktopLeft.lat).toBeCloseTo(center.lat, 6);
+
+    // 90° clockwise bearing (East at top of screen) shifts mobile anchor EAST into upper area
+    const rotatedEast = resolveVisibleMapCenterWgs84(
+      center,
+      14,
+      { isMobile: true, rightInsetPx: 0, bottomInsetPx: 440, topInsetPx: 52 },
+      90,
+      256,
+    );
+    expect(rotatedEast.lng).toBeGreaterThan(center.lng);
+    expect(rotatedEast.lat).toBeCloseTo(center.lat, 5);
+
+    const stageSrc = readFileSync(
+      new URL('../src/components/MapCanvas/MapStage.tsx', import.meta.url),
+      'utf8',
+    );
+    const sunSrc = readFileSync(
+      new URL('../src/components/MapCanvas/SunCompassSheet.tsx', import.meta.url),
+      'utf8',
+    );
+    expect(stageSrc).toContain('customSunAnchor');
+    expect(stageSrc).toContain('handleMapTap');
+    expect(stageSrc).toContain('handleRecenterSunAnchor');
+    expect(stageSrc).toContain('getVisibleCenterWgs');
+    expect(sunSrc).toContain('onRecenterAnchor');
+    expect(sunSrc).toContain('对齐视野');
   });
 });

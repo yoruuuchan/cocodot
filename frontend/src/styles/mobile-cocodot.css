@@ -38,7 +38,7 @@
 
   --am-sheet-rgb: 242, 242, 247;
   --am-sheet-solid: #f2f2f7;
-  --am-sheet-rim: rgba(255, 255, 255, 0.92);
+  --am-sheet-rim: rgba(255, 255, 255, 0.52);
   --am-sheet-shadow: 0 -10px 36px -12px rgba(15, 23, 42, 0.18), 0 8px 28px -8px rgba(15, 23, 42, 0.12);
 
   --am-card-bg: #ffffff;
@@ -580,6 +580,14 @@
 .am-home-sheet.is-opaque .am-sheet-frost,
 [data-glass-enabled='false'] .am-home-sheet .am-sheet-frost {
   display: none;
+}
+
+:root:not([data-glass-enabled='false']) .am-home-sheet.is-collapsed {
+  --am-home-border: rgba(255, 255, 255, 0.26);
+}
+
+:root[data-theme='yoru']:not([data-glass-enabled='false']) .am-home-sheet.is-collapsed {
+  --am-home-border: rgba(255, 255, 255, 0.14);
 }
 
 @supports (border-shape: inset(0 round 1px)) {

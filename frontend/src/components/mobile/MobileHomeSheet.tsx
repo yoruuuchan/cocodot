@@ -1466,15 +1466,13 @@ export function MobileHomeSheet({
 
             <button
               type="button"
-              className="am-settings-gear-btn v14-settings-glass-btn"
+              className="am-settings-gear-btn"
               data-tour="settings"
-              data-glass-tier="dew"
               onClick={onOpenSettings}
               aria-label="打开设置"
               title="设置"
             >
-              <span className="v14-settings-glass-surface" aria-hidden="true" />
-              <Settings size={20} strokeWidth={2} aria-hidden="true" />
+              <Settings size={21} strokeWidth={1.9} aria-hidden="true" />
             </button>
           </div>
         ) : isEditingPlaces ? (

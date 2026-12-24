@@ -128,6 +128,7 @@ export function GuideBatchImportSheet({
   const [jsonText, setJsonText] = useState('');
   const [operation, setOperation] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [pickerId, setPickerId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Confirmation | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -173,6 +174,7 @@ export function GuideBatchImportSheet({
       abortRef.current?.abort();
       editingDirtyRef.current = false;
       setEditingId(null);
+      setPickerId(null);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
     };
@@ -209,6 +211,7 @@ export function GuideBatchImportSheet({
   const handleClose = () => {
     if (pickingOnMap) return onCancelPick?.();
     if (dialog) return setDialog(null);
+    if (pickerId) return setPickerId(null);
     if (busy) return;
     if (editingId) {
       if (editingDirtyRef.current) {
@@ -236,7 +239,7 @@ export function GuideBatchImportSheet({
     if (!open) return;
     registerBackHandler?.(() => { handleClose(); return true; });
     const handleKey = (event: KeyboardEvent) => {
-      if (dialog || event.defaultPrevented) return;
+      if (dialog || pickerId || event.defaultPrevented) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         handleClose();
@@ -305,6 +308,7 @@ export function GuideBatchImportSheet({
 
   const changeTab = (value: Tab) => {
     touched.current = true;
+    setPickerId(null);
     setTab(value);
     setError(null);
     setNotice(null);
@@ -345,7 +349,7 @@ export function GuideBatchImportSheet({
 
   const actions = { busy, run, confirm: setDialog };
   const dismiss = useDismissibleSheet({
-    enabled: open && isMobile && !pickingOnMap && !busy && !dialog,
+    enabled: open && isMobile && !pickingOnMap && !busy && !dialog && !pickerId,
     onClose: handleClose,
     scrollRef: sheetRef,
   });
@@ -408,7 +412,7 @@ export function GuideBatchImportSheet({
 
             <div className="draft-tabs">
               <LiquidGlassSegmented<Tab> ariaLabel="添加方式" value={tab} onChange={changeTab}
-                disabled={busy || !!editingId} svgRefraction={false}
+                disabled={busy || !!editingId || !!pickerId} svgRefraction={false}
                 options={[
                   { value: 'guide', label: '攻略拆店' },
                   { value: 'import', label: '导入清单' },
@@ -510,7 +514,8 @@ export function GuideBatchImportSheet({
               existingPlaces={existingPlaces} mapConfig={mapConfig} onImported={onImported}
               onPickOnMap={onPickOnMap} onImport={() => changeTab('import')}
               editingId={editingId} onEditingChange={handleEditingChange}
-              onEditingDirtyChange={setEditingDirty} />
+              onEditingDirtyChange={setEditingDirty}
+              pickerId={pickerId} onPickerChange={setPickerId} />
           </motion.section>
         </motion.div>
       )}

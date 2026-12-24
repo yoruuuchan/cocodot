@@ -2,7 +2,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { AmapSdk, CoordinateInput, MapLayerMode, PlaceSummary } from '../../api/types';
 import { loadAmapSdk } from '../../local/amapSdk';
-import { gcj02ToWgs84 } from '../../local/coords';
+import { gcj02ToWgs84, isValidWgs84 } from '../../local/coords';
 import { glassHaptics } from '../../utils/glassHaptics';
 import {
   createGlassBackdropRefresh,
@@ -110,6 +110,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     onSelectPlace,
     onClearSelection,
     onMapPick,
+    onMapTap,
     onScaleChange,
     onCameraChange,
     onUserMapInteraction,
@@ -150,6 +151,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     onSelectPlace,
     onClearSelection,
     onMapPick,
+    onMapTap,
     onScaleChange,
     onCameraChange,
     onUserMapInteraction,
@@ -160,6 +162,7 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
     onSelectPlace,
     onClearSelection,
     onMapPick,
+    onMapTap,
     onScaleChange,
     onCameraChange,
     onUserMapInteraction,
@@ -219,6 +222,27 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
       }
       if (typeof map.setPitch === 'function') {
         map.setPitch(0, reduced, durationMs);
+      }
+    },
+    getVisibleCenterWgs: (insets) => {
+      const el = containerRef.current;
+      const AMap = window.AMap;
+      if (!map || !el || !AMap?.Pixel || typeof map.containerToLngLat !== 'function') return null;
+      const width = el.clientWidth;
+      const height = el.clientHeight;
+      if (width <= 0 || height <= 0) return null;
+      const top = insets.topInsetPx ?? 0;
+      const right = insets.isMobile ? 0 : insets.rightInsetPx;
+      const bottom = insets.isMobile ? insets.bottomInsetPx : 0;
+      const x = Math.max(0, Math.min(width, (width - right) / 2));
+      const y = Math.max(0, Math.min(height, top + Math.max(0, height - top - bottom) / 2));
+      try {
+        const gcj = map.containerToLngLat(new AMap.Pixel(x, y));
+        if (!gcj || typeof gcj.getLng !== 'function' || typeof gcj.getLat !== 'function') return null;
+        const wgs = gcj02ToWgs84(gcj.getLng(), gcj.getLat());
+        return isValidWgs84(wgs.lng, wgs.lat) ? wgs : null;
+      } catch {
+        return null;
       }
     },
     zoomIn: () => {
@@ -423,6 +447,11 @@ export const AmapView = forwardRef<MapCameraHandle, AmapViewProps>(function Amap
               coordinateSystem: 'GCJ02',
             });
           } else {
+            callbacksRef.current.onMapTap?.({
+              lng: ev.lnglat.getLng(),
+              lat: ev.lnglat.getLat(),
+              coordinateSystem: 'GCJ02',
+            });
             callbacksRef.current.onClearSelection();
           }
         });

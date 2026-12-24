@@ -119,8 +119,8 @@ export function getBilalOptics(tier: GlassTier, theme: GlassTheme = 'nocturne') 
         saturation: 1.26,
         tintColor: isLight ? '#ffffff' : '#0a0f1e',
         borderColor: '#ffffff',
-        borderAlpha: isLight ? 0.86 : 0.65,
-        borderWidth: 1,
+        borderAlpha: isLight ? 0.34 : 0.28,
+        borderWidth: 0.75,
       },
     };
   }
@@ -143,8 +143,8 @@ export function getBilalOptics(tier: GlassTier, theme: GlassTheme = 'nocturne') 
         saturation: 1.12,
         tintColor: isLight ? '#ffffff' : '#0a0f1e',
         borderColor: '#ffffff',
-        borderAlpha: isLight ? 0.78 : 0.48,
-        borderWidth: 1,
+        borderAlpha: isLight ? 0.3 : 0.22,
+        borderWidth: 0.75,
       },
     };
   }
@@ -167,8 +167,8 @@ export function getBilalOptics(tier: GlassTier, theme: GlassTheme = 'nocturne') 
       saturation: 1.18,
       tintColor: isLight ? '#ffffff' : '#0a0f1e',
       borderColor: '#ffffff',
-      borderAlpha: isLight ? 0.82 : 0.58,
-      borderWidth: 1,
+      borderAlpha: isLight ? 0.32 : 0.24,
+      borderWidth: 0.75,
     },
   };
 }

@@ -29,7 +29,7 @@ import {
 import { getFriendlyErrorMessage, isLocationSettingsError } from '../../api/client';
 import type { CoordinateInput, MapConfig, MapLayerMode, PlaceSummary } from '../../api/types';
 import { resetAmapSdkCache } from '../../local/amapSdk';
-import { isValidWgs84 } from '../../local/coords';
+import { gcj02ToWgs84, isValidWgs84 } from '../../local/coords';
 import '../../styles/v13-map-tools.css';
 import '../../styles/v14-apple-map-tools.css';
 import { useAppPreferences } from '../../utils/appPreferences';
@@ -39,7 +39,8 @@ import { GLASS_SPRING } from '../../utils/glassOptics';
 import { getPreciseLocation } from '../../utils/location';
 import { Magnetic } from '../glass/Magnetic';
 import { LiquidGlassLayer } from '../glass/LiquidGlassLayer';
-import { useMobileSnapSheet } from '../mobile/useMobileSnapSheet';
+import { notifyGlassBackdropChanged } from '../liquid-glass/engine';
+import { getMobileSnapHeights, useMobileSnapSheet } from '../mobile/useMobileSnapSheet';
 import {
   AirspaceReferenceSheet,
   type AirspaceReferenceTarget,
@@ -80,6 +81,46 @@ export function resolveLocateFollowingState(
   if (event === 'locate_centered') return true;
   if (event === 'user_interaction' || event === 'pick_mode') return false;
   return current;
+}
+
+/**
+ * Computes the WGS-84 coordinate at the center of the unobstructed map area (above the mobile
+ * bottom drawer or left of the desktop right drawer), accounting for map bearing and tile scale.
+ */
+export function resolveVisibleMapCenterWgs84(
+  center: { lng: number; lat: number },
+  zoom: number,
+  insets: { isMobile: boolean; rightInsetPx: number; bottomInsetPx: number; topInsetPx?: number },
+  rotationDeg = 0,
+  tileSize: 256 | 512 = 256,
+): { lng: number; lat: number } {
+  const safeLat = Math.max(-85, Math.min(85, center.lat));
+  const cosLat = Math.max(0.1, Math.cos((safeLat * Math.PI) / 180));
+  const equatorialMetersPerPx = 40075016.686 / tileSize;
+  const metersPerPx = (equatorialMetersPerPx * cosLat) / Math.pow(2, zoom);
+
+  let dxPx = 0;
+  let dyPx = 0;
+  if (insets.isMobile && insets.bottomInsetPx > 0) {
+    const top = insets.topInsetPx ?? 0;
+    dyPx = -(insets.bottomInsetPx - top) / 2;
+  } else if (!insets.isMobile && insets.rightInsetPx > 0) {
+    dxPx = -insets.rightInsetPx / 2;
+  }
+  if (dxPx === 0 && dyPx === 0) {
+    return { lng: center.lng, lat: safeLat };
+  }
+
+  const rightM = dxPx * metersPerPx;
+  const upM = -dyPx * metersPerPx;
+  const bearingRad = (rotationDeg * Math.PI) / 180;
+  const northM = upM * Math.cos(bearingRad) - rightM * Math.sin(bearingRad);
+  const eastM = upM * Math.sin(bearingRad) + rightM * Math.cos(bearingRad);
+
+  const nextLat = Math.max(-85, Math.min(85, safeLat + northM / 111320));
+  const rawLng = center.lng + eastM / (111320 * cosLat);
+  const nextLng = ((((rawLng + 180) % 360) + 360) % 360) - 180;
+  return { lng: nextLng, lat: nextLat };
 }
 import type {
   MapCameraHandle,
@@ -205,6 +246,8 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
   const [sunOverlay, setSunOverlay] = useState<MapSunOverlay | null>(null);
   const [sunClock, setSunClock] = useState<SunClockState>(sunClockNow);
   const [sunPinned, setSunPinned] = useState(false);
+  const [customSunAnchor, setCustomSunAnchor] = useState<AirspaceReferenceTarget | null>(null);
+  const prevSelectedPlaceIdRef = useRef<string | null>(selectedPlaceId);
   const [mapViewport, setMapViewport] = useState<MapViewport | null>(null);
   const airspace = useAirspaceOverlays(mapViewport);
   const [airspaceTarget, setAirspaceTarget] = useState<AirspaceReferenceTarget>({
@@ -254,8 +297,36 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
   const closeSunSheet = useCallback(() => onSunSheetOpenChange(false), [onSunSheetOpenChange]);
 
   useEffect(() => {
-    if (!sunSheetOpen && !sunPinned) setSunOverlay(null);
+    if (!sunSheetOpen && !sunPinned) {
+      setSunOverlay(null);
+      setCustomSunAnchor(null);
+    }
   }, [sunSheetOpen, sunPinned]);
+
+  // Re-sample shared-scene glass hosts (e.g. .am-map-fab-stack) once mobile controls snap back after Sun Compass toggles.
+  useEffect(() => {
+    if (!isMobile || typeof window === 'undefined') return;
+    let rafId = window.requestAnimationFrame(() => {
+      rafId = 0;
+      notifyGlassBackdropChanged({ includeAround: true, sceneChanged: true });
+    });
+    const timer = window.setTimeout(() => {
+      notifyGlassBackdropChanged({ includeAround: true, sceneChanged: true });
+    }, 120);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timer);
+    };
+  }, [isMobile, mobileSunActive]);
+
+  useEffect(() => {
+    if (selectedPlaceId !== prevSelectedPlaceIdRef.current) {
+      prevSelectedPlaceIdRef.current = selectedPlaceId;
+      if (selectedPlaceId) {
+        setCustomSunAnchor(null);
+      }
+    }
+  }, [selectedPlaceId]);
 
   useEffect(() => {
     onLayerMenuOpenChange?.(isMobile && layerMenuOpen);
@@ -469,7 +540,52 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
   const isLayerControlActive = layerMenuOpen || layerMode !== 'vector' || airspaceSheetOpen;
   const sunActive = sunSheetOpen || sunPinned;
   const sunPlace = sunActive ? places.find(({ id }) => id === selectedPlaceId) : undefined;
+  const mapBottomInset = mobileSunActive ? sunSheet.settledHeightPx : bottomInsetPx;
+  const activeZoom = mapViewport?.zoom ?? latestCameraRef.current.zoom;
+
+  const resolveCurrentVisibleSunAnchor = useCallback(
+    (bottomInsetOverride?: number): AirspaceReferenceTarget => {
+      const effectiveBottom = isMobile ? (bottomInsetOverride ?? mapBottomInset) : 0;
+      const insets = {
+        isMobile,
+        rightInsetPx,
+        bottomInsetPx: effectiveBottom,
+        topInsetPx: isMobile && effectiveBottom > 0 ? 52 : 0,
+      };
+      const projected = cameraRef.current?.getVisibleCenterWgs?.(insets);
+      const point =
+        projected ??
+        resolveVisibleMapCenterWgs84(
+          {
+            lng: mapViewport?.center.lng ?? latestCameraRef.current.wgsLng,
+            lat: mapViewport?.center.lat ?? latestCameraRef.current.wgsLat,
+          },
+          mapViewport?.zoom ?? latestCameraRef.current.zoom,
+          insets,
+          latestCameraRef.current.rotationDeg ?? 0,
+          useLiveAmap ? 256 : 512,
+        );
+      return {
+        label: '地图选点',
+        wgsLng: point.lng,
+        wgsLat: point.lat,
+      };
+    },
+    [isMobile, mapBottomInset, rightInsetPx, mapViewport?.center.lng, mapViewport?.center.lat, mapViewport?.zoom, useLiveAmap],
+  );
+
+  const hasValidCustomSunAnchor = Boolean(
+    customSunAnchor && isValidWgs84(customSunAnchor.wgsLng, customSunAnchor.wgsLat),
+  );
+  const hasValidSunPlace = Boolean(
+    sunPlace && isValidWgs84(sunPlace.coordinate.lng, sunPlace.coordinate.lat),
+  );
+  const isSunLockedToPlace = !hasValidCustomSunAnchor && hasValidSunPlace;
+
   const sunAnchor: AirspaceReferenceTarget = useMemo(() => {
+    if (customSunAnchor && isValidWgs84(customSunAnchor.wgsLng, customSunAnchor.wgsLat)) {
+      return customSunAnchor;
+    }
     if (sunPlace && isValidWgs84(sunPlace.coordinate.lng, sunPlace.coordinate.lat)) {
       return {
         label: sunPlace.name,
@@ -477,14 +593,39 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
         wgsLat: sunPlace.coordinate.lat,
       };
     }
-    return {
-      label: '当前地图中心',
-      wgsLng: mapViewport?.center.lng ?? latestCameraRef.current.wgsLng,
-      wgsLat: mapViewport?.center.lat ?? latestCameraRef.current.wgsLat,
-    };
-  }, [sunPlace, mapViewport?.center.lng, mapViewport?.center.lat]);
+    return resolveCurrentVisibleSunAnchor();
+  }, [customSunAnchor, sunPlace, resolveCurrentVisibleSunAnchor]);
 
-  const activeZoom = mapViewport?.zoom ?? latestCameraRef.current.zoom;
+  const handleSelectPlace = useCallback(
+    (placeId: string) => {
+      setCustomSunAnchor(null);
+      onSelectPlace(placeId);
+    },
+    [onSelectPlace],
+  );
+
+  const handleMapTap = useCallback(
+    (coord: CoordinateInput) => {
+      if (!sunSheetOpen || pickMode || droneHudActive) return;
+      const wgs =
+        coord.coordinateSystem === 'GCJ02'
+          ? gcj02ToWgs84(coord.lng, coord.lat)
+          : { lng: coord.lng, lat: coord.lat };
+      if (!isValidWgs84(wgs.lng, wgs.lat)) return;
+      glassHaptics.drop();
+      setCustomSunAnchor({
+        label: '地图选点',
+        wgsLng: wgs.lng,
+        wgsLat: wgs.lat,
+      });
+    },
+    [sunSheetOpen, pickMode, droneHudActive],
+  );
+
+  const handleRecenterSunAnchor = useCallback(() => {
+    glassHaptics.selection();
+    setCustomSunAnchor(resolveCurrentVisibleSunAnchor());
+  }, [resolveCurrentVisibleSunAnchor]);
   const pinnedSunOverlay = useMemo<MapSunOverlay | null>(() => {
     if (sunSheetOpen || !sunPinned || droneHudActive) return null;
     const { wgsLat, wgsLng } = sunAnchor;
@@ -564,6 +705,16 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
       closeSunSheet();
     } else {
       sunSheet.setSnap('half');
+      const selected = selectedPlaceId ? places.find(({ id }) => id === selectedPlaceId) : undefined;
+      if (selected && isValidWgs84(selected.coordinate.lng, selected.coordinate.lat)) {
+        setCustomSunAnchor(null);
+      } else if (!sunPinned || !customSunAnchor) {
+        const halfBottom =
+          isMobile && typeof window !== 'undefined'
+            ? getMobileSnapHeights(window.innerHeight).half
+            : 0;
+        setCustomSunAnchor(resolveCurrentVisibleSunAnchor(halfBottom));
+      }
       onSunSheetOpenChange(true);
     }
   };
@@ -715,7 +866,6 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
   const activeMobileControls = mobileSunActive
     ? { transform: sunControlsTransform, opacity: sunSheet.mapControlsOpacity }
     : mobileHomeControls;
-  const mapBottomInset = mobileSunActive ? sunSheet.settledHeightPx : bottomInsetPx;
   const toggleLayerMenu = () => {
     closeSunSheet();
     setLayerMenuOpen((open) => !open);
@@ -753,9 +903,10 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
           isMobile={isMobile}
           rightInsetPx={rightInsetPx}
           bottomInsetPx={mapBottomInset}
-          onSelectPlace={onSelectPlace}
+          onSelectPlace={handleSelectPlace}
           onClearSelection={onClearSelection}
           onMapPick={onMapPick}
+          onMapTap={handleMapTap}
           onScaleChange={setScaleLabel}
           onCameraChange={handleCameraChange}
           onSdkError={handleSdkError}
@@ -789,9 +940,10 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
           isMobile={isMobile}
           rightInsetPx={rightInsetPx}
           bottomInsetPx={mapBottomInset}
-          onSelectPlace={onSelectPlace}
+          onSelectPlace={handleSelectPlace}
           onClearSelection={onClearSelection}
           onMapPick={onMapPick}
+          onMapTap={handleMapTap}
           onScaleChange={setScaleLabel}
           onCameraChange={handleCameraChange}
           onLoadError={setOpenMapError}
@@ -1237,6 +1389,7 @@ export const MapStage = forwardRef<MapCameraHandle, MapStageProps>(function MapS
           onClockChange={setSunClock}
           pinned={sunPinned}
           onPinnedChange={handleSunPinnedChange}
+          onRecenterAnchor={isSunLockedToPlace ? undefined : handleRecenterSunAnchor}
           onOverlayChange={setSunOverlay}
           onClose={closeSunSheet}
         />

@@ -52,6 +52,7 @@ interface SunCompassSheetProps {
   onClockChange?: (next: SunClockState | ((previous: SunClockState) => SunClockState)) => void;
   pinned?: boolean;
   onPinnedChange?: (pinned: boolean) => void;
+  onRecenterAnchor?: () => void;
   onOverlayChange: (overlay: MapSunOverlay) => void;
   onClose: () => void;
 }
@@ -182,6 +183,7 @@ export function SunCompassSheet({
   onClockChange,
   pinned: controlledPinned,
   onPinnedChange,
+  onRecenterAnchor,
   onOverlayChange,
   onClose,
 }: SunCompassSheetProps) {
@@ -401,6 +403,21 @@ export function SunCompassSheet({
                 {position.phaseLabel}
                 {' · '}
                 <span className="ya-mono">{altitude}</span>
+              </p>
+            ) : onRecenterAnchor ? (
+              <p className="map-sun-subtitle">
+                <span>轻点地图移位</span>
+                <span aria-hidden="true"> · </span>
+                <button
+                  type="button"
+                  className="map-sun-recenter-btn"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onRecenterAnchor();
+                  }}
+                >
+                  对齐视野
+                </button>
               </p>
             ) : (
               <p>{anchor.label}</p>

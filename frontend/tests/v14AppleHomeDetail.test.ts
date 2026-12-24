@@ -244,7 +244,7 @@ describe('Track C #2 · MobileHomeSheet Apple Maps refinements', () => {
     vi.unstubAllGlobals();
   });
 
-  it('keeps bottom share, feedback, and check-update pills alongside version 10-tap Easter egg and upgrades settings gear to dew glass circle', () => {
+  it('keeps bottom share, feedback, and check-update pills alongside version 10-tap Easter egg and keeps settings gear frameless with Lucide icon', () => {
     const homeSrc = readFileSync(
       new URL('../src/components/mobile/MobileHomeSheet.tsx', import.meta.url),
       'utf8',
@@ -266,11 +266,10 @@ describe('Track C #2 · MobileHomeSheet Apple Maps refinements', () => {
     expect(html).toContain('GitHub');
     expect(homeSrc).toContain('if (tracker.count === 10)');
 
-    // Unified dew glass settings circle with Lucide Settings icon
-    expect(html).toContain('am-settings-gear-btn v14-settings-glass-btn');
+    // Frameless minimalist settings gear using crisp Lucide Settings icon (no nested ring)
+    expect(html).toContain('class="am-settings-gear-btn"');
     expect(html).toContain('data-tour="settings"');
-    expect(html).toContain('data-glass-tier="dew"');
-    expect(html).toContain('v14-settings-glass-surface');
+    expect(html).not.toContain('v14-settings-glass-surface');
     expect(homeSrc).not.toContain('<circle cx="12" cy="12" r="3.2" />');
   });
 

@@ -168,6 +168,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     onSelectPlace,
     onClearSelection,
     onMapPick,
+    onMapTap,
     onScaleChange,
     onCameraChange,
     onUserMapInteraction,
@@ -214,6 +215,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     onSelectPlace,
     onClearSelection,
     onMapPick,
+    onMapTap,
     onScaleChange,
     onCameraChange,
     onUserMapInteraction,
@@ -225,6 +227,7 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
     onSelectPlace,
     onClearSelection,
     onMapPick,
+    onMapTap,
     onScaleChange,
     onCameraChange,
     onUserMapInteraction,
@@ -609,6 +612,11 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
           coordinateSystem: 'WGS84',
         });
       } else {
+        callbacksRef.current.onMapTap?.({
+          lng: evt.lngLat.lng,
+          lat: evt.lngLat.lat,
+          coordinateSystem: 'WGS84',
+        });
         callbacksRef.current.onClearSelection();
       }
     });
@@ -808,6 +816,25 @@ export const OpenMapView = forwardRef<MapCameraHandle, OpenMapViewProps>(functio
         typeof window.matchMedia === 'function' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       map.easeTo({ bearing: 0, pitch: 0, duration: reduced ? 0 : 420 });
+    },
+    getVisibleCenterWgs: (insets) => {
+      const map = mapRef.current;
+      const el = containerRef.current;
+      if (!map || !el || typeof map.unproject !== 'function') return null;
+      const width = el.clientWidth;
+      const height = el.clientHeight;
+      if (width <= 0 || height <= 0) return null;
+      const top = insets.topInsetPx ?? 0;
+      const right = insets.isMobile ? 0 : insets.rightInsetPx;
+      const bottom = insets.isMobile ? insets.bottomInsetPx : 0;
+      const x = Math.max(0, Math.min(width, (width - right) / 2));
+      const y = Math.max(0, Math.min(height, top + Math.max(0, height - top - bottom) / 2));
+      try {
+        const lngLat = map.unproject([x, y]).wrap();
+        return isValidWgs84(lngLat.lng, lngLat.lat) ? { lng: lngLat.lng, lat: lngLat.lat } : null;
+      } catch {
+        return null;
+      }
     },
     zoomIn: () => mapRef.current?.zoomIn(),
     zoomOut: () => mapRef.current?.zoomOut(),

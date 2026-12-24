@@ -207,115 +207,11 @@
   padding: 16px 0 8px;
 }
 
-/* ==================== 3. Home Sheet: Unified Dew Glass Settings Circle ==================== */
-.am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn {
-  position: relative;
-  isolation: isolate;
-  width: 44px;
-  height: 44px;
-  clip-path: none;
-  overflow: visible;
-  color: var(--ink-1);
-}
-
-.v14-settings-glass-surface {
-  position: absolute;
-  inset: var(--am-search-inset-y, 0px);
-  z-index: -1;
-  border-radius: 50%;
-  pointer-events: none;
-  background: var(--lg-surface), var(--am-circle-btn-bg);
-  -webkit-backdrop-filter: blur(8px) saturate(135%) contrast(1.06);
-  backdrop-filter: blur(8px) saturate(135%) contrast(1.06);
-  border: 1px solid var(--am-search-glass-border);
-  box-shadow:
-    var(--am-glass-pill-rim),
-    0 6px 18px -6px rgba(15, 23, 42, 0.16),
-    0 1px 3px rgba(15, 23, 42, 0.06);
-  transition: background var(--dur-fast) ease, box-shadow var(--dur-fast) ease, border-color var(--dur-fast) ease;
-}
-
-/* Collapsed floating pill: keep the gear circle airy crystal glass matching the adjacent prism search bar */
-.am-home-sheet.is-collapsed .v14-settings-glass-surface {
-  background: var(--lg-surface), rgba(255, 255, 255, 0.24);
-  border-color: rgba(255, 255, 255, 0.52);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.72),
-    0 4px 14px -6px rgba(15, 23, 42, 0.14);
-}
-
-[data-theme='yoru'] .am-home-sheet.is-collapsed .v14-settings-glass-surface {
-  background: var(--lg-surface), rgba(32, 34, 42, 0.34);
-  border-color: rgba(255, 255, 255, 0.16);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    0 6px 16px -6px rgba(0, 0, 0, 0.44);
-}
-
-[data-theme='yoru'] .v14-settings-glass-surface {
-  box-shadow:
-    var(--am-glass-pill-rim),
-    0 8px 22px -6px rgba(0, 0, 0, 0.5),
-    0 1px 3px rgba(0, 0, 0, 0.28);
-}
-
-.app-shell:has(> .map-stage[data-map-layer='satellite'])
-  .am-home-sheet.is-collapsed
-  .v14-settings-glass-surface {
-  background: rgba(248, 250, 254, 0.78);
-}
-
-[data-theme='yoru']
-  .app-shell:has(> .map-stage[data-map-layer='satellite'])
-  .am-home-sheet.is-collapsed
-  .v14-settings-glass-surface {
-  background: rgba(22, 24, 30, 0.76);
-}
-
-.am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn svg {
-  width: 20px;
-  height: 20px;
-  scale: calc(1 - (2 / 20) * var(--am-header-trim, 0));
-}
-
-.am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn:hover svg {
-  transform: none;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn:hover svg {
-    transform: rotate(22deg);
-  }
-}
-
-.am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn:active {
-  opacity: 1;
-  transform: scale(0.92);
-}
-
-.am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn:active .v14-settings-glass-surface {
-  background: var(--am-input-bg-focus);
-}
-
-.am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn:focus-visible {
-  outline: none;
-}
-
-.am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn:focus-visible .v14-settings-glass-surface {
-  box-shadow: var(--am-glass-pill-rim), 0 0 0 2.5px var(--am-blue);
-}
-
-[data-glass-enabled='false'] .v14-settings-glass-surface {
-  background: var(--am-card-bg) !important;
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  border: 1px solid var(--am-card-border) !important;
-  box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.14), 0 1px 2px rgba(15, 23, 42, 0.06) !important;
-}
-
-[data-glass-motion='true'] .v14-settings-glass-surface {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
+/* ==================== 3. Home Sheet: Frameless Settings Gear ==================== */
+.am-home-sheet .am-settings-gear-btn {
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 
 /* ==================== 5. Apple ContentUnavailableView Empty State Cards ==================== */
@@ -668,13 +564,14 @@
 
 /* ==================== Reduced Transparency & Reduced Motion ==================== */
 @media (prefers-reduced-transparency: reduce) {
-  .v14-settings-glass-surface {
-    background: var(--am-card-bg);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    border: 1px solid var(--am-card-border);
-    box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.14);
+  .v14-subview-stage {
+    will-change: auto;
   }
+}
+
+[data-glass-enabled='false'] .v14-subview-stage,
+[data-glass-motion='true'] .v14-subview-stage {
+  will-change: auto;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -696,8 +593,8 @@
     transform: none;
   }
 
-  .am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn:hover svg,
-  .am-home-sheet .am-settings-gear-btn.v14-settings-glass-btn:active svg {
+  .am-home-sheet .am-settings-gear-btn:hover svg,
+  .am-home-sheet .am-settings-gear-btn:active svg {
     transform: none;
   }
 

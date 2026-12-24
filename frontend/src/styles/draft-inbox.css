@@ -13,6 +13,12 @@
   outline: 2px solid var(--am-blue);
   outline-offset: 2px;
 }
+.draft-sheet .v13-cw-input-inline:focus-visible,
+.draft-sheet .v13-cw-textarea:focus-visible {
+  outline: none;
+  border-color: var(--am-blue);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--am-blue) 22%, transparent);
+}
 .draft-tabs { padding: 0 16px 12px; }
 .draft-tabs .lg-seg { width: 100%; }
 .draft-tabs, .draft-toolbar, .draft-message { flex-shrink: 0; }
@@ -56,25 +62,382 @@
   cursor: pointer;
   text-decoration: none;
   list-style: none;
+  -webkit-tap-highlight-color: transparent;
 }
 .draft-link::-webkit-details-marker { display: none; }
 .draft-link:disabled { opacity: .46; cursor: default; }
 .draft-link:active { opacity: .7; }
+
 .draft-row { gap: 4px; }
-.draft-row .draft-body { padding-inline-start: 28px; gap: 5px; }
-.draft-by { max-width: 42%; text-align: right; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.draft-check, .draft-location { display: flex; align-items: center; gap: 10px; }
-.draft-check { min-height: 36px; cursor: pointer; flex: 1; }
-.draft-check .v13-cw-checkbox { margin: 0; }
+.draft-row .draft-body { padding-inline-start: 32px; gap: 7px; }
+.draft-by {
+  max-width: 42%;
+  text-align: right;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.draft-meta-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Apple-style circular checkbox inside DraftReviewList */
+.draft-check {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+.draft-check-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.draft-check-input:focus-visible + .draft-check-circle {
+  outline: 2px solid var(--am-blue);
+  outline-offset: 2px;
+}
+.draft-check-input:disabled + .draft-check-circle {
+  opacity: 0.45;
+}
+
+.draft-location {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .draft-note { white-space: pre-wrap; max-height: 10em; overflow: auto; }
-.draft-location { gap: 4px; }
-.draft-picker { position: relative; display: block; }
-.draft-picker > svg { position: absolute; right: 12px; top: calc(50% - 7px); pointer-events: none; }
-.draft-picker select { padding-right: 32px; appearance: none; text-overflow: ellipsis; }
+
+/* Custom Apple-style trigger replacing native <select> */
+.draft-picker-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--am-card-border);
+  background: var(--am-input-bg);
+  color: var(--ink-1);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 120ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+.draft-picker-trigger.is-pending {
+  border-color: color-mix(in srgb, var(--am-blue) 28%, transparent);
+  background: var(--am-ios-pill-bg);
+}
+.draft-picker-trigger.is-selected {
+  border-color: var(--am-card-border);
+  background: var(--am-input-bg);
+}
+.draft-picker-trigger:active:not(:disabled) {
+  transform: scale(0.985);
+}
+.draft-picker-trigger:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@media (hover: hover) and (pointer: fine) {
+  .draft-picker-trigger.is-pending:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--am-blue) 16%, transparent);
+  }
+  .draft-picker-trigger.is-selected:hover:not(:disabled) {
+    background: var(--am-input-bg-focus);
+  }
+}
+
+.draft-picker-trigger-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--am-blue) 13%, transparent);
+  color: var(--am-blue);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+[data-theme='yoru'] .draft-picker-trigger-icon {
+  background: color-mix(in srgb, var(--am-blue) 20%, transparent);
+}
+.draft-picker-trigger-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.draft-picker-trigger-title {
+  font-size: var(--am-type-body);
+  font-weight: var(--weight-semibold);
+  line-height: 1.35;
+  color: var(--ink-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draft-picker-trigger.is-pending .draft-picker-trigger-title {
+  color: var(--am-ios-blue, var(--am-blue));
+}
+.draft-picker-trigger-sub {
+  font-size: var(--am-type-caption);
+  font-weight: var(--weight-regular);
+  line-height: 1.4;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draft-picker-trigger-trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+.draft-picker-trigger.is-pending .draft-picker-trigger-trail {
+  color: var(--am-ios-blue, var(--am-blue));
+}
+.draft-picker-trigger-change {
+  font-size: var(--am-type-caption);
+  font-weight: var(--weight-semibold);
+  color: var(--am-ios-blue, var(--am-blue));
+}
+
+/* Apple iOS 26 Liquid Glass Candidate Picker Sheet */
+.am-glass-dialog-scrim.is-picker-desktop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.draft-picker-dialog.is-desktop {
+  width: min(460px, 100%);
+}
+
+.draft-picker-sheet {
+  display: flex;
+  flex-direction: column;
+}
+
+.draft-picker-sheet-head {
+  padding: 16px 18px 14px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.draft-picker-sheet-title {
+  margin: 0;
+  font-size: var(--am-type-title);
+  font-weight: var(--weight-semibold);
+  line-height: 1.32;
+  color: var(--ink-1);
+}
+
+.draft-picker-sheet-sub {
+  margin: 0;
+  font-size: var(--am-type-caption);
+  font-weight: var(--weight-regular);
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.draft-picker-sheet-clue {
+  margin: 2px 0 0;
+  font-size: var(--am-type-caption);
+  font-weight: var(--weight-medium);
+  line-height: 1.4;
+  color: var(--ink-3);
+}
+
+.draft-picker-sheet-list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(56dvh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.draft-picker-option {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  border: none;
+  background: transparent;
+  color: var(--ink-1);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 120ms ease;
+}
+
+.draft-picker-option + .draft-picker-option::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 56px;
+  right: 0;
+  height: 1px;
+  background: var(--am-divider, var(--line-1));
+  pointer-events: none;
+}
+
+.draft-picker-option.is-selected {
+  background: color-mix(in srgb, var(--am-blue) 8%, transparent);
+}
+
+[data-theme='yoru'] .draft-picker-option.is-selected {
+  background: color-mix(in srgb, var(--am-blue) 14%, transparent);
+}
+
+.draft-picker-option:active {
+  background: var(--am-input-bg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .draft-picker-option:hover:not(.is-selected) {
+    background: var(--am-input-bg);
+  }
+}
+
+.draft-picker-option:focus-visible {
+  outline: 2px solid var(--am-blue);
+  outline-offset: -2px;
+}
+
+.draft-picker-opt-pin {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--am-input-bg);
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.draft-picker-opt-pin.is-selected {
+  background: color-mix(in srgb, var(--am-blue) 14%, transparent);
+  color: var(--am-blue);
+}
+
+[data-theme='yoru'] .draft-picker-opt-pin.is-selected {
+  background: color-mix(in srgb, var(--am-blue) 22%, transparent);
+}
+
+.draft-picker-opt-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.draft-picker-opt-name {
+  font-size: var(--am-type-title);
+  font-weight: var(--weight-semibold);
+  line-height: 1.35;
+  color: var(--ink-1);
+  overflow-wrap: anywhere;
+}
+
+.draft-picker-opt-addr {
+  font-size: var(--am-type-caption);
+  font-weight: var(--weight-regular);
+  line-height: 1.45;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.draft-picker-opt-check {
+  flex-shrink: 0;
+}
+
+.draft-picker-clear-btn {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 16px;
+  border: none;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  font-size: var(--am-type-body);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 120ms ease;
+}
+
+.draft-picker-clear-btn:active {
+  background: var(--am-input-bg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .draft-picker-clear-btn:hover {
+    background: var(--am-input-bg);
+  }
+}
+
+.draft-picker-clear-btn:focus-visible {
+  outline: 2px solid var(--am-blue);
+  outline-offset: -2px;
+}
+
+[data-glass-enabled='false'] .draft-picker-sheet,
+[data-glass-enabled='false'] .draft-picker-dialog .v14-action-sheet-cancel-card {
+  background: var(--am-card-bg) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border-color: var(--am-card-border) !important;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.24) !important;
+}
+
+[data-theme='yoru'][data-glass-enabled='false'] .draft-picker-sheet,
+[data-theme='yoru'][data-glass-enabled='false'] .draft-picker-dialog .v14-action-sheet-cancel-card {
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.56) !important;
+}
+
 .draft-duplicate { padding-inline-start: 10px; border-inline-start: 2px solid var(--am-blue); gap: 2px; }
 .draft-row-tools, .draft-duplicate .v13-cw-row-wrap { gap: 14px; }
 .draft-remove { color: var(--ink-2); margin-inline-start: auto; }
 .draft-sheet.mobile .v13-cw-footer { padding-bottom: 12px; }
+
 @media (pointer: coarse) {
   .draft-link, .draft-check, .draft-sheet .ya-btn { min-height: 42px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .draft-picker-trigger,
+  .draft-picker-option,
+  .draft-picker-clear-btn {
+    transition: none;
+  }
 }

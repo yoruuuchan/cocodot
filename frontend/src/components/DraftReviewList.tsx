@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, Inbox, MapPin, Search } from 'lucide-react';
+import { Check, ChevronRight, Inbox, MapPin, Search } from 'lucide-react';
 import { getFriendlyErrorMessage } from '../api/client';
 import type { PlaceDetail, PlaceSummary } from '../api/types';
 import type { McpPoiCandidate } from '../local/amapMcp';
@@ -11,6 +11,8 @@ import {
   findDuplicateExistingPlace, manualLocation, mergeReviewedDraft, saveReviewedDraft, toGuideCandidate,
   type DraftLocation,
 } from '../local/draftReview';
+import { glassHaptics } from '../utils/glassHaptics';
+import { DraftCandidatePickerSheet, formatCandidateAddress } from './DraftCandidatePickerSheet';
 import type { DraftActions, GuideBatchImportSheetProps } from './GuideBatchImportSheet';
 
 interface Props extends DraftActions, Pick<GuideBatchImportSheetProps,
@@ -21,6 +23,8 @@ interface Props extends DraftActions, Pick<GuideBatchImportSheetProps,
   editingId: string | null;
   onEditingChange: (id: string | null) => void;
   onEditingDirtyChange: (dirty: boolean) => void;
+  pickerId: string | null;
+  onPickerChange: (id: string | null) => void;
 }
 
 interface Review {
@@ -31,9 +35,7 @@ interface Review {
 }
 
 function describeLocation(location: DraftLocation) {
-  const { coordinate, city, district, address } = location;
-  const where = [city, district, address].filter(Boolean).join(' ');
-  return [location.name, where || `${coordinate.lng.toFixed(5)}, ${coordinate.lat.toFixed(5)}`].join(' · ');
+  return [location.name, formatCandidateAddress(location)].join(' · ');
 }
 
 function DraftEditor({ item, save, cancel, busy, onDirtyChange }: {
@@ -87,7 +89,7 @@ function DraftEditor({ item, save, cancel, busy, onDirtyChange }: {
 
 export function DraftReviewList({
   active, drafts, existingPlaces, mapConfig, onPickOnMap, onImported, onImport,
-  editingId, onEditingChange, onEditingDirtyChange, busy, run, confirm,
+  editingId, onEditingChange, onEditingDirtyChange, pickerId, onPickerChange, busy, run, confirm,
 }: Props) {
   const [reviews, setReviews] = useState<Record<string, Review>>({});
   const [progress, setProgress] = useState('');
@@ -105,8 +107,17 @@ export function DraftReviewList({
     const duplicate = findDuplicateExistingPlace(location ?? null, draft.item.name, existingPlaces);
     const checked = !state.skip && !draft.remotePending;
     const ready = checked && !!location && (!duplicate || state.approval === duplicate.id);
-    return { draft, state, location, duplicate, checked, ready };
+    const options = state.result?.primaryMatch ? [state.result.primaryMatch, ...state.result.alternatives] : [];
+    return { draft, state, location, duplicate, checked, ready, options };
   }), [drafts, reviews, existingPlaces]);
+
+  const activePickerRow = useMemo(
+    () => (pickerId ? rows.find((row) => row.draft.id === pickerId && row.options.length > 0) ?? null : null),
+    [pickerId, rows],
+  );
+  useEffect(() => {
+    if (pickerId && !activePickerRow) onPickerChange(null);
+  }, [pickerId, activePickerRow, onPickerChange]);
 
   if (!active) return null;
   if (drafts.length === 0) return (
@@ -130,6 +141,7 @@ export function DraftReviewList({
 
   const resolve = (list: InboxDraft[]) => run('高德校对中', async (signal) => {
     let matched = 0;
+    let ambiguous = 0;
     try {
       for (const [index, draft] of list.entries()) {
         signal.throwIfAborted();
@@ -141,9 +153,14 @@ export function DraftReviewList({
         const result = response.items[0];
         const poi = result.status === 'matched' ? result.primaryMatch ?? undefined : undefined;
         if (poi) matched++;
+        else if (result.primaryMatch) ambiguous++;
         change(draft.id, { result, poi, approval: undefined });
       }
-      return `匹配到 ${matched} 个位置` + (matched < list.length ? '，请核对其余地点或手动选点' : '，请核对后存入');
+      if (matched === list.length) return `已匹配 ${matched} 个位置，核对后即可存入`;
+      if (matched > 0 && ambiguous > 0) return `已直接匹配 ${matched} 个，另 ${ambiguous} 个有多个候选请点选`;
+      if (ambiguous > 0) return `找到 ${ambiguous} 个地点的多个高德候选，请点选确认`;
+      if (matched > 0) return `已匹配 ${matched} 个位置，其余地点请手动选点`;
+      return '未找到直接匹配的位置，试试编辑名称或地图选点';
     } finally { setProgress(''); }
   });
 
@@ -211,22 +228,36 @@ export function DraftReviewList({
       </div>
       <div className="v13-cw-scroll">
         <div className="am-card v13-cw-card">
-          {rows.map(({ draft, state, location, duplicate, checked }) => {
+          {rows.map(({ draft, state, location, duplicate, checked, options }) => {
             const { id, item, origin } = draft;
             const { result } = state;
-            const options = result?.primaryMatch ? [result.primaryMatch, ...result.alternatives] : [];
             const source = origin.kind === 'relay'
               ? origin.senderName || `中转 · ${origin.senderId.slice(0, 6)}`
               : origin.kind === 'file' ? '文件' : '粘贴';
+            const metaChips = [item.category, ...item.tags].filter(Boolean) as string[];
             return (
               <section key={id} className="v13-cw-section draft-row" aria-label={item.name}>
                 <div className="v13-cw-row-between">
                   <label className="draft-check">
-                    <input type="checkbox" className="v13-cw-checkbox" checked={checked}
-                      disabled={locked || draft.remotePending} onChange={() => change(id, { skip: checked })} />
+                    <input
+                      type="checkbox"
+                      className="draft-check-input"
+                      checked={checked}
+                      disabled={locked || draft.remotePending}
+                      onChange={() => {
+                        glassHaptics.selection();
+                        change(id, { skip: checked });
+                      }}
+                    />
+                    <span
+                      className={`v14-apple-check-circle draft-check-circle${checked ? ' is-checked' : ''}`}
+                      aria-hidden="true"
+                    >
+                      {checked && <Check size={13} strokeWidth={2.8} />}
+                    </span>
                     <strong className="v13-cw-candidate-title">{item.name}</strong>
                   </label>
-                  <span className="v13-cw-sub draft-by" title={origin.kind === 'relay' ? origin.senderId : undefined}>{source}</span>
+                  <span className="v13-cw-badge draft-by" title={origin.kind === 'relay' ? origin.senderId : undefined}>{source}</span>
                 </div>
                 {editing === id ? (
                   <DraftEditor item={item} busy={busy} cancel={() => onEditingChange(null)}
@@ -241,9 +272,13 @@ export function DraftReviewList({
                     {(item.cityHint || item.addressHint) && <p className="v13-cw-sub">
                       {[item.cityHint, item.addressHint].filter(Boolean).join(' · ')}
                     </p>}
-                    {(item.category || item.tags.length > 0) && <p className="v13-cw-sub">
-                      {[item.category, ...item.tags].filter(Boolean).join(' · ')}
-                    </p>}
+                    {metaChips.length > 0 && (
+                      <div className="draft-meta-pills">
+                        {metaChips.map((chip, idx) => (
+                          <span key={`${chip}-${idx}`} className="v13-cw-badge">{chip}</span>
+                        ))}
+                      </div>
+                    )}
                     {item.note && <p className="v13-cw-sub draft-note">{item.note}</p>}
                     {item.sourceUrl && <a href={item.sourceUrl} target="_blank" rel="noopener noreferrer"
                       referrerPolicy="no-referrer" className="draft-link">查看原文 · {new URL(item.sourceUrl).hostname}</a>}
@@ -258,21 +293,55 @@ export function DraftReviewList({
                       </>
                     ) : (
                       <>
-                        {location && <p className="v13-cw-sub draft-location"><MapPin size={15} />{describeLocation(location)}</p>}
-                        {result && !location && <p className="v13-cw-sub">
-                          {result.status === 'error' ? '高德不可用，请检查配置或在地图选点' :
-                            options.length ? '请核对城市、分店或拍摄位置' : '没找到匹配位置，试试编辑或手动选点'}
-                        </p>}
+                        {location && !options.length && (
+                          <p className="v13-cw-sub draft-location">
+                            <MapPin size={15} />
+                            <span>{describeLocation(location)}</span>
+                          </p>
+                        )}
+                        {result && !location && !options.length && (
+                          <p className="v13-cw-sub">
+                            {result.status === 'error'
+                              ? '高德不可用，请检查配置或在地图选点'
+                              : '没找到匹配位置，试试编辑或手动选点'}
+                          </p>
+                        )}
                         {!!options.length && (
-                          <label className="draft-picker">
-                            <select className="v13-cw-input-inline" disabled={locked} aria-label={`核对 ${item.name} 的位置`}
-                              value={options.findIndex((opt) => opt === state.poi)}
-                              onChange={(e) => change(id, { poi: options[Number(e.target.value)], approval: undefined })}>
-                              <option value={-1}>选择高德结果</option>
-                              {options.map((poi, i) => <option key={i} value={i}>{describeLocation(poi)}</option>)}
-                            </select>
-                            <ChevronDown size={15} />
-                          </label>
+                          <button
+                            type="button"
+                            className={`draft-picker-trigger${state.poi ? ' is-selected' : ' is-pending'}`}
+                            disabled={locked}
+                            aria-haspopup="dialog"
+                            aria-expanded={pickerId === id}
+                            aria-label={`核对 ${item.name} 的位置`}
+                            onClick={() => {
+                              glassHaptics.selection();
+                              onPickerChange(id);
+                            }}
+                          >
+                            <span className="draft-picker-trigger-icon" aria-hidden="true">
+                              <MapPin size={16} strokeWidth={2} />
+                            </span>
+                            <span className="draft-picker-trigger-copy">
+                              {state.poi ? (
+                                <>
+                                  <span className="draft-picker-trigger-title">{state.poi.name}</span>
+                                  <span className="draft-picker-trigger-sub">{formatCandidateAddress(state.poi)}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <span className="draft-picker-trigger-title">选择高德位置</span>
+                                  <span className="draft-picker-trigger-sub">
+                                    共 {options.length} 个候选结果，请核对后点选
+                                  </span>
+                                </>
+                              )}
+                            </span>
+                            <span className="draft-picker-trigger-trail" aria-hidden="true">
+                              {state.poi && options.length > 1 && <span className="draft-picker-trigger-change">更换</span>}
+                              <ChevronRight size={16} strokeWidth={2} />
+                            </span>
+                          </button>
                         )}
                         {duplicate && (
                           <div className="draft-duplicate">
@@ -311,6 +380,33 @@ export function DraftReviewList({
         <button type="button" className="ya-btn v13-settings-primary v13-cw-footer-cta"
           disabled={locked || !ready.length} onClick={() => void save()}>确认存入{ready.length ? ` ${ready.length} 个` : ''}</button>
       </div>
+      <DraftCandidatePickerSheet
+        open={Boolean(activePickerRow)}
+        draftName={activePickerRow?.draft.item.name ?? ''}
+        clue={
+          activePickerRow
+            ? [activePickerRow.draft.item.cityHint, activePickerRow.draft.item.addressHint]
+                .filter(Boolean)
+                .join(' · ') || undefined
+            : undefined
+        }
+        options={activePickerRow?.options ?? []}
+        selectedPoi={activePickerRow?.state.poi}
+        onSelect={(poi) => {
+          if (!activePickerRow) return;
+          change(activePickerRow.draft.id, { poi, approval: undefined });
+          onPickerChange(null);
+        }}
+        onClear={
+          activePickerRow?.state.poi
+            ? () => {
+                change(activePickerRow.draft.id, { poi: undefined, approval: undefined });
+                onPickerChange(null);
+              }
+            : undefined
+        }
+        onClose={() => onPickerChange(null)}
+      />
     </>
   );
 }

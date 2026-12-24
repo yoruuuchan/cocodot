@@ -1,5 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const { isNativePlatformMock, capacitorHttpRequestMock } = vi.hoisted(() => ({
+  isNativePlatformMock: vi.fn(() => false),
+  capacitorHttpRequestMock: vi.fn(),
+}));
+
+vi.mock('@capacitor/core', () => ({
+  Capacitor: {
+    isNativePlatform: isNativePlatformMock,
+  },
+  CapacitorHttp: {
+    request: capacitorHttpRequestMock,
+  },
+}));
+
 import { DraftRelayError, pairRelay, pullRelay, type RelayConfig } from '../src/local/draftRelay';
 
 const relayUrl = 'https://relay.example.org';
@@ -34,6 +49,8 @@ function mockFetch() {
 }
 
 afterEach(() => {
+  isNativePlatformMock.mockReset().mockReturnValue(false);
+  capacitorHttpRequestMock.mockReset();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -216,5 +233,50 @@ describe('Relay inbox', () => {
     const pull = pullRelay(config, async () => 1, controller.signal);
     controller.abort();
     await expect(pull).rejects.toMatchObject({ phase: 'inbox', receivedCount: 0 });
+  });
+});
+
+describe('Native Android CapacitorHttp relay transport', () => {
+  it('uses CapacitorHttp with disableRedirects for pair, inbox, and 204 ack on native platforms', async () => {
+    isNativePlatformMock.mockReturnValue(true);
+    capacitorHttpRequestMock
+      .mockResolvedValueOnce({ status: 200, data: JSON.stringify({ receiverToken }), headers: {}, url: relayUrl + '/v1/pair' })
+      .mockResolvedValueOnce({ status: 200, data: { batches: [envelope(1)] }, headers: {}, url: relayUrl + '/v1/inbox' })
+      .mockResolvedValueOnce({ status: 204, data: '', headers: {}, url: relayUrl + '/v1/draft-batches/ack' })
+      .mockResolvedValueOnce({ status: 200, data: { batches: [] }, headers: {}, url: relayUrl + '/v1/inbox' });
+    const fetch = mockFetch();
+
+    const paired = await pairRelay(config.relayUrl, pairingCode);
+    expect(paired).toEqual({ relayUrl, receiverToken });
+    expect(capacitorHttpRequestMock).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      url: relayUrl + '/v1/pair',
+      method: 'POST',
+      data: { code: pairingCode },
+      disableRedirects: true,
+    }));
+
+    const received = await pullRelay(paired, async (batch) => batch.items.length);
+    expect(received).toBe(1);
+    expect(capacitorHttpRequestMock).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      method: 'POST',
+      disableRedirects: true,
+    }));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('rejects 3xx redirects and maps 401/429 cleanly on native transport', async () => {
+    isNativePlatformMock.mockReturnValue(true);
+    capacitorHttpRequestMock
+      .mockResolvedValueOnce({ status: 307, data: '', headers: {}, url: relayUrl + '/v1/pair' })
+      .mockResolvedValueOnce({ status: 401, data: { error: { code: 'INVALID_CODE' } }, headers: {}, url: relayUrl + '/v1/pair' })
+      .mockResolvedValueOnce({ status: 429, data: '', headers: {}, url: relayUrl + '/v1/inbox' });
+
+    await expect(pairRelay(relayUrl, pairingCode)).rejects.toMatchObject({ phase: 'pair', status: 307 });
+    await expect(pairRelay(relayUrl, pairingCode)).rejects.toMatchObject({
+      phase: 'pair', status: 401, message: '配对码无法使用，请获取新的配对码。',
+    });
+    await expect(pullRelay(config, async () => 1)).rejects.toMatchObject({
+      phase: 'inbox', status: 429, message: '操作太频繁，请稍后再试。',
+    });
   });
 });

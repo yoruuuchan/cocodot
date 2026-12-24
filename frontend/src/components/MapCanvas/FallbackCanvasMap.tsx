@@ -28,6 +28,13 @@ export interface MapCameraHandle {
   easeZoomTo?: (lng: number, lat: number, zoom: number, durationMs?: number) => void;
   setCamera3d?: (options: MapCamera3dOptions) => void;
   resetNorth?: () => void;
+  /** Resolves the WGS-84 coordinate at the visual center of the unobstructed viewport. */
+  getVisibleCenterWgs?: (insets: {
+    isMobile: boolean;
+    rightInsetPx: number;
+    bottomInsetPx: number;
+    topInsetPx?: number;
+  }) => { lng: number; lat: number } | null;
   zoomIn: () => void;
   zoomOut: () => void;
   fitPlaces: (places: PlaceSummary[]) => void;
@@ -100,6 +107,8 @@ export interface MapCanvasCommonProps extends MapToolLayerProps {
   onSelectPlace: (placeId: string) => void;
   onClearSelection: () => void;
   onMapPick: (coord: CoordinateInput) => void;
+  /** Fires on a plain empty-map tap outside pick mode (e.g. relocating Sun Compass). */
+  onMapTap?: (coord: CoordinateInput) => void;
   onScaleChange?: (label: string) => void;
   onCameraChange?: (camera: MapCameraState) => void;
   /** Fires on genuine user pan/zoom gestures so pending startup auto-locate never steals the camera. */

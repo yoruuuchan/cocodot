@@ -146,7 +146,7 @@
   /* GLASS daylight optical tokens (verbatim from GLASS tokens/colors.css) */
   --glass-tint-rgb: 255, 255, 255;
   --rim-bright: rgba(255, 255, 255, 0.94);
-  --rim-soft: rgba(255, 255, 255, 0.56);
+  --rim-soft: rgba(255, 255, 255, 0.32);
   --rim-bottom: rgba(15, 23, 42, 0.1);
   --rim-prism-cool: rgba(14, 165, 233, 0.42);
   --rim-prism-warm: rgba(244, 63, 94, 0.34);
